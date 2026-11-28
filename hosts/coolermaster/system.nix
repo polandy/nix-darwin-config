@@ -5,9 +5,11 @@
     ../../modules/system-manager
     ../../modules/system-manager/llm
     ../../modules/system-manager/fanind.nix
+    ../../modules/system-manager/sunshine.nix
   ];
 
   fanind.enable = true;
+  sunshine.enable = true;
 
   llm = {
     enable = true;
