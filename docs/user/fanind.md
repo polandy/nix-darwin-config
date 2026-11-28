@@ -49,7 +49,8 @@ journalctl -u fanind -n 20 --no-pager   # "fanind: serving" with the address
 fanin doctor          # systemd row: ok (active)
 ```
 
-If `just switch` fails, fanind stays down; roll back with
+If `just switch` fails, or fanind does not come up after it (`systemctl status fanind` not active,
+no "fanind: serving" in the journal), roll back with
 `sudo mv ~/fanind.service.hand /etc/systemd/system/fanind.service && sudo systemctl daemon-reload && sudo systemctl enable --now fanind`.
 
 If the hand-run `run-fanind.sh` holds the port instead, stop that pid at `merge=free` and run
