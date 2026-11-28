@@ -17,6 +17,7 @@ want 'Restart=on-failure'
 want 'RestartSec=5s'
 want 'Wants=network-online.target'
 want 'NoNewPrivileges=true'
+want 'X-RestartIfChanged=false'
 grep -qE '^After=.*network-online\.target' "$unit" || { echo "FAIL: not After=network-online.target"; fail=1; }
 # A second unit with its own name would race the running one for the port.
 [ "$(jq -r 'keys[] | select(test("fanin"; "i") and (startswith("oc-pr-") | not))' "$1/services/services.json")" = fanind.service ] \

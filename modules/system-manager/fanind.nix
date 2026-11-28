@@ -20,6 +20,8 @@ in
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
       wantedBy = [ "system-manager.target" ];
+      # A restart kills running tasks: the owner restarts at merge=free (docs/user/fanind.md).
+      restartIfChanged = false;
       # Bare systemd environment: the tools fanind runs (git, gh, herdr, claude) come from here.
       environment.PATH = lib.mkForce "${home}/.nix-profile/bin:/usr/local/bin:/usr/bin:/bin";
       serviceConfig = {

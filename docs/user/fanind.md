@@ -9,14 +9,17 @@ and turned on in `hosts/coolermaster/system.nix` (`fanind.enable`). It is modell
 - binary, config and env file stay where the pilot had them: `~/.local/share/fanin/bin/fanind`,
   `--config ~/.config/fanin`, `EnvironmentFile=~/.config/fanin/fanind.env`;
 - `PATH` starts with `~/.nix-profile/bin`, where `git` and `gh` come from (`herdr`, `claude` are in `/usr/bin`);
-- `Restart=on-failure`, after `network-online.target`, started by `system-manager.target` on boot and on `just switch`.
+- `Restart=on-failure`, after `network-online.target`, started by `system-manager.target` (wanted by
+  `graphical.target`) on boot and on `just switch`;
+- `X-RestartIfChanged=false`: `just switch` never restarts a running fanind, since that kills running tasks.
 
 `NoNewPrivileges=true` is kept from the pilot unit. It blocks `sudo`, so before fanin gets an
 opencode worker kind (fanind runs `sudo -n -u aiagent`), drop that line.
 
 ## Host-local files
 
-Nix never reads them; they stay as the pilot set them up:
+Nix never reads them; they stay as the pilot set them up. Create them before the first `just switch`
+(fanin's install doc): without `fanind.env` the unit fails to start and stays failed.
 
 | File | What |
 |---|---|
@@ -49,7 +52,8 @@ fanin doctor          # systemd row: ok (active)
 If the hand-run `run-fanind.sh` holds the port instead, stop that pid at `merge=free` and run
 `just switch`.
 
-Later changes to the unit restart fanind on `just switch`; switch only at `merge=free` then.
+Later changes to the unit are linked by `just switch` but take effect only on a restart; restart at
+`merge=free`: `sudo systemctl restart fanind`.
 
 ## fanin doctor
 
