@@ -41,13 +41,16 @@ So switch over by hand, at a free point:
 ```bash
 fanin status          # wait for merge=free and no running task
 sudo systemctl disable --now fanind
-sudo rm /etc/systemd/system/fanind.service
+sudo mv /etc/systemd/system/fanind.service ~/fanind.service.hand   # kept for a rollback
 sudo systemctl daemon-reload
 just switch           # links the Nix unit and starts it via system-manager.target
 systemctl status fanind
 journalctl -u fanind -n 20 --no-pager   # "fanind: serving" with the address
 fanin doctor          # systemd row: ok (active)
 ```
+
+If `just switch` fails, fanind stays down; roll back with
+`sudo mv ~/fanind.service.hand /etc/systemd/system/fanind.service && sudo systemctl daemon-reload && sudo systemctl enable --now fanind`.
 
 If the hand-run `run-fanind.sh` holds the port instead, stop that pid at `merge=free` and run
 `just switch`.
