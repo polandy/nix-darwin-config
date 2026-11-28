@@ -69,6 +69,8 @@ Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. Syst
 
 6. **coolermaster only:** create the host-local files (LAN addresses, sandbox user, key and sudoers), see [docs/user/coolermaster-host-local-files.md](./docs/user/coolermaster-host-local-files.md).
 
+7. **coolermaster only:** fanin's daemon runs as the system unit `fanind.service`; binary, config and tokens are host-local, see [docs/user/fanind.md](./docs/user/fanind.md).
+
 ### macOS (nix-darwin)
 
 1. **Install Nix** using the [Determinate Systems installer](https://github.com/DeterminateSystems/nix-installer):
