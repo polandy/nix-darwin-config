@@ -3,6 +3,7 @@
 Some of coolermaster's state lives only on the host and is not managed by Nix: LAN addresses (this
 repo is public), the opencode sandbox's agent user, its key and its sudoers rules. Create them by
 hand on a fresh install, before the first `just switch`.
+fanind's binary, config and tokens are listed in [fanind.md](fanind.md).
 
 | File | Read by | Without it |
 |---|---|---|

@@ -4,7 +4,10 @@
   imports = [
     ../../modules/system-manager
     ../../modules/system-manager/llm
+    ../../modules/system-manager/fanind.nix
   ];
+
+  fanind.enable = true;
 
   llm = {
     enable = true;
