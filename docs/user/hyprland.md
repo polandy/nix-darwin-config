@@ -82,8 +82,9 @@ enabled by `hosts/coolermaster/home.nix`), x1 runs [Moonlight](https://moonlight
 One-time setup:
 
 1. coolermaster: `systemctl --user start app-dev.lizardbyte.app.Sunshine.service`, set credentials in
-   the web UI at <https://localhost:47990>. KMS capture needs `sudo setcap cap_sys_admin+p /usr/bin/sunshine`
-   (lost on package updates).
+   the web UI at <https://localhost:47990>. KMS capture needs `cap_sys_admin` on the binary: with
+   `sunshine.enable` ([sunshine.nix](../../modules/system-manager/sunshine.nix)) `just switch` and a
+   pacman hook after every package update set it.
 2. x1: add coolermaster in Moonlight and enter the PIN in the Sunshine web UI.
 3. Moonlight settings: *Capture system keyboard shortcuts* → *in fullscreen*.
 
