@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Sunshine prep-cmd "do": render the desktop on a headless output at the client's resolution.
+# coolermaster has no monitor attached, so Hyprland would otherwise only offer its 1920x1080 FALLBACK.
+set -euo pipefail
+
+output=SUNSHINE
+width=${SUNSHINE_CLIENT_WIDTH:-1920}
+height=${SUNSHINE_CLIENT_HEIGHT:-1080}
+fps=${SUNSHINE_CLIENT_FPS:-60}
+scale=1
+[ "$height" -ge 1440 ] && scale=1.25
+
+hyprctl -j monitors all | grep -q "\"name\": \"$output\"" || hyprctl output create headless "$output"
+hyprctl eval "hl.monitor({ output = \"$output\", mode = \"${width}x${height}@${fps}\", position = \"auto\", scale = $scale })"
+# hypridle turns outputs off after 10 minutes; screencopy of an off output has no frames.
+hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'
