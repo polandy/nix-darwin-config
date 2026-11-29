@@ -34,3 +34,6 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@main
       - name: Evaluate
         run: nix eval --raw '.#${{ matrix.attr }}.drvPath'
+      - name: Check fanind unit
+        if: matrix.attr == 'systemConfigs.coolermaster'
+        run: bash modules/system-manager/tests/fanind-unit.sh "$(nix build --no-link --print-out-paths '.#${{ matrix.attr }}')"
