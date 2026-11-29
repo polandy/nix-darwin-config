@@ -8,7 +8,7 @@ argument-hint: <PR number or branch>
 
 You review a pull request for this Nix config repo (nix-darwin, home-manager, system-manager). The PR is given in `$ARGUMENTS` (a number or branch; if omitted, use the PR of the current branch via `gh pr view`). If the argument says "local diff, no PR yet", review `git diff origin/main...HEAD`, post no comment and return the findings.
 
-Work through all sections in order, collect findings, fix what the sections say to fix, and finish with the verdict. Do not wait for CI.
+Work through all sections in order, collect findings, fix what the sections say to fix, and finish with the verdict. Do not wait for CI: read the checks if they have finished and report pending ones as pending. In local-diff mode skip every step that needs a PR (`gh pr ...`, CI status, merging, posting).
 
 ## 0. Gather context
 
@@ -22,7 +22,6 @@ Work through all sections in order, collect findings, fix what the sections say 
 - `README.md` still matches the change (host table, tool rules, install steps, secrets).
 - User-facing behaviour (keybindings, units, host-local files, troubleshooting) is in `docs/user/`; design notes and runbooks are in `docs/dev/`. Docs live only in those two folders.
 - Docs must not describe behaviour the PR removed.
-- A finished todo item is removed from its todo file in the same PR, if the repo has one.
 
 ## 2. Implementation
 
@@ -45,7 +44,7 @@ Work through all sections in order, collect findings, fix what the sections say 
 - Run the local CI mirror, as far as it works on this host (CI: `.github/workflows/ci.yml`):
   - `nix run .#formatter.x86_64-linux -- --check .`
   - `nix eval --raw '.#<attr>.drvPath'` for each configuration the diff can affect (`systemConfigs.<host>`, `homeConfigurations."andy@<host>".activationPackage`, `darwinConfigurations.<host>.system`; darwin only evaluates on macOS).
-- A red step is a fix, never "flaky" and never re-run to get green: find the root cause.
+- A formatting failure is fixed with `just fmt`. A red step is a fix, never "flaky" and never re-run to get green: find the root cause.
 - Never run `switch` or `darwin-rebuild switch` as part of a review.
 
 ## 5. Commits and CI status
@@ -56,6 +55,8 @@ Work through all sections in order, collect findings, fix what the sections say 
 
 ## 6. Branch freshness
 
+Do this before the verdict, so the review covers the final head commit.
+
 - `git fetch origin && git rev-list --count HEAD..origin/main`. If behind, `git merge origin/main` and push normally. Never rebase, never force-push. After a merge, re-run sections 1-5.
 
 ## 7. Verdict
@@ -63,7 +64,7 @@ Work through all sections in order, collect findings, fix what the sections say 
 1. **Summary**: what the PR does.
 2. **Findings** per section: ok / issue (file:line) / fixed by me (commit).
 3. **Blockers**: what must change and you could not fix.
-4. **Merge readiness**: ready / not ready. Never merge: the owner merges (squash, hand-written Conventional Commit, no attribution lines).
+4. **Merge readiness**: exactly one line, `Merge readiness: ready` or `Merge readiness: not ready`, and never use that phrase anywhere else in the comment. Never merge: the owner merges (squash, hand-written Conventional Commit, no attribution lines).
 
 ## 8. Post the verdict
 
@@ -73,6 +74,6 @@ After the last push, post the verdict as a comment on the PR:
 gh pr comment <PR> --body '<verdict, GitHub-flavored markdown>'
 ```
 
-- English. Start with `## PR quality review` and use the structure of section 7.
+- English. Start with `## PR quality review` (this heading and the `Merge readiness:` line are what the merge gate parses, keep them verbatim) and use the structure of section 7.
 - Name the head commit the review covers.
-- If an earlier comment from this skill exists, replace it (`gh pr comment --edit-last`) instead of stacking.
+- If an earlier comment from this skill exists, edit it by id (`gh api -X PATCH repos/{owner}/{repo}/issues/comments/<id> -f body=...`, found by its heading) instead of stacking; never `--edit-last`.
