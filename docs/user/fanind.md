@@ -72,3 +72,6 @@ bash modules/system-manager/tests/fanind-unit.sh "$(nix build --no-link --print-
 ```
 
 It checks the built unit against the pilot's binary path, flags, user, env file and restart policy.
+
+CI runs the same check after building `systemConfigs.coolermaster`, so a change that breaks it fails the
+`system coolermaster` job.
