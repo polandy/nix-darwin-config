@@ -4,7 +4,8 @@ result
 # macOS
 .DS_Store
 
-# Claude Code local settings
-.claude/
+# Claude Code local settings and worktrees
+.claude/settings.local.json
+.claude/worktrees/
 
 __pycache__/
