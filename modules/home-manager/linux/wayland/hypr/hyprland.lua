@@ -18,13 +18,7 @@ local fileManager = "thunar"
 -- Environment variables
 hl.env("XCURSOR_SIZE", "24")
 hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
-
--- NVIDIA
-hl.env("LIBVA_DRIVER_NAME", "nvidia")
 hl.env("XDG_SESSION_TYPE", "wayland")
-hl.env("GBM_BACKEND", "nvidia-drm")
-hl.env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
-hl.env("WLR_NO_HARDWARE_CURSORS", "1")
 
 -- Autostart
 hl.on("hyprland.start", function()
@@ -250,21 +244,25 @@ bind(mod, "mouse_up",   hl.dsp.focus({ workspace = "e-1" }))
 bind(mod, "mouse:272", hl.dsp.window.drag(),   { mouse = true })
 bind(mod, "mouse:273", hl.dsp.window.resize(), { mouse = true })
 
+-- Hardware keys stay local even while a fullscreen app (Moonlight streaming another host) inhibits
+-- shortcuts: all other binds then go to the remote desktop, Ctrl+Alt+Shift+Z releases them.
+local noInhibit = { dont_inhibit = true }
+
 -- Volume
-bind("",  "XF86AudioRaiseVolume", exec("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"))
-bind("",  "XF86AudioLowerVolume", exec("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"))
-bind("",  "XF86AudioMute",        exec("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"))
+bind("",  "XF86AudioRaiseVolume", exec("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"), noInhibit)
+bind("",  "XF86AudioLowerVolume", exec("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), noInhibit)
+bind("",  "XF86AudioMute",        exec("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), noInhibit)
 bind(mod, "XF86AudioMute",        exec("pavucontrol"))
 
 -- Media
-bind("", "XF86AudioPlay",  exec("playerctl play-pause"))
-bind("", "XF86AudioPause", exec("playerctl play-pause"))
-bind("", "XF86AudioNext",  exec("playerctl next"))
-bind("", "XF86AudioPrev",  exec("playerctl previous"))
+bind("", "XF86AudioPlay",  exec("playerctl play-pause"), noInhibit)
+bind("", "XF86AudioPause", exec("playerctl play-pause"), noInhibit)
+bind("", "XF86AudioNext",  exec("playerctl next"), noInhibit)
+bind("", "XF86AudioPrev",  exec("playerctl previous"), noInhibit)
 
 -- Brightness
-bind("", "XF86MonBrightnessUp",   exec("brightnessctl set +5%"))
-bind("", "XF86MonBrightnessDown", exec("brightnessctl set 5%-"))
+bind("", "XF86MonBrightnessUp",   exec("brightnessctl set +5%"), noInhibit)
+bind("", "XF86MonBrightnessDown", exec("brightnessctl set 5%-"), noInhibit)
 
 -- Display / monitor management
 bind("",  "XF86Display", exec("nwg-displays"))
@@ -274,8 +272,8 @@ bind(mod, "M",           exec("kanshictl reload"))
 -- the lid switches kanshi profiles. "clamshell" only matches with one external monitor connected,
 -- "clamshell-dual" with two; reloading lets kanshi pick the first matching profile again.
 local clamshell = "kanshictl switch clamshell || kanshictl switch clamshell-dual"
-bind("", "switch:on:Lid Switch",  exec(clamshell),           { locked = true })
-bind("", "switch:off:Lid Switch", exec("kanshictl reload"), { locked = true })
+bind("", "switch:on:Lid Switch",  exec(clamshell),           { locked = true, dont_inhibit = true })
+bind("", "switch:off:Lid Switch", exec("kanshictl reload"), { locked = true, dont_inhibit = true })
 
 -- Switch binds only fire on change, so apply a lid closed at login too (once kanshi is up)
 hl.on("hyprland.start", function()
@@ -320,8 +318,18 @@ hl.on("monitor.added",         assignWorkspaces)
 hl.on("monitor.removed",        assignWorkspaces)
 hl.on("monitor.layout_changed", assignWorkspaces)
 
--- screenshot
-bind("", "Print", exec([[grim -g "$(slurp)" ~/Pictures/Screenshots/$(date +%Y-%m-%d_%H-%M-%S).png]]))
+-- Screenshots, macOS-style: 3 = all screens, 4 = area (click selects a window), 5 = active window.
+-- Saved and copied; with CTRL only copied.
+local function screenshot(mode, target)
+    return exec("grimblast --notify --freeze " .. mode .. " " .. target
+        .. (mode == "copysave" and [[ ~/Pictures/Screenshots/$(date +%Y-%m-%d_%H-%M-%S).png]] or ""))
+end
+local screenshotTargets = { ["3"] = "screen", ["4"] = "area", ["5"] = "active" }
+for key, target in pairs(screenshotTargets) do
+    bind("ALT + SHIFT",        key, screenshot("copysave", target))
+    bind("ALT + SHIFT + CTRL", key, screenshot("copy", target))
+end
+bind("", "Print", screenshot("copysave", "area"))
 
 -- ─── Submaps ──────────────────────────────────────────────────────────────────
 
@@ -382,3 +390,14 @@ bind(mod, "T", hl.dsp.submap("thinkpad"))
 hl.define_submap("thinkpad", function()
     bind("", "Escape", hl.dsp.submap("reset"))
 end)
+
+-- ─── Host overrides ───────────────────────────────────────────────────────────
+
+-- hosts/<host>/home.nix may deploy a host.lua next to this file (e.g. NVIDIA env on coolermaster).
+-- Loaded last, so it can add to or override anything above.
+local hostConfig = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/hypr/host.lua"
+local f = io.open(hostConfig, "r")
+if f then
+    f:close()
+    dofile(hostConfig)
+end

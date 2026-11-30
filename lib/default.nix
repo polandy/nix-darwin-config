@@ -1,12 +1,8 @@
-# Helpers for constructing host configurations, so flake.nix stays declarative:
-# one line per host. Adding a machine means adding a single mkDarwin/mkHome call.
 { inputs }:
 let
-  inherit (inputs) self nixpkgs nix-darwin home-manager sops-nix;
+  inherit (inputs) self nixpkgs nix-darwin home-manager sops-nix system-manager;
 in
 {
-  # macOS host via nix-darwin. Host-specific modules (base, devops/leisure, home-manager)
-  # are composed in hosts/<host>/default.nix.
   mkDarwin = { host, system ? "aarch64-darwin", modules ? [ ] }:
     nix-darwin.lib.darwinSystem {
       inherit system;
@@ -14,14 +10,12 @@ in
       modules = [
         (self + "/hosts/${host}")
         {
-          # The Nix daemon is managed by the Determinate Systems installer, not
-          # nix-darwin. https://github.com/DeterminateSystems/nix-installer
+          # Nix daemon is managed by the Determinate Systems installer, not nix-darwin
           nix.enable = false;
         }
       ] ++ modules;
     };
 
-  # Linux host via standalone home-manager. Host config lives in hosts/<host>/home.nix.
   mkHome = { host, system ? "x86_64-linux", modules ? [ ] }:
     home-manager.lib.homeManagerConfiguration {
       pkgs = nixpkgs.legacyPackages.${system};
@@ -29,6 +23,14 @@ in
       modules = [
         (self + "/hosts/${host}/home.nix")
         sops-nix.homeManagerModules.sops
+      ] ++ modules;
+    };
+
+  mkSystem = { host, system ? "x86_64-linux", modules ? [ ] }:
+    system-manager.lib.makeSystemConfig {
+      modules = [
+        (self + "/hosts/${host}/system.nix")
+        { nixpkgs.hostPlatform = system; }
       ] ++ modules;
     };
 }

@@ -5,33 +5,36 @@ Personal Nix configuration managing Linux (standalone home-manager) and macOS (n
 ## Quick Start
 
 * Apply configuration (Linux or macOS): `just switch`
+* Upgrade Homebrew formulae and casks (macOS only): `just upgrade`
 * Build without activating (macOS only): `just build-darwin`
 * Update flake dependencies: `nix flake update`
+  (a weekly workflow does this and opens a PR; its commit is signed by GitHub via `peter-evans/create-pull-request` with `sign-commits`, as `main` requires signed commits; the workflow then dispatches `ci.yml` on that branch, since PRs opened with `GITHUB_TOKEN` trigger no checks)
 
 ## Primary Tools
 
 | Category | Linux | macOS |
 |----------|-------|-------|
-| **Terminal** | [Alacritty](https://alacritty.org/) | [Alacritty](https://alacritty.org/) |
-| **Window Manager** | [Hyprland](https://hyprland.org/) — see [docs/hyprland.md](./docs/hyprland.md) | [AeroSpace](https://nikitabobko.github.io/AeroSpace/) — see [docs/aerospace.md](./docs/aerospace.md) |
-| **Status Bar** | [Waybar](https://github.com/Alexays/Waybar) | [Sketchybar](https://felixkratz.github.io/Sketchybar/) — see [docs/aerospace.md](./docs/aerospace.md) |
+| **Terminal** | [Alacritty](https://alacritty.org/) | [Ghostty](https://ghostty.org/) |
+| **Window Manager** | [Hyprland](https://hyprland.org/) — see [docs/user/hyprland.md](./docs/user/hyprland.md) | [AeroSpace](https://nikitabobko.github.io/AeroSpace/) — see [docs/user/aerospace.md](./docs/user/aerospace.md) |
+| **Status Bar** | [Waybar](https://github.com/Alexays/Waybar) | [Sketchybar](https://felixkratz.github.io/Sketchybar/) — see [docs/user/aerospace.md](./docs/user/aerospace.md) |
 | **App Launcher** | [Rofi](https://github.com/davatorium/rofi) | [Raycast](https://www.raycast.com/) |
-| **UI Polish** | — | [JankyBorders](https://github.com/FelixKratz/JankyBorders) — see [docs/aerospace.md](./docs/aerospace.md) |
+| **UI Polish** | — | [JankyBorders](https://github.com/FelixKratz/JankyBorders) — see [docs/user/aerospace.md](./docs/user/aerospace.md) |
 | **Container Runtime** | Docker | [Colima](https://github.com/abiosoft/colima) (Docker Desktop alternative) |
 | **Secrets** | [sops-nix](https://github.com/Mic92/sops-nix) | [sops-nix](https://github.com/Mic92/sops-nix) |
 
 ## Package Management Strategy (Linux)
 
-On Arch Linux, two package managers coexist:
+On Arch Linux, three tools share the work:
 
 | Manager | What goes here |
 |---------|---------------|
-| **home-manager** (this repo) | Configuration only — via `programs.*` modules (which handle both config generation and package install), or `xdg.configFile`/`home.file` for apps without a module |
-| **yay/metapac** (config in [`modules/home-manager/linux/metapac/`](./modules/home-manager/linux/metapac/), deployed by home-manager; run `metapac sync` on the host) | All package installations — system packages, GUI apps, CLI tools, AUR packages |
+| **home-manager** (this repo) | All configuration, plus portable CLI tools from nixpkgs — via `programs.*` modules (config + package), [`generic/cli-tools.nix`](./modules/home-manager/generic/cli-tools.nix) for CLI tools without a module (shared with macOS; tools not wanted on work machines in [`generic/personal-cli-tools.nix`](./modules/home-manager/generic/personal-cli-tools.nix), imported per host), and `xdg.configFile`/`home.file` for config of apps installed elsewhere |
+| **yay/metapac** (config in [`modules/home-manager/linux/metapac/`](./modules/home-manager/linux/metapac/), deployed by home-manager; run `metapac sync` on the host) | Everything that touches the system or needs a GPU — kernel, firmware, bootloader, drivers, system daemons, the Wayland stack, GUI apps, fonts, themes, AUR packages, and utilities that root or remote logins need on the system PATH |
+| **[system-manager](https://github.com/numtide/system-manager)** (config in [`modules/system-manager/`](./modules/system-manager/)) | Root-owned files in `/etc` and system services; applied by `just switch` (needs sudo) |
 
-**Rule:** `home.packages` is never used on Linux. If a tool has a `programs.<name>` module, use that (it installs the package and generates config). If it doesn't, install it via metapac and manage its config files with `xdg.configFile` in this repo (writable app state such as databases stays unmanaged in `~/.config`). The [dotfiles repo](https://github.com/polandy/dotfiles) only holds root-owned system files.
+**Rule:** A pure user-level CLI tool comes from nixpkgs: use its `programs.<name>` module if one exists, otherwise add it to `generic/cli-tools.nix`. Anything with systemd/PAM/udev integration, OpenGL/Vulkan, or a pacman hook stays in metapac, with its config files managed by `xdg.configFile` in this repo (writable app state such as databases stays unmanaged in `~/.config`). A package is never listed in both.
 
-This keeps Nix's role focused on config generation and avoids outdated nixpkgs packages, while Arch's rolling release ensures packages are always up to date.
+This gives all hosts (Arch and macOS) one CLI tool list pinned by `flake.lock`, while system and graphics packages keep Arch's native integration and rolling updates.
 
 This split is permanent for as long as the Linux hosts run Arch. On NixOS, metapac would go away entirely.
 
@@ -39,7 +42,7 @@ This split is permanent for as long as the Linux hosts run Arch. On NixOS, metap
 
 ### Linux (standalone home-manager)
 
-Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. All packages are managed by yay/metapac; home-manager handles configuration only via `programs.*` modules.
+Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. System, GUI and AUR packages are managed by yay/metapac; home-manager handles configuration and the portable CLI tools (see [Package Management Strategy](#package-management-strategy-linux)).
 
 1. **Install Nix** using the [Determinate Systems installer](https://github.com/DeterminateSystems/nix-installer):
    ```bash
@@ -63,6 +66,10 @@ Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. All 
    ```
 
 5. **Set up secrets** — copy your age key to `~/.config/sops/age/keys.txt`.
+
+6. **coolermaster only:** create the host-local files (LAN addresses, sandbox user, key and sudoers), see [docs/user/coolermaster-host-local-files.md](./docs/user/coolermaster-host-local-files.md).
+
+7. **coolermaster only:** fanin's daemon runs as the system unit `fanind.service`; binary, config and tokens are host-local, see [docs/user/fanind.md](./docs/user/fanind.md).
 
 ### macOS (nix-darwin)
 
@@ -88,7 +95,7 @@ Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. All 
    just switch
    ```
 
-5. **Set up secrets** — see [docs/sops-nix.md](./docs/sops-nix.md) for age key setup.
+5. **Set up secrets** — see [docs/dev/sops-nix.md](./docs/dev/sops-nix.md) for age key setup.
 
 ---
 
@@ -128,9 +135,9 @@ Sensitive values (e.g. Syncthing device IDs) are encrypted with [sops-nix](https
 * At activation, sops-nix decrypts secrets to files under `/run/user/<uid>/secrets/` (or similar), owned by the relevant user
 * [Home Manager](https://github.com/nix-community/home-manager) modules consume secrets via `config.sops.secrets.<name>.path`
 
-For setup instructions and key management details, see [docs/sops-nix.md](./docs/sops-nix.md).
+For setup instructions and key management details, see [docs/dev/sops-nix.md](./docs/dev/sops-nix.md).
 
-For macOS-specific setup notes (fonts, TCC permissions, Colima, troubleshooting) see [docs/macos.md](./docs/macos.md).
+For macOS-specific setup notes (fonts, TCC permissions, Colima, troubleshooting) see [docs/user/macos.md](./docs/user/macos.md).
 
 ## License
 

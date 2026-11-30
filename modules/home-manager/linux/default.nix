@@ -1,7 +1,9 @@
 { ... }: {
   imports = [
+    ./alacritty.nix
     ./bash.nix
     ./beets
+    ../generic/personal-cli-tools.nix
     ./darktable
     ./digikam
     ./gtk.nix

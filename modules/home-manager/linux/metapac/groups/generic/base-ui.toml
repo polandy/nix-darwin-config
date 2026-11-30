@@ -19,7 +19,6 @@ packages = [
   "fbida",
   "ffmpegthumbnailer",
   "file-roller",
-  "flameshot",
   "google-chrome",
   "kwalletmanager",
   "seahorse",
@@ -76,7 +75,6 @@ packages = [
   "xdg-user-dirs",
   "xarchiver",
 
-  # apps
   "alacritty",
   "android-tools",
   "chromium",
@@ -84,6 +82,7 @@ packages = [
   "firefox",
   "ffmpeg",
   "geeqie",
+  "herdr-bin",
   "kitty",
   "meld",
   "mpv",
