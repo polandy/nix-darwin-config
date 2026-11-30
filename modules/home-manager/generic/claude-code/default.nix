@@ -1,6 +1,4 @@
-# Hardened Claude Code settings for unattended use (e.g. on the AI server):
-# reads are free, writes ask, system/secret/network access is denied, and a
-# PreToolUse hook catches what the prefix-based rules miss.
+# Hardened Claude Code settings for unattended use, see docs/dev/ai-server.md.
 { pkgs, ... }:
 
 let
@@ -13,11 +11,9 @@ in
 {
   programs.claude-code = {
     enable = true;
-    # Installed outside Nix: Homebrew cask on macOS (modules/macos/base/homebrew.nix),
-    # metapac on Linux.
+    # Installed outside Nix (Homebrew cask on macOS, metapac on Linux).
     package = null;
-    # Merge into the existing ~/.claude/settings.json instead of replacing it with
-    # a read-only store symlink, so /config keeps working. Declared keys win.
+    # Merge into ~/.claude/settings.json instead of a read-only symlink.
     mutableSettings = true;
 
     settings = {

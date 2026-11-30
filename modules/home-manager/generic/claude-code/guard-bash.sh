@@ -1,20 +1,9 @@
-# PreToolUse hook for Bash: blocks dangerous commands even when they are hidden
-# in pipes, subshells, `bash -c` or after `;`/`&&`. The permission rules in
-# settings.json only match the start of a command, so `ls; sudo x` or
-# `echo $(curl ...)` slip past them. Exit code 2 blocks the call and hands
-# stderr back to Claude.
-#
-# This is defense in depth, not a sandbox: a determined model can still
-# obfuscate (base64, variables, written scripts). The real boundaries are
-# Claude Code's sandbox and what the user account may touch.
+# PreToolUse hook: blocks dangerous commands anywhere in a Bash call (defense in depth, see docs/dev/ai-server.md).
 
 cmd=$(jq -r '.tool_input.command // empty')
 [ -z "$cmd" ] && exit 0
 
-# Start of a command: line start, after ; & | ( ` $( { or find's -exec/-ok,
-# plus optional VAR=value assignments and wrappers like env/xargs, plus an
-# optional quote, backslash or directory in front of the name ("sudo",
-# \sudo, /usr/bin/sudo).
+# Command start: separator, optional VAR=x/env/xargs wrappers, optional quote, backslash or directory.
 sep='(^|[;&|({`]|\$\(|-(exec|ok)(dir)?[[:space:]])'
 prefix='[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|command|exec|nohup|time|xargs|nice)([[:space:]]+-[^[:space:]]+)*[[:space:]]+)*(["'\''\\]|/[^[:space:]]*/)?'
 start="${sep}${prefix}"

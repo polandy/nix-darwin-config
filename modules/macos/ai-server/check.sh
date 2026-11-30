@@ -1,6 +1,4 @@
-# Health check for the AI server: run `ai-server-check` on amst after setup or
-# after a change. Expected values come from my.aiServer via runtimeEnv.
-# Exits non-zero if any check fails.
+# `ai-server-check`: health check of amst; expected values come from my.aiServer via runtimeEnv.
 
 failed=0
 pass() { printf '  \033[32mok\033[0m    %s\n' "$1"; }
@@ -50,8 +48,7 @@ else
     "on first start it downloads $MODEL (so far: ${size:-nothing}); watch ~/Library/Logs/mlx-server.log"
 fi
 
-# End to end: an Anthropic Messages API request through LiteLLM to the model,
-# the same path Claude Code takes.
+# End to end: an Anthropic Messages API request through LiteLLM, the path Claude Code takes.
 key=$(cat "$MASTER_KEY_FILE" 2>/dev/null || true)
 if [ -n "$key" ]; then
   pass "LiteLLM master key exists ($MASTER_KEY_FILE)"

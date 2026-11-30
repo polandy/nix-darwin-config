@@ -89,6 +89,7 @@ Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. Syst
    cd ~/dev/nix-darwin-config
    nix run nix-darwin -- switch --flake .#amba   # or .#ambp
    ```
+   The headless AI server `amst` has its own bootstrap script, see [docs/user/ai-server-setup.md](./docs/user/ai-server-setup.md).
 
 4. **Subsequent updates:**
    ```bash
@@ -110,9 +111,11 @@ nix-config/
 │   ├── x1/                 # ThinkPad X1 (standalone home-manager)
 │   ├── coolermaster/       # Desktop (standalone home-manager)
 │   ├── amba/               # Personal Mac (nix-darwin)
-│   └── ambp/               # Work Mac (nix-darwin)
+│   ├── ambp/               # Work Mac (nix-darwin)
+│   └── amst/               # Mac Studio, headless AI server (nix-darwin)
 └── modules/                # Shared configuration modules
     ├── macos/              # macOS-only modules (nix-darwin)
+    │   ├── ai-server/      # Headless MLX + LiteLLM inference server (amst)
     │   ├── base/           # Foundational settings (users, core packages, basic homebrew)
     │   ├── devops/         # Work-related and devops tools
     │   ├── leisure/        # Personal and hobby applications

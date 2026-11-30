@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# First-time setup of the AI server (host amst) on a freshly installed Mac.
-# Run as the admin user (andy), not as root. Idempotent: every step is skipped
-# if it is already done, so it can simply be run again after a failure.
-# See docs/user/ai-server-setup.md.
-#
-#   curl -fsSLO https://raw.githubusercontent.com/polandy/nix-darwin-config/main/hosts/amst/bootstrap.sh
-#   less bootstrap.sh && bash bootstrap.sh
-#
-# Environment: REF (git branch/tag to check out, default main),
-#              REPO_DIR (default ~/dev/nix-darwin-config).
+# Idempotent first-time setup of amst as the admin user, see docs/user/ai-server-setup.md.
 set -euo pipefail
 
 REF=${REF:-main}
@@ -67,10 +58,7 @@ else
 fi
 
 step "nix-darwin: first switch to .#$HOST (power, SSH, Tailscale, GPU limit, MLX + LiteLLM daemons)"
-# Also sets the hostname, so later updates work with plain `just switch`.
 # --inputs-from: use the nix-darwin revision from flake.lock, not the registry's.
-# If this aborts with "Unexpected files in /etc", follow the rename the error
-# message suggests and run the script again.
 sudo "$NIX" run --inputs-from "$REPO_DIR" nix-darwin -- switch --flake "$REPO_DIR#$HOST"
 export PATH=/run/current-system/sw/bin:$PATH
 

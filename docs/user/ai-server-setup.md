@@ -12,8 +12,6 @@ Step-by-step setup of the headless AI server described in [docs/dev/ai-server.md
 
 Everything else is applied by nix-darwin on every `just switch`: power settings, SSH, Tailscale daemon, GPU memory limit, the LiteLLM master key, and the MLX and LiteLLM daemons.
 
-> As long as the `amst` config only lives on the branch `feat/ai-server`, replace `main` with `feat/ai-server` in the URLs below and run the script with `REF=feat/ai-server`.
-
 ## 1. macOS setup assistant (manual)
 
 Connect a screen and keyboard once, and preferably Ethernet.
@@ -38,7 +36,7 @@ The script is idempotent. If it aborts, fix the cause and run it again: finished
 
 1. Checks that FileVault is off.
 2. Installs Homebrew (which brings the Xcode Command Line Tools and git) and Nix (Determinate installer).
-3. Clones the repo to `~/dev/nix-darwin-config`.
+3. Clones the repo to `~/dev/nix-darwin-config` (override with `REPO_DIR=...`; `REF=...` picks a branch or tag other than `main`).
 4. Runs the first `darwin-rebuild switch` for `.#amst`, with the nix-darwin version from `flake.lock`. This also sets the hostname and creates the LiteLLM master key, so later updates are just `just switch`.
 5. Runs `tailscale up` and `tailscale serve`, exposing the LiteLLM proxy as `https://amst.<tailnet>.ts.net`.
 6. Prints the URL and where the key is, then runs `ai-server-check`.

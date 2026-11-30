@@ -23,6 +23,7 @@ jobs:
         include:
           - { name: "ambp", os: macos-latest, attr: 'darwinConfigurations.ambp.system' }
           - { name: "amba", os: macos-latest, attr: 'darwinConfigurations.amba.system' }
+          - { name: "amst", os: macos-latest, attr: 'darwinConfigurations.amst.system' }
           - { name: "andy@x1", os: ubuntu-latest, attr: 'homeConfigurations."andy@x1".activationPackage' }
           - { name: "andy@coolermaster", os: ubuntu-latest, attr: 'homeConfigurations."andy@coolermaster".activationPackage' }
           - { name: "system x1", os: ubuntu-latest, attr: 'systemConfigs.x1' }

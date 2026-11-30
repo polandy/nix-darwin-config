@@ -1,6 +1,4 @@
-# Client side of the AI server: `claude-local` starts Claude Code against the
-# LiteLLM proxy on amst instead of Anthropic. Import per dev host and set
-# my.aiClient.url. See docs/user/ai-server-setup.md.
+# `claude-local`: Claude Code against the AI server on amst, see docs/user/ai-server-setup.md.
 { config, lib, ... }:
 
 let
