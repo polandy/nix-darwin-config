@@ -23,7 +23,7 @@ revokes the permission after each `darwin-rebuild switch`. Homebrew Cask install
 The failure mode is easy to misdiagnose: the app keeps running but its permission-dependent
 features stop working without any error.
 
-When adding a new app,
+Currently covered: AeroSpace (Accessibility). When adding a new app,
 check whether it will request a TCC permission — if yes, it goes in the homebrew casks list.
 
 ## Colima Container Runtime
