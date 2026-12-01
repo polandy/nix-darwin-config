@@ -95,8 +95,7 @@ in
       set -g @continuum-restore 'on'
       set -g @continuum-save-interval '15'
 
-      # Not via programs.tmux.plugins: continuum hooks into
-      # status-right and must load after it
+      # Not via programs.tmux.plugins: continuum hooks into status-right and must load after it
       run-shell ${pkgs.tmuxPlugins.resurrect.rtp}
       run-shell ${pkgs.tmuxPlugins.continuum.rtp}
     '';

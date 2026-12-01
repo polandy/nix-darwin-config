@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Sunshine prep-cmd "do": render the desktop on a headless output at the client's resolution.
-# coolermaster has no monitor attached, so Hyprland would otherwise only offer its 1920x1080 FALLBACK.
+# No monitor attached: without a headless output at the client's resolution Hyprland offers only 1920x1080.
 set -euo pipefail
 
 output=SUNSHINE
