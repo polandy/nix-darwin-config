@@ -12,9 +12,7 @@
       "herdr"
     ];
     casks = [
-      # AeroSpace must come from Homebrew: macOS ties the
-      # Accessibility permission to the binary path, and nix store paths
-      # change on every update, silently breaking all hotkeys.
+      # Accessibility permission is tied to the binary path, which Nix changes on every update.
       "nikitabobko/tap/aerospace"
       "ghostty"
       "raycast"

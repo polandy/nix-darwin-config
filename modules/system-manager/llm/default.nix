@@ -5,10 +5,6 @@ let
   cfg = config.llm;
 in
 {
-  # Local LLM setup on coolermaster: Ollama limits, the bwrap sandbox tool
-  # (oc-sandbox, its opencode config) and its network access (egress proxy,
-  # chat-only Ollama socket), the GPU lock and the jobs (bench, pilot) that run
-  # as the agent user. Values shared between the files below are the options here.
   imports = [
     ./ollama.nix
     ./firewall.nix

@@ -23,9 +23,5 @@
     Session=hyprland
   '';
 
-  # Stationary host: always use the home DNS server, never the router's.
-  # The LAN address stays out of this public repo, so the file is host-local:
-  # /etc/NetworkManager/conf.d/dns-local.conf containing
-  #   [global-dns-domain-*]
-  #   servers=<home-dns-ip>
+  # Home DNS server via host-local dns-local.conf (docs/user/coolermaster-host-local-files.md).
 }

@@ -5,9 +5,7 @@ let
   inherit (import ./sockets.nix { inherit cfg pkgs; }) sandboxSocket socketBridge;
   proxy = "127.0.0.1:${toString cfg.ports.proxy}";
   etcPath = lib.removePrefix "/etc/";
-  # Egress lock for the agent user outside the sandbox (the sandbox itself has
-  # its own network namespace without a route): only the local proxy. Own table,
-  # leaves Docker's and other tables alone.
+  # Agent user outside the sandbox may reach only the local proxy.
   rules = pkgs.writeText "oc-sandbox.nft" ''
     destroy table inet oc_sandbox
     table inet oc_sandbox {
@@ -45,9 +43,7 @@ in
     };
 
     environment.etc = {
-      # tinyproxy is the Arch package; the sandbox reaches it only through
-      # proxy.sock. HTTPS tunnels only, only hosts from the allowlist, which
-      # oc-net builds from base.filter plus open grants.
+      # Arch tinyproxy: HTTPS tunnels to allowlisted hosts only (oc-net adds open grants).
       "tinyproxy/tinyproxy.conf" = {
         replaceExisting = true;
         text = ''

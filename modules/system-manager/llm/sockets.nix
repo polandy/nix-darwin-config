@@ -1,5 +1,3 @@
-# Helpers for the sockets the bwrap sandbox reaches the host through
-# (filter.nix: Ollama, sandbox-net.nix: egress proxy). Not a module.
 { cfg, pkgs }:
 
 {

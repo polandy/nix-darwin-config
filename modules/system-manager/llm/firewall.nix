@@ -4,16 +4,7 @@ let
   cfg = config.llm;
   port = toString cfg.ports.ollama;
   allowDir = "/etc/ollama-lan";
-  # Ollama has no auth and binds 0.0.0.0, so the port is limited here instead:
-  # localhost and the hosts in the `allowed` set. Own table, so Docker's and
-  # oc-sandbox's tables stay untouched. The bwrap sandbox reaches Ollama over
-  # localhost through ollama-filter.
-  # No address lives in this public repo. Other hosts (LAN, or a container such
-  # as the Docker sandbox's Caddy) go into host-local files under
-  # ${allowDir}, e.g. ${allowDir}/allowed.nft containing
-  #   add element inet ollama_lan allowed { <ip> }
-  # Default without such a file: localhost only. The glob include is a no-op
-  # then, and the unit logs which files it loaded.
+  # Ollama has no auth and binds 0.0.0.0; allowed addresses live in host-local files, not this public repo.
   rules = pkgs.writeText "ollama-lan.nft" ''
     destroy table inet ollama_lan
     table inet ollama_lan {
