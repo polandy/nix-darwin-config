@@ -104,7 +104,6 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    # Never sleep, come back after a power cut, wake on LAN.
     power = {
       sleep = {
         computer = "never";

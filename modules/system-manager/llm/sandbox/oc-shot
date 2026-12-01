@@ -1,16 +1,7 @@
 #!/usr/bin/node
 // oc-shot <url> <out.png> [--width N] [--height N] [--mobile] [--dark|--light]
 //         [--full] [--click <css>]... [--wait <ms>]
-//
-// Screenshot with headless Chromium, meant for the opencode sandbox (lives in
-// @binDir@, which the sandbox sees read-only). Drives Chromium over
-// --remote-debugging-pipe (fd 3/4), so it opens no port. Only pages on
-// localhost and files under /work or /tmp are allowed; the output must be a
-// .png under /work or /tmp. Chromium cannot reach the outside in the sandbox
-// anyway (own network namespace, --no-proxy-server).
-//
-// --click clicks the elements one after another (e.g. a row, to expand
-// it), with a short pause in between.
+// CDP over --remote-debugging-pipe, so it opens no port.
 'use strict';
 const { spawn } = require('node:child_process');
 const { mkdtempSync, rmSync, writeFileSync, realpathSync, existsSync } = require('node:fs');
@@ -68,7 +59,6 @@ const outDir = path.dirname(out);
 if (!existsSync(outDir)) die(`directory not found: ${outDir}`);
 if (!under(realpathSync(outDir))) die('output only under /work or /tmp');
 
-// Start Chromium, CDP over a pipe.
 const profile = mkdtempSync(path.join(os.tmpdir(), 'oc-shot-'));
 const chrome = spawn(CHROMIUM, [
   '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
@@ -144,8 +134,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   if (opt.full) {
-    // Stretch the viewport to the page height instead of captureBeyondViewport, so
-    // the background (100vh, fixed) also reaches the bottom.
+    // Not captureBeyondViewport: a fixed 100vh background would stop short of the bottom.
     const m = await send('Page.getLayoutMetrics', {}, s);
     const size = m.cssContentSize || m.contentSize;
     await send('Emulation.setDeviceMetricsOverride', {

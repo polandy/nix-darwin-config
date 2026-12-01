@@ -1,9 +1,6 @@
 #!/bin/bash
 # oc <repo> [-c|--continue] [-s|--session <id>]
-#
-# Starts opencode in the sandbox (as @agentUser@). In a herdr pane, a filter proxy
-# runs as the caller and forwards only status messages for this pane to herdr.
-# The real herdr socket never enters the sandbox.
+# The real herdr socket never enters the sandbox; a filter forwards only this pane's status.
 set -euo pipefail
 
 readonly FILTER=@herdrFilter@

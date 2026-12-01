@@ -1,8 +1,5 @@
 #!/bin/sh
-# Runs in the bwrap sandbox (started by oc-sandbox): key into the environment (only
-# present for cloud models), bridges 127.0.0.1:@proxyPort@ -> proxy.sock (egress) and
-# 127.0.0.1:@ollamaPort@ -> ollama.sock (local model, chat API only), then opencode.
-# In --run mode the prompt is in /run/oc/prompt and is passed as the last argument.
+# Runs inside the bwrap sandbox: bridges the host sockets to localhost ports, then starts opencode.
 set -eu
 if [ -r /run/oc/openrouter-key ]; then
   OPENROUTER_API_KEY=$(cat /run/oc/openrouter-key)

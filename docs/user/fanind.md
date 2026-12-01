@@ -6,11 +6,8 @@ and turned on in `hosts/coolermaster/system.nix` (`fanind.enable`). It is modell
 `deploy/systemd/fanind.service`, with the changes fanin's install doc names for Claude workers:
 
 - runs as `andy`, not `fanin`, because Claude workers run in andy's herdr server; no `ProtectHome`;
-- binary, config and env file stay where the pilot had them: `~/.local/share/fanin/bin/fanind`,
-  `--config ~/.config/fanin`, `EnvironmentFile=~/.config/fanin/fanind.env`;
-- `PATH` starts with `~/.nix-profile/bin`, where `git` and `gh` come from (`herdr`, `claude` are in `/usr/bin`);
-- `Restart=on-failure`, after `network-online.target`, started by `system-manager.target` (wanted by
-  `graphical.target`) on boot and on `just switch`;
+- binary, config and env file stay where the pilot had them (see below);
+- `PATH` starts with `~/.nix-profile/bin`, where `git` and `gh` come from;
 - `X-RestartIfChanged=false`: `just switch` never restarts a running fanind, since that kills running tasks.
 
 `NoNewPrivileges=true` is kept from the pilot unit. It blocks `sudo`, so before fanin gets an
@@ -71,7 +68,4 @@ keeps that name; do not rename it. Between `disable --now` and `just switch` the
 bash modules/system-manager/tests/fanind-unit.sh "$(nix build --no-link --print-out-paths .#systemConfigs.coolermaster)"
 ```
 
-It checks the built unit against the pilot's binary path, flags, user, env file and restart policy.
-
-CI runs the same check after building `systemConfigs.coolermaster`, so a change that breaks it fails the
-`system coolermaster` job.
+CI runs the same check after building `systemConfigs.coolermaster`.

@@ -45,7 +45,6 @@ while (( $# )); do
 done
 (( ${#repos[@]} )) || repos=("${REPOS[@]}")
 
-# Only what is new or changed against the commit (git status), not the whole checkout.
 for r in "${repos[@]}"; do
   d=$SRV/$r
   [[ -d $d/.git ]] || continue

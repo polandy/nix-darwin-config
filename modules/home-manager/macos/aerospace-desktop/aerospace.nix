@@ -23,8 +23,7 @@
     on-focused-monitor-changed = ["move-mouse monitor-lazy-center"]
     automatically-unhide-macos-hidden-apps = false
 
-    # AeroSpace doesn't inherit the Nix profile PATH. Use the profile dir, not store paths:
-    # sketchybar keeps its startup PATH and stale store paths leave plugins calling a hanging old aerospace.
+    # Profile dir, not store paths: sketchybar keeps its startup PATH, so stale store paths hang plugins.
     after-startup-command = [
       "exec-and-forget /bin/bash -c 'PATH=${config.home.profileDirectory}/bin:/opt/homebrew/bin:$PATH sketchybar'",
       "exec-and-forget /bin/bash -c 'PATH=${config.home.profileDirectory}/bin:/opt/homebrew/bin:$PATH ~/.config/borders/bordersrc'"
@@ -108,8 +107,7 @@
     right = "resize smart +50"
     esc = ["mode main"]
 
-    # Identical DisplayLink monitors get "(1)"/"(2)" suffixes in unstable order, so never match by suffix.
-    # Bare numbers are the left-to-right monitor sequence.
+    # Identical DisplayLink monitors get "(1)"/"(2)" suffixes in unstable order; bare numbers are left-to-right.
     [workspace-to-monitor-force-assignment]
     # Workspace 1 prefers the built-in display (webcam) when the lid is open.
     1 = ["Built-in", "SF16T", 1]

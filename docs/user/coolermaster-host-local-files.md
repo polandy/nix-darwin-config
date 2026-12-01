@@ -20,8 +20,7 @@ printf '[global-dns-domain-*]\nservers=<home-dns-ip>\n' \
   | sudo tee /etc/NetworkManager/conf.d/dns-local.conf
 sudo nmcli general reload conf
 
-# Only if another host needs Ollama (comma-separated, CIDR ranges work too). Since 2026-11-19
-# none does: the nuc monitors through the exporters, not the Ollama port.
+# Only if another host needs Ollama (comma-separated, CIDR ranges work too).
 sudo mkdir -p /etc/ollama-lan
 echo 'add element inet ollama_lan allowed { <ip> }' \
   | sudo tee /etc/ollama-lan/allowed.nft
@@ -54,7 +53,7 @@ header of `sandbox/oc-sandbox`). The host needs:
 | What | Why |
 |---|---|
 | user `aiagent` (own group, no login, locked, home 0700) | the sandbox runs as this user; nft rules match its uid |
-| `/home/aiagent/.openrouter-apikey` (aiagent, 0600, one line) | `llm.sandbox.keyFile`; read at runtime, never in the store. Key limit set by hand on openrouter.ai: credit limit 15 USD, reset weekly, expiry 90 days; replace the file when it expires (see [OpenRouter key](#openrouter-key)) |
+| `/home/aiagent/.openrouter-apikey` (aiagent, 0600, one line) | `llm.sandbox.keyFile`; read at runtime, never in the store; limits and renewal in [OpenRouter key](#openrouter-key) |
 | `/etc/sudoers.d/aiagent` (root, 0440) | andy may start the sandbox as aiagent and open grants with `oc-net` |
 | `/srv/aiagent` (aiagent, 0750, ACL `u:andy:rx`) | clones the agent works in (`llm.sandbox.repos`) |
 | `/etc/oc-pr/github-token` (root, 0600, one line) | `llm.sandbox.github.tokenFile`: the GitHub broker's token (`oc-pr`, see [GitHub token](#github-token)); without it `oc-pr` fails, the rest of the sandbox works |
@@ -116,7 +115,7 @@ The broker (`oc-pr`, [llm-module.md](../dev/llm-module.md)) pushes, opens and me
 worker's PRs with this token; it never enters the sandbox. Create it at
 <https://github.com/settings/personal-access-tokens/new>: fine-grained, resource owner `polandy`,
 expiry 90 days, repository access "Only select repositories" with the repos of
-`llm.sandbox.repos` (skipper-cd, Stella, framehive, honeycomb, fanin), permissions Contents: Read and
+`llm.sandbox.repos`, permissions Contents: Read and
 write, Pull requests: Read and write (Metadata: Read is added by GitHub). Nothing else, in
 particular no Workflows and no Administration. Then, without putting it into history or argv:
 

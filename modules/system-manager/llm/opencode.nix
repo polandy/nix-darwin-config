@@ -1,16 +1,12 @@
-# opencode config for the sandbox (not a module, imported by sandbox.nix).
-# Both directories live in the store; oc-sandbox mounts them read-only, so the
-# agent cannot change its own rules.
+# Not a module; oc-sandbox mounts these store paths read-only, so the agent cannot change its own rules.
 { cfg, lib, pkgs }:
 
 let
-  # Where oc-sandbox mounts the config inside the sandbox.
   mount = "${cfg.agentHome}/.config/opencode";
   localModels = lib.filterAttrs (_: m: lib.hasPrefix "ollama/" m.id) cfg.models;
   cloudModels = lib.filterAttrs (_: m: lib.hasPrefix "openrouter/" m.id) cfg.models;
   permissions = import ./permissions.nix { inherit lib; };
 
-  # OpenRouter provider routing; models with their own routing repeat it in a model-level body (modelBody).
   # allow_fallbacks: other endpoints of the same model only, never another model.
   routing = {
     require_parameters = true;
@@ -29,8 +25,6 @@ let
     public.data_collection = "allow";
   };
 
-  # The rest comes from sandbox/opencode/opencode.json; the models
-  # and the sandbox's Ollama bridge (inner) come from the llm options.
   # A model-level body replaces the provider-level one, so overridden models repeat the whole of it.
   modelBody = data: m: lib.optionalAttrs (m.routing != { }) {
     body.provider = routing // removeAttrs m.routing [ "zdr" "data_collection" "require_parameters" "allow_fallbacks" ] // dataPolicy.${data};
@@ -66,8 +60,7 @@ let
     };
   };
 
-  # Per-repo config (OPENCODE_CONFIG), named after the profile in oc-sandbox; opencode appends
-  # its permissions to the global ones, and the global denies are appended again after them.
+  # opencode appends repo permissions to the global ones, so the global denies are appended again.
   withDenies = p: p // { permissions = (p.permissions or [ ]) ++ permissions.deny; };
   repoProfiles = lib.mapAttrs (_: withDenies) {
     # Pilot clones stella-*: pilot rules before the repo's own instructions.
@@ -96,8 +89,7 @@ in
     jq . ${json "opencode" (settings "public")} > $out
   '';
 
-  # Checks the permissions of both variants and of every profile on top (tests/oc-permissions.sh);
-  # the probe profile allows everything and must still get every deny.
+  # The probe profile allows everything and must still get every deny.
   repos = pkgs.runCommand "oc-sandbox-repos" { nativeBuildInputs = [ pkgs.bash pkgs.jq ]; } (
     lib.concatStrings (
       [ "mkdir $out\n" ]

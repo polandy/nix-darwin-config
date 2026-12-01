@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Build-time test for the sandbox's opencode permissions: the effect each case gets.
 # Usage: oc-permissions.sh <cases> <opencode.json> [<repo.json>]
-# Mirrors opencode 2.2.7: rules of all config files in load order, the last match wins
-# (none: ask); `*` matches anything, `?` one character, a trailing ` *` also nothing.
+# Mirrors opencode 2.2.7: last match wins (none: ask); a trailing ` *` also matches nothing.
 set -euo pipefail
 cases=$1; shift
 rules=$(jq -s '[.[].permissions // [] | .[]]' "$@")

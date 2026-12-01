@@ -1,5 +1,5 @@
 # <expected effect> TAB <action> TAB <resource>; shell resources are single commands as opencode splits them.
-# Normal work: no prompts (first OpenRouter run in skipper-cd: "ls -la /work && git -C /work status").
+# Normal work: no prompts.
 allow	shell	ls -la /work
 allow	shell	git -C /work status
 allow	shell	git status

@@ -1,6 +1,6 @@
 # sops-nix Setup
 
-This document describes how secrets management with [sops-nix](https://github.com/Mic92/sops-nix) was set up in this repo, and how to maintain it.
+How secrets are managed with [sops-nix](https://github.com/Mic92/sops-nix) in this repo, and how to maintain it.
 
 ## How it works
 
@@ -13,17 +13,13 @@ At `darwin-rebuild switch`, sops-nix reads the age key, decrypts each secret to 
 
 ---
 
-## Initial setup steps performed on amba
+## First key and secrets file
 
 ### 1. Install prerequisites
-
-Tools were made available via `nix shell`:
 
 ```sh
 nix shell nixpkgs#sops nixpkgs#age nixpkgs#ssh-to-age
 ```
-
-These are not yet added as permanent packages — add them to `modules/base/packages.nix` when desired.
 
 ### 2. Generate the age private key
 
@@ -35,29 +31,15 @@ ssh-to-age -private-key -i ~/.ssh/id_ed25519 -o ~/.config/sops/age/keys.txt
 
 # Derive the age public key (use this in .sops.yaml):
 cat ~/.ssh/id_ed25519.pub | ssh-to-age
-# Output: age17hew4gnwapvvv53vyzmcgsk8y65spqg79r0kzs2dfpacteewts7s5dqdwz
 ```
 
 > **Note:** The age private key is fully recoverable from `~/.ssh/id_ed25519`. Back up the SSH private key (e.g. in Bitwarden and KeePassXC). If the SSH key is lost, re-run `ssh-to-age` on the restored key to regenerate `~/.config/sops/age/keys.txt`.
 >
 > **Note:** `ssh-to-age` does not support passphrase-protected SSH keys. The SSH key at `~/.ssh/id_ed25519` must have no passphrase.
 
-### 3. Create `.sops.yaml`
+### 3. Create the encrypted secrets file
 
-Added to repo root. Declares the age public key for amba and a creation rule so any `secrets/*.yaml` file is encrypted for that key:
-
-```yaml
-keys:
-  - &amba age1a38p5ur3qfj4flfvjddqdzvhnm8eed390e8v220lxntd3g6jug0qcqytqj
-
-creation_rules:
-  - path_regex: secrets/.*\.yaml$
-    key_groups:
-      - age:
-          - *amba
-```
-
-### 4. Create the encrypted secrets file
+`.sops.yaml` at the repo root lists the recipients' public keys and encrypts every `secrets/*.yaml` for them.
 
 ```sh
 # Write plaintext to a file inside secrets/ so it matches the path_regex
@@ -80,28 +62,6 @@ Verify decryption works:
 ```sh
 SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops --decrypt secrets/syncthing.yaml
 ```
-
-### 5. Add sops-nix to `flake.nix`
-
-```nix
-inputs = {
-  sops-nix.url = "github:Mic92/sops-nix";
-  sops-nix.inputs.nixpkgs.follows = "nixpkgs";
-};
-
-outputs = inputs@{ ..., sops-nix, ... }:
-# In amba's darwinSystem:
-specialArgs = { inherit self lib home-manager sops-nix; };
-```
-
-### 6. Add sops-nix Home Manager module to amba
-
-In `hosts/amba/default.nix`:
-
-```nix
-home-manager.sharedModules = [ sops-nix.homeManagerModules.sops ];
-```
-
 
 ---
 

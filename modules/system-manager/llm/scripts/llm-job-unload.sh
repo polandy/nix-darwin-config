@@ -1,6 +1,4 @@
-# llm-job-unload <name>: ExecStopPost of llm-job@<name> (as root). Unloads every loaded
-# Ollama model when @jobsDir@/<name>.env sets OLLAMA_KEEP_ALIVE=0. The agent user only
-# reaches the chat API (ollama-filter), hence this step outside the job.
+# Runs as root outside the job: the agent user only reaches the chat API, which cannot unload.
 name=${1:-}
 [[ $name =~ ^[a-z0-9-]{1,48}$ ]] || exit 0
 env=@jobsDir@/$name.env

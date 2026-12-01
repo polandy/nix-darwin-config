@@ -1,5 +1,3 @@
--- Hyprland configuration
--- See https://wiki.hypr.land/Configuring/Start/
 -- API stubs: /usr/share/hypr/stubs/hl.meta.lua
 
 -- Monitor config — kanshi handles multi-monitor profiles
@@ -10,17 +8,14 @@ hl.monitor({
     scale    = 1.25,
 })
 
--- Variables
 local mod         = "SUPER"
 local terminal    = "alacritty"
 local fileManager = "thunar"
 
--- Environment variables
 hl.env("XCURSOR_SIZE", "24")
 hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
 hl.env("XDG_SESSION_TYPE", "wayland")
 
--- Autostart
 hl.on("hyprland.start", function()
     hl.exec_cmd("~/.config/waybar/launch-hyprland.sh")
     hl.exec_cmd("env QT_QPA_PLATFORM=xcb nextcloud")
@@ -68,7 +63,6 @@ hl.config({
 
         layout = "dwindle",
 
-        -- Drag window borders/gaps with the mouse to resize
         resize_on_border        = true,
         extend_border_grab_area = 10,
 
@@ -122,7 +116,6 @@ hl.animation({ leaf = "fade",       enabled = true, speed = 1, bezier = "snap" }
 hl.animation({ leaf = "border",     enabled = true, speed = 1, bezier = "snap" })
 hl.animation({ leaf = "workspaces", enabled = false })
 
--- Window rules
 hl.window_rule({
     name  = "suppress-maximize",
     match = { class = ".*" },
@@ -159,16 +152,13 @@ hl.window_rule({
     workspace = "6",
 })
 
--- Blur behind dunst so notifications stay readable over terminals.
--- "notifications" is dunst's layer-shell namespace.
+-- Blur behind dunst (layer-shell namespace "notifications") so notifications stay readable.
 hl.layer_rule({
     name  = "blur-notifications",
     match = { namespace = "^(notifications)$" },
     blur  = true,
     ignore_alpha = 0.3,
 })
-
--- ─── Keybindings ──────────────────────────────────────────────────────────────
 
 local function bind(mods, key, action, opts)
     local keys = mods == "" and key or (mods .. " + " .. key)
@@ -177,14 +167,11 @@ end
 
 local exec = hl.dsp.exec_cmd
 
--- Core
 bind(mod,              "Return", exec(terminal))
 bind(mod,              "D",      exec("rofi -show run"))
 bind(mod .. " + CTRL", "D",      exec("rofi -show combi"))
 bind(mod,              "Tab",    exec("rofi -show window"))
--- hyprswitch 5 installs its own submap (via hyprctl eval) for repeated Tab presses.
--- Its Alt release bind never fires: Hyprland only matches release binds in the submap the key was
--- pressed in, and Alt goes down in the default submap. So close (and switch) from here; no-op if closed.
+-- hyprswitch's own Alt release bind never fires (release binds match only the press submap), so close here.
 bind("ALT",            "Tab",    exec("hyprswitch gui --mod-key ALT --key TAB --close mod-key-release && hyprswitch dispatch"))
 bind("ALT",            "Alt_L",  exec("hyprswitch close"), { release = true, transparent = true })
 bind(mod,              "E",      exec(fileManager))
@@ -200,7 +187,6 @@ bind(mod .. " + SHIFT", "C",     exec("hyprctl reload"))
 bind(mod .. " + SHIFT", "W",     exec("pkill waybar && ~/.config/waybar/launch-hyprland.sh"))
 bind(mod,              "Escape", exec("hyprlock-safe"))
 
--- Focus / move windows — arrow keys + HJKL
 local directions = {
     { key = "left",  vim = "H", dir = "left" },
     { key = "right", vim = "L", dir = "right" },
@@ -214,14 +200,12 @@ for _, d in ipairs(directions) do
     bind(mod .. " + SHIFT", d.vim, hl.dsp.window.move({ direction = d.dir }))
 end
 
--- Workspaces — numbered (0 → 10)
 for i = 1, 10 do
     local key = tostring(i % 10)
     bind(mod,               key, hl.dsp.focus({ workspace = tostring(i) }))
     bind(mod .. " + SHIFT", key, hl.dsp.window.move({ workspace = tostring(i), follow = true }))
 end
 
--- Workspaces — navigation
 bind(mod,               "Prior",     hl.dsp.focus({ workspace = "e-1" }))
 bind(mod,               "Next",      hl.dsp.focus({ workspace = "e+1" }))
 bind(mod .. " + CTRL",  "H",         hl.dsp.focus({ workspace = "e-1" }))
@@ -232,45 +216,35 @@ bind(mod .. " + SHIFT", "BackSpace", hl.dsp.focus({ workspace = "previous" }))
 bind(mod .. " + SHIFT", "B",         hl.dsp.window.move({ workspace = "previous", follow = true }))
 bind(mod,               "N",         hl.dsp.focus({ workspace = "empty" }))
 
--- Special workspace (scratchpad)
 bind(mod,               "S", hl.dsp.workspace.toggle_special("default"))
 bind(mod .. " + SHIFT", "S", hl.dsp.window.move({ workspace = "special:default", follow = true }))
 
--- Mouse workspace scroll
 bind(mod, "mouse_down", hl.dsp.focus({ workspace = "e+1" }))
 bind(mod, "mouse_up",   hl.dsp.focus({ workspace = "e-1" }))
 
--- Move/resize with mouse
 bind(mod, "mouse:272", hl.dsp.window.drag(),   { mouse = true })
 bind(mod, "mouse:273", hl.dsp.window.resize(), { mouse = true })
 
--- Hardware keys stay local even while a fullscreen app (Moonlight streaming another host) inhibits
--- shortcuts: all other binds then go to the remote desktop, Ctrl+Alt+Shift+Z releases them.
+-- Hardware keys stay local while a fullscreen app (Moonlight) inhibits shortcuts; Ctrl+Alt+Shift+Z releases them.
 local noInhibit = { dont_inhibit = true }
 
--- Volume
 bind("",  "XF86AudioRaiseVolume", exec("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"), noInhibit)
 bind("",  "XF86AudioLowerVolume", exec("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), noInhibit)
 bind("",  "XF86AudioMute",        exec("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), noInhibit)
 bind(mod, "XF86AudioMute",        exec("pavucontrol"))
 
--- Media
 bind("", "XF86AudioPlay",  exec("playerctl play-pause"), noInhibit)
 bind("", "XF86AudioPause", exec("playerctl play-pause"), noInhibit)
 bind("", "XF86AudioNext",  exec("playerctl next"), noInhibit)
 bind("", "XF86AudioPrev",  exec("playerctl previous"), noInhibit)
 
--- Brightness
 bind("", "XF86MonBrightnessUp",   exec("brightnessctl set +5%"), noInhibit)
 bind("", "XF86MonBrightnessDown", exec("brightnessctl set 5%-"), noInhibit)
 
--- Display / monitor management
 bind("",  "XF86Display", exec("nwg-displays"))
 bind(mod, "M",           exec("kanshictl reload"))
 
--- Clamshell mode: kanshi owns the outputs (it re-enables anything disabled behind its back), so
--- the lid switches kanshi profiles. "clamshell" only matches with one external monitor connected,
--- "clamshell-dual" with two; reloading lets kanshi pick the first matching profile again.
+-- kanshi owns the outputs (re-enables anything disabled behind its back), so the lid switches kanshi profiles.
 local clamshell = "kanshictl switch clamshell || kanshictl switch clamshell-dual"
 bind("", "switch:on:Lid Switch",  exec(clamshell),           { locked = true, dont_inhibit = true })
 bind("", "switch:off:Lid Switch", exec("kanshictl reload"), { locked = true, dont_inhibit = true })
@@ -280,10 +254,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("sleep 1 && grep -q closed /proc/acpi/button/lid/LID/state && { " .. clamshell .. "; }")
 end)
 
--- Workspaces per monitor: with two or more monitors, workspaces 1-5 live on the leftmost and 6-10
--- on the next one. Monitor names change with the kanshi profile (clamshell, HDMI), so the rules
--- are switched whenever the layout changes and existing workspaces are moved over. Rules can't be
--- deleted, only disabled, so one rule per workspace/monitor pair is cached and toggled.
+-- Rules can't be deleted, only disabled, so one rule per workspace/monitor pair is cached and toggled.
 local wsRules = {}
 
 local function wsRule(ws, monitor)
@@ -318,8 +289,7 @@ hl.on("monitor.added",         assignWorkspaces)
 hl.on("monitor.removed",        assignWorkspaces)
 hl.on("monitor.layout_changed", assignWorkspaces)
 
--- Screenshots, macOS-style: 3 = all screens, 4 = area (click selects a window), 5 = active window.
--- Saved and copied; with CTRL only copied.
+-- macOS-style: 3 = all screens, 4 = area, 5 = active window; with CTRL only copied.
 local function screenshot(mode, target)
     return exec("grimblast --notify --freeze " .. mode .. " " .. target
         .. (mode == "copysave" and [[ ~/Pictures/Screenshots/$(date +%Y-%m-%d_%H-%M-%S).png]] or ""))
@@ -331,9 +301,6 @@ for key, target in pairs(screenshotTargets) do
 end
 bind("", "Print", screenshot("copysave", "area"))
 
--- ─── Submaps ──────────────────────────────────────────────────────────────────
-
--- Run a dispatcher, then leave the submap
 local function andReset(action)
     return function()
         hl.dispatch(action)
@@ -341,7 +308,6 @@ local function andReset(action)
     end
 end
 
--- kblayout — keyboard layout switching
 local function setLayout(layout, options)
     return function()
         hl.config({ input = { kb_layout = layout, kb_options = options } })
@@ -356,7 +322,6 @@ hl.define_submap("kblayout", function()
     bind("", "Escape", hl.dsp.submap("reset"))
 end)
 
--- resize
 bind(mod, "R", hl.dsp.submap("resize"))
 hl.define_submap("resize", function()
     local steps = {
@@ -373,7 +338,6 @@ hl.define_submap("resize", function()
     bind("", "Escape", hl.dsp.submap("reset"))
 end)
 
--- system — power/session management
 bind(mod, "Pause", hl.dsp.submap("system"))
 hl.define_submap("system", function()
     bind("",      "L",      andReset(exec("hyprlock-safe")))
@@ -385,16 +349,12 @@ hl.define_submap("system", function()
     bind("",      "Escape", hl.dsp.submap("reset"))
 end)
 
--- thinkpad — ThinkPad-specific
 bind(mod, "T", hl.dsp.submap("thinkpad"))
 hl.define_submap("thinkpad", function()
     bind("", "Escape", hl.dsp.submap("reset"))
 end)
 
--- ─── Host overrides ───────────────────────────────────────────────────────────
-
--- hosts/<host>/home.nix may deploy a host.lua next to this file (e.g. NVIDIA env on coolermaster).
--- Loaded last, so it can add to or override anything above.
+-- Optional host.lua from hosts/<host>/home.nix, loaded last so it can override anything above.
 local hostConfig = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/hypr/host.lua"
 local f = io.open(hostConfig, "r")
 if f then

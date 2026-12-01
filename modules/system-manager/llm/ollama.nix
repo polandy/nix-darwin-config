@@ -2,16 +2,14 @@
 
 let
   cfg = config.llm;
-  # ollama.service comes from the Arch package; system-manager would replace a
-  # unit defined in systemd.services completely, so it only gets drop-ins.
+  # Arch ships ollama.service; defining it in systemd.services would replace it, so only drop-ins.
   dropIn = name: text: {
     "systemd/system/ollama.service.d/${name}.conf".text = "[Service]\n" + text;
   };
 in
 {
   config = lib.mkIf cfg.enable {
-    # Local LLM work wins CPU against end-to-end test containers, which may run
-    # next to it (owner decision 4.2 a). Docker: --cgroup-parent e2e.slice.
+    # Wins CPU against e2e test containers (Docker: --cgroup-parent e2e.slice).
     systemd.slices.llm = {
       description = "Local LLM (ollama, bench, pilot)";
       sliceConfig.CPUWeight = 200;
@@ -22,9 +20,7 @@ in
     };
 
     environment.etc =
-      # Hosts other than localhost (host-local allow files, see firewall.nix)
-      # need 0.0.0.0. Once the Docker sandbox is gone and none is left,
-      # 127.0.0.1 is enough.
+      # 0.0.0.0 for the hosts in the firewall.nix allow files; 127.0.0.1 once none is left.
       dropIn "override" ''
         Environment="OLLAMA_HOST=0.0.0.0:${toString cfg.ports.ollama}"
       ''

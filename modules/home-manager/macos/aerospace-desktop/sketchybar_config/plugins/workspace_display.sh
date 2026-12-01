@@ -1,7 +1,6 @@
 #!/bin/bash
 
-# AeroSpace monitor ids are left-to-right; sketchybar display numbers are NSScreen
-# arrangement ids (main first), so join them by left-to-right rank of the frames.
+# AeroSpace ids are left-to-right, sketchybar's are NSScreen ids (main first): join by frame rank.
 USER_NAME=$(id -un)
 export PATH="/run/current-system/sw/bin:/etc/profiles/per-user/$USER_NAME/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 

@@ -2,42 +2,12 @@
 # oc-sandbox <repo> [-c|--continue] [-s|--session <id>] [--model <id>] [--herdr <socket> <pane-id>]
 # oc-sandbox <repo> --run [--model <id>] [-s|--session <id>] [--title <text>]  < prompt
 # oc-sandbox <repo> --script  < bash-script
-#
-# Starts opencode as user aiagent in a bwrap sandbox. Called by andy
-# via `oc <repo>` (starts the herdr filter if needed) or directly:
-#   sudo -u @agentUser@ @binDir@/oc-sandbox <repo>
-# Plan: ai-sandbox docs/dev/opencode-sandbox-plan.md (phases 2, 5)
-#
-# Visible in the sandbox: /usr, /nix/store, selected /etc files (all ro),
-# the clone @agentDir@/<repo> as /work (rw), separate state per repo as
-# ~/.local/share, ~/.local/state, ~/.cache (rw) and the opencode config (ro).
-# Own network namespace: the only way out is the Unix socket of the
-# egress proxy (@socketDir@/proxy.sock), which socat offers in the sandbox as
-# 127.0.0.1:@proxyPort@. This also hides abstract Unix sockets (X11 etc.) and
-# the host's localhost services.
-#
-# Model (--model, default from the global opencode.json): cloud models get the key and
-# egress proxy, local ones (ollama/…) only @socketDir@/ollama.sock (-> ollama-filter, chat
-# API only) and neither key nor egress. Private data thus stays on the host.
-# OpenRouter data policy (oc-config): ZDR endpoints only, except for the public repos
-# (@publicRepos@), where providers may collect data. Unknown repos get ZDR.
-#
-# --run: headless (`opencode run --auto --format json`), prompt from stdin, JSON events on
-# stdout. Only here --auto applies: "ask" rules are allowed, "deny" stays. For bench and
-# pilot (caller runs as aiagent; GPU lock and timeout are the caller's job).
-#
-# Fixed repos get the GitHub broker's socket as /run/oc/pr.sock: `oc-pr push|pr-create|merge`
-# (feature branches only, merge on a green gate); the token stays on the host.
-#
-# --script: bash script from stdin in the same sandbox, without key, without sockets (no network).
-# For everything that runs agent code or touches the agent's .git (evaluation: build, test,
-# git diff), so that it never runs unprotected as aiagent. Output on stdout.
+# --script runs agent code (build, test, git diff) without key or sockets, never unprotected as aiagent.
 set -euo pipefail
 
 readonly AGENT=@agentUser@
 readonly AGENT_HOME=@agentHome@
 readonly SRV=@agentDir@
-# opencode config, repo profiles and inner live in the Nix store (ro, also in the sandbox).
 readonly OPENCODE=@opencode@ OPENCODE_MOUNT=@opencodeMount@
 readonly REPOS=@repoProfiles@
 readonly INNER=@inner@ OC_CONFIG=@ocConfig@
@@ -123,8 +93,7 @@ else
   [[ -r $KEYFILE ]] || die "key missing: $KEYFILE"
   [[ -S $PROXY_DIR/proxy.sock ]] || echo "oc-sandbox: warning: $PROXY_DIR/proxy.sock missing, no network" >&2
 fi
-# No --new-session (breaks SIGWINCH/resize of the TUI). Protection against TTY injection
-# comes instead from legacy_tiocsti=0 and sudo's own PTY (use_pty).
+# No --new-session (breaks TUI resize): legacy_tiocsti=0 and sudo's use_pty stop TTY injection instead.
 [[ $(</proc/sys/dev/tty/legacy_tiocsti) == 0 ]] || die "dev.tty.legacy_tiocsti is not 0"
 
 # State per repo, so sessions and caches are not shared between repos.
@@ -211,7 +180,6 @@ if [[ -f $REPOS/${repo_json:-$profile}.json ]]; then
   args+=(--ro-bind "$REPOS/${repo_json:-$profile}.json" /run/oc/repo.json --setenv OPENCODE_CONFIG /run/oc/repo.json)
 fi
 
-# Toolchain environment per repo (offline).
 case $profile in
   skipper-cd)
     args+=(--setenv GOFLAGS -mod=vendor --setenv GOPROXY off --setenv GOTOOLCHAIN local

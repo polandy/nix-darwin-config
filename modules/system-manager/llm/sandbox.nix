@@ -4,10 +4,7 @@ let
   cfg = config.llm;
   opencode = import ./opencode.nix { inherit cfg lib pkgs; };
 
-  # The scripts in sandbox/ are the reviewed ai-sandbox versions; only paths,
-  # ports, models and repos are @placeholders@ filled from the llm options. They
-  # keep their host interpreters and call host tools (bwrap, opencode, socat,
-  # chromium from Arch) by name, inside and outside the sandbox, as before.
+  # Reviewed ai-sandbox scripts: only @placeholders@ are filled; host tools stay called by name.
   vars = {
     inherit (cfg) agentUser agentHome agentDir ownerUser binDir socketDir sandboxNetDir;
     inherit (cfg.sandbox) keyFile;
@@ -53,8 +50,7 @@ let
     ${pkgs.nodejs}/bin/node --check "$target"
   '';
 
-  # Called by name, so linked into binDir. oc-sandbox and oc-net are named in
-  # sudoers (host-local /etc/sudoers.d), oc-shot and oc-preview run in the sandbox.
+  # Linked into binDir: sudoers (host-local) and the sandbox call them by name.
   linked = {
     oc-sandbox = shell "oc-sandbox";
     oc = shell "oc";
