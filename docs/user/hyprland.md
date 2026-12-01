@@ -88,10 +88,8 @@ One-time setup:
 2. x1: add coolermaster in Moonlight and enter the PIN in the Sunshine web UI.
 3. Moonlight settings: *Capture system keyboard shortcuts* → *in fullscreen*.
 4. Sunshine web UI → *Applications* → *Desktop* → *Command Preparations*: add `sunshine-prep` as
-   *do*, leave *undo* empty. coolermaster has no monitor attached, so the script renders the
-   desktop on a headless output `SUNSHINE` at the client's resolution and refresh rate (scale 1.25
-   from 1440 lines up) and turns it on in case hypridle switched it off. The output stays after the
-   stream ends, so windows keep their place; a Hyprland restart drops it until the next stream.
+   *do*, leave *undo* empty. coolermaster has no monitor attached, so the script creates a headless
+   output at the client's resolution; it stays after the stream ends, so windows keep their place.
 
 Keybindings: in fullscreen Moonlight inhibits the x1's shortcuts, so `Super + …` goes to
 coolermaster. `Ctrl + Alt + Shift + Z` releases keyboard and mouse back to x1, `Ctrl + Alt + Shift + Q`

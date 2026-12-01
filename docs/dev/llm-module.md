@@ -23,10 +23,8 @@ system-manager module: `hosts/coolermaster/system.nix` imports it and turns it o
   `local` and `local-128k`. The module publishes them as
   a policy file that the orchestrator reads to pick a model. `local-nodraft` is not a policy class:
   it is the 64k Gemma without the base model's MTP draft model, because Ollama 0.40.11 does not plan
-  the draft's memory and runs out of CUDA memory on the 16 GB card. `oc-sandbox --model` and the
-  sandbox's `opencode.json` offer it like the other local models; the Stella pilot picks it per run
-  (model argument of its `stella-task.sh`), while the `pilot-gemma4` job still uses `local`. The
-  Ollama model `bench-gemma4-26b-nodraft` itself is created by hand on the host:
+  the draft's memory and runs out of CUDA memory on the 16 GB card. `oc-sandbox --model` offers it like
+  the other local models. The Ollama model `bench-gemma4-26b-nodraft` itself is created by hand on the host:
 
   ```sh
   ollama show --modelfile bench-gemma4-26b | grep -Ev '^DRAFT|draft_num_predict' > nodraft.Modelfile
@@ -45,11 +43,12 @@ system-manager module: `hosts/coolermaster/system.nix` imports it and turns it o
   list is declared, not looked up, because the clones have no remote and the sandbox reaches
   GitHub only through the broker below; keep it in sync with the GitHub visibility. Both variants share quantizations
   (fp4, nvfp4, fp8), the price cap and the limits (output 16k). All routing sits in
-  the provider-level `body`. Only models with `models.<name>.routing` (`gpt-sol` = openai/gpt-6.2-sol,
-  `cloud` = deepseek/deepseek-v4.1-flash) get a model-level `body`, which repeats the shared routing
-  with their own quantizations and `max_price` (`require_parameters`, `allow_fallbacks` and the data keys cannot be overridden; `cloud` allows fp8 only, within the shared cap; `gpt-sol` costs about 12x the shared cap and also allows `unknown`, the quantization OpenAI reports, else OpenRouter answers 404 "No endpoints found ... quantization"; this also admits other hosts that do not declare theirs) plus the same data policy; `tests/oc-config.sh` checks that.
-  `gpt-sol` and `minimax-flash` (minimax/minimax-m3.1-flash, the fallback until 2026-11-22) are no
-  policy classes, like `local-nodraft`; pick them with `--model`.
+  the provider-level `body`. Only models with `models.<name>.routing` get a model-level `body`, which repeats the shared
+  routing with their own quantizations and `max_price` plus the same data policy
+  (`require_parameters`, `allow_fallbacks` and the data keys cannot be overridden). `gpt-sol` also
+  allows the quantization `unknown`, which OpenAI reports; without it OpenRouter answers 404 "No
+  endpoints found ... quantization". `gpt-sol` and `minimax-flash` are no policy classes; pick
+  them with `--model`.
   `tests/oc-config.sh` checks the choice at build time. The OpenRouter block must use the v2 key
   `providers`: opencode 2.2.7 silently drops `body` under the legacy `provider` key.
 - **Permissions (auto mode).** bwrap is the security boundary: user aiagent, only the clone as

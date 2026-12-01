@@ -79,12 +79,9 @@ Alternative: **OpenRouter** offers an Anthropic-compatible endpoint (`ANTHROPIC_
 
 ## Claude Code hardening
 
-`modules/home-manager/generic/claude-code/` sets the following:
+`modules/home-manager/generic/claude-code/` sets allow/ask/deny permission lists (read-only tools allowed, edits and commits asked, privilege, network and secret access denied).
 
-- **allow**: `Read`, `Glob`, `Grep`, `git status/diff/log/show`, `ls`
-- **ask**: `Edit`, `Write`, `git commit/push`, `rm`, `mv`
-- **deny**: `sudo`, `su`, `chmod`, `chown`, `sysctl`, `launchctl`, `pmset`, `diskutil`, `rm -rf`, force push, `reset --hard`, `curl`, `wget`; reading `.env*`, `*.pem`, `~/.ssh`, `~/.aws`, `~/.gnupg`, sops keys; editing its own `settings.json`
-- **PreToolUse hook** (`guard-bash.sh`): permission rules only match the *start* of a command. The hook catches `ls; sudo x`, `echo $(curl …)`, `/usr/bin/sudo`, `"sudo"`, `find -exec sudo`, `… | bash`, `… | python3`, `bash -c`, `python3 -c`, `osascript -e`, `eval`, `ssh`, `env X=1 sudo`, `rm -r -f`, and similar. Exit code 2 blocks the call.
+- **PreToolUse hook** (`guard-bash.sh`): permission rules only match the *start* of a command, so the hook also catches denied commands inside chains, substitutions, pipes into interpreters and wrappers.
 
 Limits: the hook is regex-based defense in depth, not a sandbox. Base64, variables and generated scripts get past it. For real isolation, also turn on Claude Code's sandbox (`sandbox.enabled`).
 

@@ -7,8 +7,7 @@ Personal Nix configuration managing Linux (standalone home-manager) and macOS (n
 * Apply configuration (Linux or macOS): `just switch`
 * Upgrade Homebrew formulae and casks (macOS only): `just upgrade`
 * Build without activating (macOS only): `just build-darwin`
-* Update flake dependencies: `nix flake update`
-  (a weekly workflow does this and opens a PR; its commit is signed by GitHub via `peter-evans/create-pull-request` with `sign-commits`, as `main` requires signed commits; the workflow then dispatches `ci.yml` on that branch, since PRs opened with `GITHUB_TOKEN` trigger no checks)
+* Update flake dependencies: `nix flake update` (a weekly workflow also opens a signed PR for it)
 
 ## Primary Tools
 
@@ -102,8 +101,6 @@ Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. Syst
 
 ## Directory Structure
 
-The repository follows a clean, modular structure that separates machine-specific configurations (hosts) from logical groupings of settings (modules).
-
 ```text
 nix-config/
 ├── flake.nix               # Entry point: darwinConfigurations + homeConfigurations
@@ -131,12 +128,7 @@ nix-config/
 
 ## Secrets Management
 
-Sensitive values (e.g. Syncthing device IDs) are encrypted with [sops-nix](https://github.com/Mic92/sops-nix) and stored in `secrets/` as YAML files. They are decrypted at activation time using an age private key stored at `~/.config/sops/age/keys.txt` on the local machine — never committed to git.
-
-* Encrypted secrets live in `secrets/*.yaml` (safe to commit — AES256-GCM encrypted)
-* Encryption keys and creation rules are declared in `.sops.yaml` at the repo root
-* At activation, sops-nix decrypts secrets to files under `/run/user/<uid>/secrets/` (or similar), owned by the relevant user
-* [Home Manager](https://github.com/nix-community/home-manager) modules consume secrets via `config.sops.secrets.<name>.path`
+Sensitive values (e.g. Syncthing device IDs) are encrypted with [sops-nix](https://github.com/Mic92/sops-nix) in `secrets/` and decrypted at activation with an age key that stays on the machine, never in git.
 
 For setup instructions and key management details, see [docs/dev/sops-nix.md](./docs/dev/sops-nix.md).
 
