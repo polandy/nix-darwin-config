@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Build-time test for sandbox/oc-config: which data policy each profile gets.
 # Usage: oc-config.sh <oc-config> "<public repos>"
 set -euo pipefail
 oc_config=$1 public=$2
@@ -34,7 +33,6 @@ expect "${first}x" zdr
 expect "$first $first" zdr
 expect "*" zdr
 
-# Shared settings in both variants.
 for p in "$first" unknown-repo; do
   cfg=$(run "$p" openrouter/test-model)
   jq -e '.model == "openrouter/test-model"' <<<"$cfg" >/dev/null || { echo "FAIL $p: model not set"; fail=1; }

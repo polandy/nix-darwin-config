@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Build-time test for the ollama-filter Caddyfile (filter.nix): runs it against
-# a stub upstream on the Ollama port and checks what passes. Needs the Nix
-# build sandbox (own loopback), because it binds the real filter and Ollama ports.
+# Needs the Nix build sandbox (own loopback): it binds the real filter and Ollama ports.
 # Usage: ollama-filter.sh <Caddyfile> <filter host:port> <ollama host:port>
 set -euo pipefail
 caddyfile=$1 filter=$2 ollama=$3
@@ -29,9 +27,7 @@ expect() {
   fi
 }
 
-# The sandbox reaches the filter through a socket bridge, so the Host header is
-# whatever the client sends: opencode sends 127.0.0.1:<ollama port>, curl
-# --unix-socket sends localhost. The filter must not depend on it.
+# Through the socket bridge the Host header is whatever the client sends; the filter must ignore it.
 for host in "$filter" "$ollama" localhost example.org; do
   expect 200 upstream GET /v1/models "$host"
   expect 200 upstream POST /v1/chat/completions "$host"

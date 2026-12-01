@@ -1,11 +1,6 @@
 # llm-gpu run <tag> <cmd> [args...]   Run cmd while holding the GPU lock.
 # llm-gpu status                      Print "free" (exit 0) or "busy <holder>" (exit 1).
-#
-# One local GPU user at a time (bench, pilot, local workers): @gpuLock@, group @group@.
-# run waits up to LLM_GPU_WAIT seconds (default 5400 = 90 min, owner decision 4.1). On timeout
-# it logs "deferred" (journal tag llm-gpu, and to LLM_GPU_LOG if set) and exits 75 (EX_TEMPFAIL);
-# no fallback to the cloud, the owner decides (7.1 b). The holder's tag is in the lock file.
-# The orchestrator calls "status" before it starts a worker and picks the cloud when busy.
+# On wait timeout (LLM_GPU_WAIT) exits 75 (EX_TEMPFAIL, "deferred"), never falls back to the cloud.
 lock=${LLM_GPU_LOCK:-@gpuLock@}
 usage() {
   echo "usage: llm-gpu run <tag> <cmd> [args...] | llm-gpu status" >&2

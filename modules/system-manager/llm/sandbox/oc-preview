@@ -1,10 +1,6 @@
 #!/bin/bash
 # oc-preview start|stop|status|log
-#
-# Starts the repo's app preview in the opencode sandbox in the background, only
-# on 127.0.0.1 in the sandbox's own network namespace (not visible to andy,
-# not reachable from outside). Take screenshots of it with oc-shot.
-# OC_REPO (set by oc-sandbox) selects the preview.
+# Binds 127.0.0.1 in the sandbox's own network namespace, so only oc-shot inside can reach it.
 set -euo pipefail
 
 readonly RUN=/tmp/oc-preview
