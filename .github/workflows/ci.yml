@@ -6,14 +6,34 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   format:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Check formatting
         run: nix run .#formatter.x86_64-linux -- --check .
+
+  workflows:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Lint workflows
+        run: |
+          nix run nixpkgs#actionlint
+          nix run nixpkgs#zizmor -- .github
 
   # `nix flake check` skips darwin/home/system configurations, so evaluate each one explicitly.
   evaluate:
@@ -30,9 +50,13 @@ jobs:
           - { name: "system coolermaster", os: ubuntu-latest, attr: 'systemConfigs.coolermaster' }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Evaluate
         run: nix eval --raw '.#${{ matrix.attr }}.drvPath'
       - name: Check fanind unit
