@@ -3,6 +3,7 @@
 - Own git worktree beside the checkout; one task per PR; docs in the same PR (`docs/user/` or `docs/dev/` only).
 - Local CI mirror before every push (see `.github/workflows/ci.yml`):
   - `nix run .#formatter.x86_64-linux -- --check .` (fix with `just fmt`)
+  - `nix run nixpkgs#actionlint` and `nix run nixpkgs#zizmor -- .github` (workflow lint)
   - `nix eval --raw '.#<attr>.drvPath'` for each configuration the change affects; darwin attrs evaluate only on macOS.
 - Never run `just switch` or any activation from a worker.
 - Commits are Conventional Commits (feat|fix|docs|chore|refactor|test|ci) without attribution lines.
