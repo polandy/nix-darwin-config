@@ -6,6 +6,7 @@
 - **Major updates:** Dependabot opens them as separate PRs that stay open; each becomes its own narrow task.
 - **Workflow lint:** CI job `workflows` runs `actionlint` and `zizmor`; run both locally before pushing (see `CLAUDE.md`).
 - **Nix lint:** CI job `nix-lint` runs `statix` and `deadnix` (`just lint`); `statix.toml` disables the empty-pattern and repeated-keys lints, and deadnix skips unused module arguments.
+- **Timeouts and concurrency:** every job sets `timeout-minutes` (15 for lint jobs, 45 for `evaluate`, 5 for auto-merge, 30 for the flake update); `ci.yml` cancels superseded `pull_request` runs per ref but never runs on `main`. There is no Nix cache action: Determinate's `magic-nix-cache` is discontinued, so jobs rebuild from `cache.nixos.org`.
 - **Other repos:** fanin (gomod, actions) and framehive (cargo) get their own `dependabot.yml` there; this repo has no such ecosystems.
 
 Auto-merge needs "Allow auto-merge" enabled in the repository settings and the CI checks required by the `main` ruleset.
