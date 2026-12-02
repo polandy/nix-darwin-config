@@ -35,6 +35,20 @@ jobs:
           nix run nixpkgs#actionlint
           nix run nixpkgs#zizmor -- .github
 
+  nix-lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Lint Nix
+        run: |
+          nix run nixpkgs#statix -- check .
+          nix run nixpkgs#deadnix -- --fail --no-lambda-pattern-names .
+
   # `nix flake check` skips darwin/home/system configurations, so evaluate each one explicitly.
   evaluate:
     strategy:

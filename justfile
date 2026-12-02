@@ -28,3 +28,7 @@ fmt:
 # Delete generations older than 14 days and collect garbage (keeps recent rollbacks)
 clean:
     sudo nix-collect-garbage --delete-older-than 14d
+
+lint:
+    nix run nixpkgs#statix -- check .
+    nix run nixpkgs#deadnix -- --fail --no-lambda-pattern-names .
