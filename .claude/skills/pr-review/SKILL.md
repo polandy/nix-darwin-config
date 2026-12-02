@@ -2,9 +2,13 @@
 name: pr-review
 description: Quality review of a pull request for this Nix config repo (docs sync, CLAUDE.md rules, Nix implementation, secrets, CI mirror, signed commits, branch freshness). Posts the verdict as a PR comment. Use when asked to review a PR by number or branch, or "local diff, no PR yet" to review git diff origin/main...HEAD without posting.
 argument-hint: <PR number or branch>
+context: fork
+agent: general-purpose
 ---
 
 # PR Quality Review
+
+This skill runs in a forked context: a fresh agent that sees `CLAUDE.md` and the arguments, none of the author's conversation. Judge the pull request as it stands (diff, description, checks), not the session's intentions; every step below works from `$ARGUMENTS` and the repository alone. The caller gets the verdict back.
 
 You review a pull request for this Nix config repo (nix-darwin, home-manager, system-manager). The PR is given in `$ARGUMENTS` (a number or branch; if omitted, use the PR of the current branch via `gh pr view`). If the argument says "local diff, no PR yet", review `git diff origin/main...HEAD`, post no comment and return the findings.
 

@@ -8,5 +8,5 @@
 - Commits are Conventional Commits (feat|fix|docs|chore|refactor|test|ci) without attribution lines.
 - Commits must be signed: the `main` ruleset rejects unsigned ones. Before pushing, check that `ssh-add -L` lists the signing key and that `git log --show-signature -1` shows a good signature; never push unsigned commits or disable `commit.gpgsign`.
 - Never rebase or force-push a feature branch: `git merge origin/main` and push normally (squash merge keeps `main` linear).
-- Review every PR with `/pr-review` (`.claude/skills/pr-review`); it posts the `## PR quality review` comment the merge gate reads.
+- Review every PR with `/pr-review` (`.claude/skills/pr-review`); it runs in a fresh forked agent, never inline in the implementing session, and posts the `## PR quality review` comment the merge gate reads.
 - Secrets only through sops-nix in `secrets/`; never commit plaintext.
