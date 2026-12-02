@@ -50,6 +50,7 @@ jobs:
           - { name: "system coolermaster", os: ubuntu-latest, attr: 'systemConfigs.coolermaster' }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
