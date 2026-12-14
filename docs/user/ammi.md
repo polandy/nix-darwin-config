@@ -57,7 +57,7 @@ This sets the hostname to `ammi`. Later updates: `git pull && just switch`.
 
 ### 5. Ollama allowlist
 
-The addresses that may reach Ollama live only on ammi, not in this public repo. One IPv4 address or CIDR per line, `#` starts a comment; the file must be owned by root and writable only by root:
+The addresses that may reach Ollama live only on ammi, not in this public repo. One IPv4 address or CIDR per line, `#` starts a comment; the file and `/etc/ollama` must be owned by root and writable only by root:
 
 ```bash
 sudo mkdir -p /etc/ollama

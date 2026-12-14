@@ -6,11 +6,13 @@ warnings=()
 warn() { warnings+=("$*"); }
 ipv4='^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$'
 
+root_only() { [ "$(stat -c '%u' "$1")" = 0 ] && [ $((0$(stat -c '%a' "$1") & 022)) = 0 ]; }
+
 clients=()
 if [ ! -f "$CLIENTS_FILE" ]; then
   warn "$CLIENTS_FILE missing"
-elif [ "$(stat -c '%u' "$CLIENTS_FILE")" != 0 ] || [ $((0$(stat -c '%a' "$CLIENTS_FILE") & 022)) != 0 ]; then
-  warn "$CLIENTS_FILE ignored: must be owned by root and writable only by root"
+elif ! root_only "$CLIENTS_FILE" || ! root_only "$(dirname "$CLIENTS_FILE")"; then
+  warn "$CLIENTS_FILE ignored: it and its directory must be owned by root and writable only by root"
 else
   while read -r line || [ -n "$line" ]; do
     line=${line%%#*}
