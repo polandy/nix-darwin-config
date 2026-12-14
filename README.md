@@ -89,7 +89,7 @@ Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. Syst
    nix run nix-darwin -- switch --flake .#amba   # or .#ambp
    ```
    The headless AI server `amst` has its own bootstrap script, see [docs/user/ai-server-setup.md](./docs/user/ai-server-setup.md).
-   The headless Mac mini `ammi` (Ollama server) is set up as described in [hosts/ammi/README.md](./hosts/ammi/README.md).
+   The headless Mac mini `ammi` (Ollama server) is set up as described in [docs/user/ammi.md](./docs/user/ammi.md).
 
 4. **Subsequent updates:**
    ```bash

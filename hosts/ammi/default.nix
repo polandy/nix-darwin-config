@@ -18,18 +18,25 @@
   my.headless = {
     enable = true;
     screenSharing.enable = true;
-    # 32 GB: 24 GB for the GPU (LLMs), ~8 GB left for macOS and services.
-    gpuWiredLimitMb = 24576;
+    # 32 GB: 26 GB for the GPU (model + KV cache + MLX workspace), 6 GB for macOS.
+    gpuWiredLimitMb = 26624;
     # Reached over the LAN (from outside through WireGuard), no Tailscale.
     ssh.authorizedKeys = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILZSN0OOhw0ZZXb3ZYHjlZmKk1ep8v1aaHRBPNfKtqTp andy@nuc"
     ];
   };
 
-  # Paperless runs on another host and calls the API over the LAN.
+  # Paperless and Open WebUI run on the nuc and call the API over the LAN.
   my.ollama = {
     enable = true;
     host = "0.0.0.0";
+    # The nuc's address, host-local since this repo is public (docs/user/ammi.md).
+    allowedClientsFile = "/etc/ollama/allowed-clients";
+    contextLength = 32768;
+    keepAlive = "1h";
+    # Two ~17 GB models do not fit in 26 GB.
+    maxLoadedModels = 1;
+    kvCacheType = "q8_0";
   };
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.

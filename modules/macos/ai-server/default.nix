@@ -51,6 +51,8 @@ let
   };
 in
 {
+  imports = [ ../headless ];
+
   options.my.aiServer = {
     enable = lib.mkEnableOption "headless MLX inference server";
 

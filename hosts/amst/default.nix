@@ -4,7 +4,6 @@
 {
   imports = [
     ../../modules/macos
-    ../../modules/macos/headless
     ../../modules/macos/ai-server
     ../../modules/home-manager
     home-manager.darwinModules.home-manager

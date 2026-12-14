@@ -1,4 +1,4 @@
-# Headless Mac server: power, SSH, optional Tailscale, fewer background services. See hosts/ammi/README.md.
+# Headless Mac server: power, SSH, optional Tailscale, fewer background services. See docs/user/ammi.md.
 { config, lib, ... }:
 
 let
@@ -50,8 +50,7 @@ in
       services.openssh.enable = true;
       services.tailscale.enable = cfg.tailscale.enable;
 
-      # Most macOS background agents only run in a GUI session, which a headless
-      # machine never has. What runs without one is handled here.
+      # Only background services that run without a GUI session need handling here.
       system.defaults.SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
       system.defaults.CustomSystemPreferences = {
         # Security data (XProtect etc.) still installs; OS updates are done by hand.
