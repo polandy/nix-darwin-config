@@ -104,19 +104,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    power = {
-      sleep = {
-        computer = "never";
-        display = "never";
-        harddisk = "never";
-      };
-      restartAfterPowerFailure = true;
+    # Power, SSH, the Tailscale daemon and the GPU limit come from the headless module.
+    my.headless = {
+      enable = true;
+      tailscale.enable = true;
+      inherit (cfg) gpuWiredLimitMb;
     };
-    networking.wakeOnLan.enable = true;
-
-    # Tailscale as a root daemon: the GUI app needs a logged-in user.
-    services.openssh.enable = true;
-    services.tailscale.enable = true;
 
     environment.systemPackages = [ pkgs.uv pkgs.litellm checkScript ];
 
@@ -132,12 +125,6 @@ in
 
     # Daemons, not user agents; `command` waits for the /nix volume (see docs/dev/ai-server.md).
     launchd.daemons = {
-      # sysctl values are not persistent, so reapply at every boot.
-      gpu-wired-limit.serviceConfig = {
-        ProgramArguments = [ "/usr/sbin/sysctl" "iogpu.wired_limit_mb=${toString cfg.gpuWiredLimitMb}" ];
-        RunAtLoad = true;
-      };
-
       mlx-server = {
         # Without --python, uv may pick Apple's Python 3.9, too old for mlx.
         command = lib.escapeShellArgs ([
