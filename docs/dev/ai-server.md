@@ -29,7 +29,7 @@ claude ──ANTHROPIC_BASE_URL──▶ tailscale serve :443 ──▶ LiteLLM 
 |------|----------|
 | `hosts/amst/default.nix` | Host: hostname, memory split, default model |
 | `hosts/amst/bootstrap.sh` | Idempotent first-time setup on a fresh Mac |
-| `modules/macos/ai-server/default.nix` | `my.aiServer` options: power, SSH, Tailscale, GPU limit, launchd daemons |
+| `modules/macos/ai-server/default.nix` | `my.aiServer` options: GPU limit, launchd daemons; enables `my.headless`: power, SSH, Tailscale, restart after a freeze, no Spotlight indexing, no automatic macOS updates or diagnostics upload (key-only SSH only once `my.headless.ssh.authorizedKeys` is set) |
 | `modules/macos/ai-server/check.sh` | `ai-server-check`: health check from FileVault to an end-to-end API request |
 | `modules/home-manager/generic/claude-code/` | Hardened Claude Code settings + PreToolUse hook (imported on `amst` only) |
 | `modules/home-manager/generic/ai-client.nix` | `claude-local` fish function for dev machines (`my.aiClient.url`) |

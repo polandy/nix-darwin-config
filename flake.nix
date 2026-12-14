@@ -25,6 +25,7 @@
         "ambp" = mkDarwin { host = "ambp"; };
         "amba" = mkDarwin { host = "amba"; };
         "amst" = mkDarwin { host = "amst"; };
+        "ammi" = mkDarwin { host = "ammi"; };
       };
 
       homeConfigurations = {
