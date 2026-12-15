@@ -4,8 +4,9 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 
 | Module | What it does |
 |--------|--------------|
-| `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Also used by `amst` |
+| `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). Also used by `amst` (Power Nap off there too) |
 | `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check` |
+| `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 
 ## Setup from scratch
 
@@ -71,10 +72,11 @@ sudo launchctl kickstart system/org.nixos.ollama-pf   # applies it now instead o
 ```bash
 sudo sshd -T | grep -iE 'passwordauth|kbdinteractive|permitroot|allowusers'   # all "no", AllowUsers andy
 ssh -o PubkeyAuthentication=no andy@ammi.local       # from a client: Permission denied (publickey)
-pmset -g | grep -E ' (sleep|autorestart|womp) '      # 0, 1, 1
+pmset -g | grep -E ' (sleep|autorestart|womp|powernap) '   # 0, 1, 1, 0
+ls -ld ~                                             # drwx------
 sysctl iogpu.wired_limit_mb                          # 26624
 nc -z 127.0.0.1 5900 && echo screen sharing ok
-ollama-check                                         # Ollama, see below
+ollama-check --load                                  # Ollama, see below
 ```
 
 ## Operation
@@ -97,13 +99,16 @@ The API has no authentication, so `my.ollama.allowedClientsFile` limits port 114
 | Option | ammi | Why |
 |--------|------|-----|
 | `my.headless.gpuWiredLimitMb` | 26624 | A ~17 GB model plus KV cache and the 4 GB MLX workspace; 6 GB stays for macOS. Up to ~28 GB is possible, below that macOS starts to swap |
-| `contextLength` | 32768 | Pinned, so a changed GPU limit does not switch Ollama's automatic tier. MLX treats it as a hint (requests may ask for more via `num_ctx`); GGUF models allocate it |
+| `contextLength` | 65536 | opencode's window. Pinned, so a changed GPU limit does not switch Ollama's automatic tier. MLX sizes its parallelism from it (qwen3.8's hybrid attention needs ~1.4 GB KV for 64k); GGUF models allocate it |
 | `keepAlive` | `1h` | Loading a 17 GB model takes a while; ammi does nothing else |
 | `maxLoadedModels` | 1 | Two of the large models do not fit; a request for another model unloads the current one |
-| `numParallel` | unset | MLX picks the parallelism from free GPU memory (1 for the 27B models) |
+| `numParallel` | 1 | One coding session; more would multiply a GGUF model's 64k KV cache |
+| `defaultModel` | `qwen3.8:27b-mlx` | `ollama-check --load` loads it; opencode uses it |
 | `kvCacheType` | `q8_0` | Halves the KV cache of GGUF models (llama.cpp runner, flash attention is on automatically on Metal). MLX models ignore it |
 
 Not set on purpose: `OLLAMA_FLASH_ATTENTION` (llama.cpp only, its automatic mode already enables it on Metal). Further variables (e.g. `OLLAMA_KV_CACHE_POLICY=lean|balanced|warm` for the MLX conversation cache, `OLLAMA_KV_CACHE_DISK_SIZE`) go into `my.ollama.environment`; `ollama serve --help` lists all. The effective values are in the `server config` line of the log after every start (`grep 'server config' ~/Library/Logs/ollama.log | tail -1`).
+
+Energy: `my.headless.pmset` (default `{ powernap = 0; }`) is applied at every switch with `pmset -a`, logging each value it changes; sleep, autorestart and Wake-on-LAN keep their own options. Power draw needs root: `sudo powermetrics -n 5 -i 1000 --samplers cpu_power,gpu_power`.
 
 ### Models
 
@@ -121,6 +126,7 @@ Pick models up to ~18 GB so they fit with their KV cache into the GPU limit.
 
 ```bash
 ollama-check                                                     # on ammi: GPU limit, pf allowlist, API, models, what is loaded
+ollama-check --load                                              # also loads defaultModel and checks its GPU memory against the limit
 curl -s http://<ammi-ip>:11434/api/version                       # from the nuc
 curl -s http://<ammi-ip>:11434/api/chat -d '{"model":"qwen3.8:27b-mlx","stream":false,
   "messages":[{"role":"user","content":"Say hi in five words."}]}' | jq -r .message.content
@@ -129,6 +135,12 @@ sudo pfctl -a com.apple/ollama -sr                                # on ammi: the
 ```
 
 From a laptop, tunnel instead of opening the port: `ssh -L 11434:127.0.0.1:11434 andy@ammi.local`, then use `http://localhost:11434`.
+
+`ollama-check` waits up to 60 s for the pf loader to finish, then up to 60 s for the API to answer, so it can run right after a `launchctl kickstart`.
+
+### opencode
+
+`opencode` in a project directory on ammi (over SSH) codes against the local `defaultModel` with a 64k window; it compacts at 75% of it. Permissions are the same allow/ask/deny lists as the sandbox VMs' opencode (`modules/system-manager/llm/permissions.nix`): no `git push`, `ssh` or `curl` in the shell, no edits under `.github/workflows`, no files outside the project except `/tmp` and system paths; push from your own shell. No cloud provider is enabled, no API keys are needed; sharing and auto-updates are off.
 
 ### Health check for monitoring
 

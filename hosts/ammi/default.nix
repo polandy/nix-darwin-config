@@ -17,6 +17,7 @@
 
   my.headless = {
     enable = true;
+    privateHome = true;
     screenSharing.enable = true;
     # 32 GB: 26 GB for the GPU (model + KV cache + MLX workspace), 6 GB for macOS.
     gpuWiredLimitMb = 26624;
@@ -32,11 +33,15 @@
     host = "0.0.0.0";
     # The nuc's address, host-local since this repo is public (docs/user/ammi.md).
     allowedClientsFile = "/etc/ollama/allowed-clients";
-    contextLength = 32768;
+    # opencode's window (home.nix); MLX sizes its parallelism from it.
+    contextLength = 65536;
     keepAlive = "1h";
     # Two ~17 GB models do not fit in 26 GB.
     maxLoadedModels = 1;
+    # One coding session; more would multiply a GGUF model's 64k KV cache.
+    numParallel = 1;
     kvCacheType = "q8_0";
+    defaultModel = "qwen3.8:27b-mlx";
   };
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.

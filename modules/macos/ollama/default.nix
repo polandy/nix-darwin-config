@@ -52,9 +52,16 @@ let
 
   checkScript = pkgs.writeShellApplication {
     name = "ollama-check";
-    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.jq ];
+    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.gnugrep pkgs.jq ];
     runtimeEnv = {
       PF_LOADED_FILE = if filtered then pfLoadedFile else "";
+      PF_JOB = "system/${config.launchd.labelPrefix}.ollama-pf";
+      CHECK_MODEL = toString cfg.defaultModel;
+      WAIT_SECONDS = "60";
+      LOAD_TIMEOUT_SECONDS = "300";
+      LAUNCHCTL = "/bin/launchctl";
+      SYSCTL = "/usr/sbin/sysctl";
+      SLEEP = "sleep";
       CLIENTS_FILE = toString cfg.allowedClientsFile;
       OLLAMA_URL = "http://127.0.0.1:${toString cfg.port}";
       GPU_WIRED_LIMIT_MB = if gpuWiredLimitMb == null then "" else toString gpuWiredLimitMb;
@@ -128,6 +135,16 @@ in
       description = ''
         OLLAMA_KV_CACHE_TYPE: K/V cache quantisation. Only the llama.cpp runner
         (GGUF models) honours it; MLX models ignore it.
+      '';
+    };
+
+    defaultModel = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "qwen3.8:27b-mlx";
+      description = ''
+        The host's main model: `ollama-check --load` loads it and checks its
+        GPU memory against the wired limit; local clients (opencode) default to it.
       '';
     };
 

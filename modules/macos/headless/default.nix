@@ -24,6 +24,18 @@ in
       Apple's Screen Sharing (VNC on port 5900, works at the login window).
       Login with the macOS password'';
 
+    pmset = lib.mkOption {
+      type = lib.types.attrsOf lib.types.int;
+      default = { powernap = 0; };
+      description = ''
+        `pmset -a` settings applied at activation; only differing values are
+        changed, each change is logged. Power Nap only wakes a sleeping Mac for
+        background tasks, which a never-sleeping server does not need.
+      '';
+    };
+
+    privateHome = lib.mkEnableOption "mode 700 on the primary user's home directory (set at activation)";
+
     gpuWiredLimitMb = lib.mkOption {
       type = lib.types.nullOr lib.types.ints.positive;
       default = null;
@@ -66,6 +78,12 @@ in
         /usr/bin/defaults write "/Library/Application Support/CrashReporter/DiagnosticMessagesHistory" AutoSubmit -bool false
         /usr/bin/defaults write "/Library/Application Support/CrashReporter/DiagnosticMessagesHistory" ThirdPartyDataSubmit -bool false
 
+        ${lib.concatStrings (lib.mapAttrsToList (key: value: ''
+          if [ "$(/usr/bin/pmset -g | /usr/bin/awk -v k=${lib.escapeShellArg key} '$1 == k { print $2; exit }')" != "${toString value}" ]; then
+            echo "pmset: setting ${key} to ${toString value}..." >&2
+            /usr/bin/pmset -a ${lib.escapeShellArg key} ${toString value} || echo "pmset: setting ${key} failed" >&2
+          fi
+        '') cfg.pmset)}
         # Spotlight indexing of every volume, including the /nix store.
         if /usr/bin/mdutil -s / 2>/dev/null | grep -q 'Indexing enabled'; then
           echo "disabling Spotlight indexing..." >&2
@@ -73,6 +91,17 @@ in
         fi
       '';
     }
+
+    (lib.mkIf cfg.privateHome {
+      system.activationScripts.postActivation.text = ''
+        home=${lib.escapeShellArg config.users.users.${user}.home}
+        mode=$(/usr/bin/stat -f %Lp "$home")
+        if [ "$mode" != 700 ]; then
+          echo "setting $home to mode 700 (was $mode)..." >&2
+          /bin/chmod 700 "$home"
+        fi
+      '';
+    })
 
     (lib.mkIf (cfg.gpuWiredLimitMb != null) {
       # sysctl values are not persistent, so reapply at every boot.
