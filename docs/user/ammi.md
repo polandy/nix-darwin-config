@@ -99,7 +99,7 @@ The API has no authentication, so `my.ollama.allowedClientsFile` limits port 114
 | Option | ammi | Why |
 |--------|------|-----|
 | `my.headless.gpuWiredLimitMb` | 26624 | A ~17 GB model plus KV cache and the 4 GB MLX workspace; 6 GB stays for macOS. Up to ~28 GB is possible, below that macOS starts to swap |
-| `contextLength` | 65536 | opencode's window. Pinned, so a changed GPU limit does not switch Ollama's automatic tier. MLX sizes its parallelism from it (qwen3.8's hybrid attention needs ~1.4 GB KV for 64k); GGUF models allocate it |
+| `contextLength` | 65536 | opencode's window. Pinned, so a changed GPU limit does not switch Ollama's automatic tier. MLX sizes its parallelism from it; GGUF models allocate it. Measured with qwen3.8:27b-mlx: a 55k-token prompt peaks at 23 GB wired (22 GB GPU), 27% memory free, no swap; past ~70k macOS swaps, and at ~82k the MLX runner crashed (Metal GPU watchdog). opencode compacts at ~49k |
 | `keepAlive` | `1h` | Loading a 17 GB model takes a while; ammi does nothing else |
 | `maxLoadedModels` | 1 | Two of the large models do not fit; a request for another model unloads the current one |
 | `numParallel` | 1 | One coding session; more would multiply a GGUF model's 64k KV cache |
