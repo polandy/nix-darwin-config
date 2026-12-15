@@ -56,6 +56,18 @@ jobs:
           nix run nixpkgs#statix -- check .
           nix run nixpkgs#deadnix -- --fail --no-lambda-pattern-names .
 
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test ollama-check
+        run: bash modules/macos/ollama/tests/check.sh
+
   # `nix flake check` skips darwin/home/system configurations, so evaluate each one explicitly.
   evaluate:
     strategy:
@@ -82,6 +94,17 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Evaluate
         run: nix eval --raw '.#${{ matrix.attr }}.drvPath'
+      - name: Check opencode permissions
+        if: matrix.name == 'ammi'
+        run: |
+          nix eval --json '.#darwinConfigurations.ammi.config.home-manager.users.andy.programs.opencode.settings' > "$RUNNER_TEMP/opencode.json"
+          bash modules/system-manager/llm/tests/oc-permissions.sh modules/system-manager/llm/tests/oc-permissions.cases "$RUNNER_TEMP/opencode.json"
+          bash modules/system-manager/llm/tests/oc-permissions.sh modules/home-manager/generic/tests/local-coding.cases "$RUNNER_TEMP/opencode.json"
+      - name: Build ollama-check
+        if: matrix.name == 'ammi'
+        # Evaluation skips writeShellApplication's shellcheck; building runs it.
+        run: |
+          nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "ollama-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
       - name: Check fanind unit
         if: matrix.attr == 'systemConfigs.coolermaster'
         run: bash modules/system-manager/tests/fanind-unit.sh "$(nix build --no-link --print-out-paths '.#${{ matrix.attr }}')"

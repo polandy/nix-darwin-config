@@ -1,0 +1,7 @@
+# macOS rules of local-coding.nix on top of oc-permissions.cases; same format.
+allow	external_directory	/private/tmp/build/*
+allow	external_directory	/private/var/folders/xy/abc/T/*
+allow	external_directory	/opt/homebrew/bin/*
+deny	external_directory	/Users/someone/.ssh/*
+deny	external_directory	/Library/Keychains/*
+deny	external_directory	/private/var/db/*

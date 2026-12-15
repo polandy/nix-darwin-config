@@ -1,4 +1,4 @@
-{ config, ... }:
+{ config, osConfig, ... }:
 
 let
   email = "code@pollari.ch";
@@ -8,7 +8,15 @@ in
 {
   imports = [
     ../../modules/home-manager/generic/ssh.nix
+    ../../modules/home-manager/generic/local-coding.nix
   ];
+
+  my.localCoding = {
+    enable = true;
+    baseUrl = "http://127.0.0.1:${toString osConfig.my.ollama.port}/v1";
+    model = osConfig.my.ollama.defaultModel;
+    contextLength = osConfig.my.ollama.contextLength;
+  };
 
   # Signed commits (required by the main ruleset), with the SSH key.
   programs.git = {
