@@ -61,7 +61,7 @@ let
       LOAD_TIMEOUT_SECONDS = "300";
       LAUNCHCTL = "/bin/launchctl";
       SYSCTL = "/usr/sbin/sysctl";
-      SLEEP = "sleep";
+      SLEEP = "${pkgs.coreutils}/bin/sleep";
       CLIENTS_FILE = toString cfg.allowedClientsFile;
       OLLAMA_URL = "http://127.0.0.1:${toString cfg.port}";
       GPU_WIRED_LIMIT_MB = if gpuWiredLimitMb == null then "" else toString gpuWiredLimitMb;
