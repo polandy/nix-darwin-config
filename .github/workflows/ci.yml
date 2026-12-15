@@ -99,6 +99,7 @@ jobs:
         run: |
           nix eval --json '.#darwinConfigurations.ammi.config.home-manager.users.andy.programs.opencode.settings' > "$RUNNER_TEMP/opencode.json"
           bash modules/system-manager/llm/tests/oc-permissions.sh modules/system-manager/llm/tests/oc-permissions.cases "$RUNNER_TEMP/opencode.json"
+          bash modules/system-manager/llm/tests/oc-permissions.sh modules/home-manager/generic/tests/local-coding.cases "$RUNNER_TEMP/opencode.json"
       - name: Build ollama-check
         if: matrix.name == 'ammi'
         # Evaluation skips writeShellApplication's shellcheck; building runs it.
