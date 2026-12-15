@@ -1,5 +1,4 @@
-# `ollama-check [--load]`: health check of the Ollama daemon; expected values come from my.ollama via runtimeEnv.
-# A launchd kickstart returns before the job has run, so the pf and API checks wait for it (each wait bounded by WAIT_SECONDS).
+# `ollama-check [--load]`: health check of the Ollama daemon (docs/user/ammi.md); expected values come from my.ollama via runtimeEnv.
 
 load=0
 case "${1:-}" in

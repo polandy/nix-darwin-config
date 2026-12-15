@@ -53,7 +53,9 @@ in
             };
           };
         };
-        permissions = permissions.base ++ permissions.deny;
+        # macOS temp and Homebrew paths on top of the sandbox's Linux ones.
+        permissions = permissions.base ++ permissions.deny
+          ++ map (resource: { action = "external_directory"; inherit resource; effect = "allow"; }) [ "/private/tmp/*" "/private/var/folders/*" "/opt/homebrew/*" ];
       };
     };
   };

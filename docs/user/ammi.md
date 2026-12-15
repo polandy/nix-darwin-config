@@ -136,11 +136,11 @@ sudo pfctl -a com.apple/ollama -sr                                # on ammi: the
 
 From a laptop, tunnel instead of opening the port: `ssh -L 11434:127.0.0.1:11434 andy@ammi.local`, then use `http://localhost:11434`.
 
-`ollama-check` waits up to 60 s for the pf loader to finish, then up to 60 s for the API to answer, so it can run right after a `launchctl kickstart`.
+A `launchctl kickstart` returns before the job has run, so `ollama-check` first retries for about a minute until the pf loader has finished, then about a minute until the API answers.
 
 ### opencode
 
-`opencode` in a project directory on ammi (over SSH) codes against the local `defaultModel` with a 64k window; it compacts at 75% of it. Permissions are the same allow/ask/deny lists as the sandbox VMs' opencode (`modules/system-manager/llm/permissions.nix`): no `git push`, `ssh` or `curl` in the shell, no edits under `.github/workflows`, no files outside the project except `/tmp` and system paths; push from your own shell. No cloud provider is enabled, no API keys are needed; sharing and auto-updates are off.
+`opencode` in a project directory on ammi (over SSH) codes against the local `defaultModel` with a 64k window; it compacts at 75% of it. Permissions are the same allow/ask/deny lists as the sandbox VMs' opencode (`modules/system-manager/llm/permissions.nix`): no `git push`, `ssh` or `curl` in the shell, no edits under `.github/workflows`, no files outside the project except temp, Homebrew and system paths; push from your own shell. A repo's own `opencode.json` is merged after these rules and can lift them, so they guard your own repos, not untrusted ones. No cloud provider is enabled, no API keys are needed; sharing and auto-updates are off.
 
 ### Health check for monitoring
 
