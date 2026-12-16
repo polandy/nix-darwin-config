@@ -101,8 +101,8 @@ The API has no authentication, so `my.ollama.allowedClientsFile` limits port 114
 | `my.headless.gpuWiredLimitMb` | 26624 | A ~17 GB model plus KV cache and the 4 GB MLX workspace; 6 GB stays for macOS. Up to ~28 GB is possible, below that macOS starts to swap |
 | `contextLength` | 65536 | opencode's window. Pinned, so a changed GPU limit does not switch Ollama's automatic tier. MLX sizes its parallelism from it; GGUF models allocate it. Measured with qwen3.8:27b-mlx: a 55k-token prompt peaks at 23 GB wired (22 GB GPU), 27% memory free, no swap; past ~70k macOS swaps, and at ~82k the MLX runner crashed (Metal GPU watchdog). opencode compacts at ~49k |
 | `keepAlive` | `1h` | Loading a 17 GB model takes a while; ammi does nothing else |
-| `maxLoadedModels` | 1 | Two of the large models do not fit; a request for another model unloads the current one |
-| `numParallel` | 1 | One coding session; more would multiply a GGUF model's 64k KV cache |
+| `maxLoadedModels` | 2 | The chat model stays loaded beside embeddinggemma (Paperless), so an embedding call no longer evicts it and its prompt cache (measured: 12 s warm, 118 s after an eviction, 8.8k-token prompt). Measured resident: qwen3.8:27b-mlx at 64k 18.5 GB, embeddinggemma (2k context) 0.7 GB, together ~19.2 GB of the 26 GiB GPU limit; a full 55k prompt adds ~4 GB. Two of the large models do not fit: Ollama's scheduler unloads one when the other does not fit |
+| `numParallel` | 1 | Per model. One coding session; more would multiply a GGUF model's 64k KV cache. embeddinggemma gets one 2k slot |
 | `defaultModel` | `qwen3.8:27b-mlx` | `ollama-check --load` loads it; opencode uses it |
 | `kvCacheType` | `q8_0` | Halves the KV cache of GGUF models (llama.cpp runner, flash attention is on automatically on Metal). MLX models ignore it |
 
