@@ -36,9 +36,10 @@
     # opencode's window (home.nix); MLX sizes its parallelism from it.
     contextLength = 65536;
     keepAlive = "1h";
-    # Two ~17 GB models do not fit in 26 GB.
-    maxLoadedModels = 1;
-    # One coding session; more would multiply a GGUF model's 64k KV cache.
+    # The chat model plus a small one (embeddinggemma for Paperless), so an embedding
+    # call no longer evicts it; two ~17 GB models still do not fit and evict each other.
+    maxLoadedModels = 2;
+    # Per model: one coding session; more would multiply a GGUF model's 64k KV cache.
     numParallel = 1;
     kvCacheType = "q8_0";
     defaultModel = "qwen3.8:27b-mlx";
