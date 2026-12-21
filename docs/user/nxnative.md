@@ -23,7 +23,7 @@ Apple only hands out Xcode after an Apple ID login, so Nix cannot download it (`
 
    ```bash
    cd ~/Downloads
-   open -W Xcode_27.2.xip                                # unpacks Xcode.app next to it
+   xip --expand Xcode_27.2.xip                           # unpacks Xcode.app next to it, works over SSH
    nix-store --add-fixed --recursive sha256 Xcode.app    # takes a while
    rm -rf Xcode.app Xcode_27.2.xip
    ```
