@@ -6,7 +6,7 @@ let
   cfg = config.my.nxnative;
   user = config.system.primaryUser;
   home = config.users.users.${user}.home;
-  xcodeApp = "/Applications/Xcode-${cfg.xcodeVersion}.app";
+  xcodeApp = "/Applications/Xcode.app";
   python = pkgs.python312;
   requirements = pkgs.writeText "nxnative-requirements.txt" (lib.concatLines cfg.pythonPackages);
   # Changes when the Python or the package list changes, so the venv is rebuilt.
@@ -23,15 +23,6 @@ in
 {
   options.my.nxnative = {
     enable = lib.mkEnableOption "the nxnative build toolchain (Switch games as native Mac/iOS apps)";
-
-    xcodeVersion = lib.mkOption {
-      type = lib.types.str;
-      default = "27.2";
-      description = ''
-        Xcode installed with `xcodes install <version>` (needs an Apple ID, so it is
-        done by hand once) and selected with xcode-select at activation.
-      '';
-    };
 
     checkoutDir = lib.mkOption {
       type = lib.types.str;
@@ -57,9 +48,13 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ pkgs.xcodes buildScript ];
+    environment.systemPackages = [ buildScript ];
 
-    homebrew.brews = [ "xcodegen" "zstd" "glslang" ];
+    homebrew = {
+      brews = [ "mas" "xcodegen" "zstd" "glslang" ];
+      # Latest App Store version (nxnative needs 27.0+, tests with 27.2); needs an App Store login.
+      masApps.Xcode = 497799835;
+    };
 
     # Every step only warns on failure: a missing Xcode or network must not stop the switch.
     system.activationScripts.postActivation.text = ''
@@ -80,7 +75,7 @@ in
             || echo "nxnative: Metal toolchain download failed" >&2
         fi
       else
-        echo "nxnative: ${xcodeApp} missing; install it with: xcodes install ${cfg.xcodeVersion} (docs/user/nxnative.md)" >&2
+        echo "nxnative: ${xcodeApp} missing; sign in to the App Store and switch again (docs/user/nxnative.md)" >&2
       fi
 
       checkout=${lib.escapeShellArg cfg.checkoutDir}

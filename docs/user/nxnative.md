@@ -6,22 +6,22 @@
 
 | Step | How |
 |------|-----|
-| `xcodes`, `nxnative-build` | Nix packages |
-| `xcodegen`, `zstd`, `glslang` | Homebrew |
-| Xcode `my.nxnative.xcodeVersion` (27.2) | selected with `xcode-select`, license accepted, first launch run, Metal toolchain downloaded, all only when Xcode is installed |
+| `nxnative-build` | Nix package |
+| `mas`, `xcodegen`, `zstd`, `glslang` | Homebrew |
+| Xcode | `homebrew.masApps` (latest App Store version; nxnative needs 27.0 or later, tests with 27.2), then selected with `xcode-select`, license accepted, first launch run, Metal toolchain downloaded, all only when Xcode is installed |
 | Repo | cloned into `~/gaming/nxnative` if that folder is missing or empty; never pulled afterwards |
 | Python | venv in `~/.local/share/nxnative/venv` with nixpkgs Python 3.12 and `my.nxnative.pythonPackages`; rebuilt when either changes |
 
-Each step only warns when it fails, so the switch still completes without Xcode or network.
+The Xcode, repo and venv steps only warn when they fail. The Homebrew bundle, however, fails without an App Store login, because `mas` cannot install Xcode.
 
 ## Once by hand
 
-Xcode needs an Apple ID, so it is installed manually, then switched again:
+Sign in to the App Store app once (over Screen Sharing on ammi). The Xcode steps run after the Homebrew bundle, so one switch installs and sets up Xcode; the download takes a while:
 
 ```bash
-xcodes install 27.2        # asks for the Apple ID; installs /Applications/Xcode-27.2.app
-just switch                # selects it and downloads the Metal toolchain
-xcrun -sdk macosx metal --version   # should report 32023.92x
+just switch                          # installs Xcode, then selects it and downloads the Metal toolchain
+xcodebuild -version                  # 27.0 or later
+xcrun -sdk macosx metal --version    # 32023.920 or later
 ```
 
 For IPAs, also install the iOS platform: `xcodebuild -downloadPlatform iOS`.
