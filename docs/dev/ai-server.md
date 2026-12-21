@@ -87,4 +87,6 @@ Limits: the hook is regex-based defense in depth, not a sandbox. Base64, variabl
 
 `mutableSettings = true` merges these keys into the existing `~/.claude/settings.json` instead of replacing it with a read-only symlink. The declared permission arrays replace the existing ones.
 
+The global `~/.claude/CLAUDE.md` (worktree rules) comes from `modules/home-manager/generic/claude-global.nix`, which every host imports; an existing unmanaged file is moved to `CLAUDE.md.backup` on the first switch.
+
 The module is imported **only on `amst`**. On the dev machines it would replace the current permissions and block `curl`/`wget`. Only import it there deliberately.

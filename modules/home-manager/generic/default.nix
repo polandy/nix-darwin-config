@@ -1,6 +1,7 @@
 { ... }: {
   imports = [
     ./base.nix
+    ./claude-global.nix
     ./cli-tools.nix
     ./fish.nix
     ./git.nix
