@@ -105,6 +105,11 @@ jobs:
         # Evaluation skips writeShellApplication's shellcheck; building runs it.
         run: |
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "ollama-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+      - name: Build herdr-core
+        if: matrix.name == 'ammi'
+        # Evaluation never fetches the pinned release; building checks its hash and the installed version.
+        run: |
+          nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.pname or "") == "herdr-core") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
       - name: Check fanind unit
         if: matrix.attr == 'systemConfigs.coolermaster'
         run: bash modules/system-manager/tests/fanind-unit.sh "$(nix build --no-link --print-out-paths '.#${{ matrix.attr }}')"
