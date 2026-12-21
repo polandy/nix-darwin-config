@@ -7,6 +7,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 | `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). Also used by `amst` (Power Nap off there too) |
 | `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check` |
 | `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
+| `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
 ## Setup from scratch
 
