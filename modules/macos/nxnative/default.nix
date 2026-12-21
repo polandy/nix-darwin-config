@@ -49,11 +49,8 @@ in
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ buildScript ];
 
-    homebrew = {
-      brews = [ "mas" "xcodegen" "zstd" "glslang" ];
-      # Latest App Store version (nxnative needs 27.0+, tests with 27.2); needs an App Store login.
-      masApps.Xcode = 497799835;
-    };
+    # Xcode is installed by hand: mas finds apps through Spotlight, which headless hosts turn off.
+    homebrew.brews = [ "xcodegen" "zstd" "glslang" ];
 
     # Every step only warns on failure: a missing Xcode or network must not stop the switch.
     system.activationScripts.postActivation.text = ''
@@ -74,7 +71,7 @@ in
             || echo "nxnative: Metal toolchain download failed" >&2
         fi
       else
-        echo "nxnative: ${xcodeApp} missing; sign in to the App Store and switch again (docs/user/nxnative.md)" >&2
+        echo "nxnative: ${xcodeApp} missing; install it from the App Store and switch again (docs/user/nxnative.md)" >&2
       fi
 
       checkout=${lib.escapeShellArg cfg.checkoutDir}
