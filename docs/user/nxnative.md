@@ -12,7 +12,7 @@
 | Repo | cloned into `~/gaming/nxnative` if that folder is missing or empty; never pulled afterwards |
 | Python | venv in `~/.local/share/nxnative/venv` with nixpkgs Python 3.12 and `my.nxnative.pythonPackages`; rebuilt when either changes |
 
-Each step only warns when it fails, so the switch still completes without Xcode or network.
+The Xcode, repo and venv steps only warn when they fail, so a missing Xcode or network does not stop the switch.
 
 ## Once by hand
 
