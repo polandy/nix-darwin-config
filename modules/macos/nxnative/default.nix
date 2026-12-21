@@ -1,5 +1,4 @@
-# Build toolchain for nxnative (github.com/seedds/nxnative): Xcode, Metal toolchain,
-# Homebrew tools, a Python venv and the repo checkout. See docs/user/nxnative.md.
+# Build toolchain for nxnative (Xcode, Metal toolchain, Python venv, checkout), see docs/user/nxnative.md.
 { config, lib, pkgs, ... }:
 
 let
@@ -82,8 +81,8 @@ in
       if [ ! -e "$checkout/.git" ]; then
         if [ ! -d "$checkout" ] || [ -z "$(/bin/ls -A "$checkout")" ]; then
           echo "nxnative: cloning into $checkout..." >&2
-          ${asUser} /bin/mkdir -p "$checkout"
-          ${asUser} ${pkgs.git}/bin/git clone ${lib.escapeShellArg cfg.repoUrl} "$checkout" \
+          ${asUser} /bin/mkdir -p "$checkout" \
+            && ${asUser} ${pkgs.git}/bin/git clone ${lib.escapeShellArg cfg.repoUrl} "$checkout" \
             || echo "nxnative: clone failed" >&2
         else
           echo "nxnative: $checkout is not empty and not a git checkout; not cloning" >&2
@@ -93,13 +92,11 @@ in
       venv=${lib.escapeShellArg cfg.venvDir}
       if [ "$(/bin/cat "$venv/.nix-stamp" 2>/dev/null)" != ${venvStamp} ]; then
         echo "nxnative: creating the Python venv in $venv..." >&2
-        ${asUser} /bin/rm -rf "$venv"
-        if ${asUser} ${python}/bin/python3 -m venv "$venv" \
-          && ${asUser} "$venv/bin/pip" install --quiet --disable-pip-version-check -r ${requirements}; then
-          ${asUser} /bin/sh -c 'echo "$1" > "$2/.nix-stamp"' _ ${venvStamp} "$venv"
-        else
-          echo "nxnative: venv setup failed; retried at the next switch" >&2
-        fi
+        ${asUser} /bin/rm -rf "$venv" \
+          && ${asUser} ${python}/bin/python3 -m venv "$venv" \
+          && ${asUser} "$venv/bin/pip" install --quiet --disable-pip-version-check -r ${requirements} \
+          && ${asUser} /bin/sh -c 'echo "$1" > "$2/.nix-stamp"' _ ${venvStamp} "$venv" \
+          || echo "nxnative: venv setup failed; retried at the next switch" >&2
       fi
     '';
   };
