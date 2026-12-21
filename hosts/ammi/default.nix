@@ -6,6 +6,7 @@
     ../../modules/macos
     ../../modules/macos/headless
     ../../modules/macos/ollama
+    ../../modules/macos/nxnative
     ../../modules/home-manager
     home-manager.darwinModules.home-manager
   ];
@@ -43,6 +44,9 @@
     kvCacheType = "q8_0";
     defaultModel = "qwen3.8:27b-mlx";
   };
+
+  # Trying out Switch games as native Mac apps; Ollama is stopped while playing (docs/user/nxnative.md).
+  my.nxnative.enable = true;
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.
   homebrew.brews = [ "herdr" ];

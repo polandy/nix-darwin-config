@@ -118,6 +118,7 @@ nix-config/
     │   ├── base/           # Foundational settings (users, core packages, basic homebrew)
     │   ├── headless/       # Headless server defaults: power, SSH keys, Screen Sharing, GPU limit (amst, ammi)
     │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (ammi)
+    │   ├── nxnative/       # nxnative build toolchain: Xcode, Metal toolchain, Python venv (ammi)
     │   ├── devops/         # Work-related and devops tools
     │   ├── leisure/        # Personal and hobby applications
     │   ├── fonts.nix       # Font installation
