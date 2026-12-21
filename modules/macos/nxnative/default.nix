@@ -5,7 +5,8 @@ let
   cfg = config.my.nxnative;
   user = config.system.primaryUser;
   home = config.users.users.${user}.home;
-  xcodeApp = "/Applications/Xcode.app";
+  # The .app directory in the Nix store; requireFile, see docs/user/nxnative.md.
+  xcodeApp = "${cfg.xcode}";
   python = pkgs.python312;
   requirements = pkgs.writeText "nxnative-requirements.txt" (lib.concatLines cfg.pythonPackages);
   # Changes when the Python or the package list changes, so the venv is rebuilt.
@@ -22,6 +23,13 @@ in
 {
   options.my.nxnative = {
     enable = lib.mkEnableOption "the nxnative build toolchain (Switch games as native Mac/iOS apps)";
+
+    xcode = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.darwin.xcode_27_2;
+      defaultText = lib.literalExpression "pkgs.darwin.xcode_27_2";
+      description = "Xcode pinned by hash; the version nxnative tests its Metal shaders with.";
+    };
 
     checkoutDir = lib.mkOption {
       type = lib.types.str;
@@ -49,29 +57,33 @@ in
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ buildScript ];
 
-    # Xcode is installed by hand: mas finds apps through Spotlight, which headless hosts turn off.
     homebrew.brews = [ "xcodegen" "zstd" "glslang" ];
 
-    # Every step only warns on failure: a missing Xcode or network must not stop the switch.
+    # Every step only warns on failure: a missing network must not stop the switch.
     system.activationScripts.postActivation.text = ''
-      if [ -d ${lib.escapeShellArg xcodeApp} ]; then
-        dev=${lib.escapeShellArg "${xcodeApp}/Contents/Developer"}
-        if [ "$(/usr/bin/xcode-select -p)" != "$dev" ]; then
-          echo "nxnative: selecting ${xcodeApp}..." >&2
-          /usr/bin/xcode-select -s "$dev" || echo "nxnative: xcode-select failed" >&2
+      # Stable path for Finder and tools that look in /Applications; points into the store.
+      app=/Applications/Xcode-${cfg.xcode.version}.app
+      if [ "$(/usr/bin/readlink "$app")" != ${lib.escapeShellArg xcodeApp} ]; then
+        if [ ! -e "$app" ] || [ -L "$app" ]; then
+          /bin/ln -sfn ${lib.escapeShellArg xcodeApp} "$app" || echo "nxnative: linking $app failed" >&2
+        else
+          echo "nxnative: $app exists and is not a link; leaving it" >&2
         fi
-        if ! DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
-          echo "nxnative: accepting the Xcode license, running first launch..." >&2
-          DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -license accept || true
-          DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -runFirstLaunch || echo "nxnative: xcodebuild -runFirstLaunch failed" >&2
-        fi
-        if ! DEVELOPER_DIR="$dev" /usr/bin/xcrun -sdk macosx metal --version >/dev/null 2>&1; then
-          echo "nxnative: downloading the Metal toolchain..." >&2
-          DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -downloadComponent MetalToolchain \
-            || echo "nxnative: Metal toolchain download failed" >&2
-        fi
-      else
-        echo "nxnative: ${xcodeApp} missing; install it from the App Store and switch again (docs/user/nxnative.md)" >&2
+      fi
+      dev=${lib.escapeShellArg "${xcodeApp}/Contents/Developer"}
+      if [ "$(/usr/bin/xcode-select -p)" != "$dev" ]; then
+        echo "nxnative: selecting ${xcodeApp}..." >&2
+        /usr/bin/xcode-select -s "$dev" || echo "nxnative: xcode-select failed" >&2
+      fi
+      if ! DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+        echo "nxnative: accepting the Xcode license, running first launch..." >&2
+        DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -license accept || true
+        DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -runFirstLaunch || echo "nxnative: xcodebuild -runFirstLaunch failed" >&2
+      fi
+      if ! DEVELOPER_DIR="$dev" /usr/bin/xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+        echo "nxnative: downloading the Metal toolchain..." >&2
+        DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -downloadComponent MetalToolchain \
+          || echo "nxnative: Metal toolchain download failed" >&2
       fi
 
       checkout=${lib.escapeShellArg cfg.checkoutDir}
