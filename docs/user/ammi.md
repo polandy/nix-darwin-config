@@ -92,6 +92,7 @@ ollama-check --load                                  # Ollama, see below
 | Add an SSH client | Add its public key to `my.headless.ssh.authorizedKeys`, then `just switch` |
 | Planned reboot | `sudo shutdown -r now` |
 | Update herdr-core | Bump `version` and `hash` in `pkgs/herdr-core.nix` together with the nuc, then `just switch` ([herdr-core](#herdr-core)) |
+| Unpack RAR, ZIP, 7z and others | `unar archive.rar` (`-o <dir>` for the target, multi-part: name the first part); list contents with `lsar archive.rar`. From nixpkgs `unar` in `hosts/ammi/default.nix` |
 
 ## herdr-core
 
