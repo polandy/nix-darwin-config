@@ -1,6 +1,6 @@
 # Workflow for workers
 
-- Own git worktree under `~/.worktrees/nix-darwin-config/<branch>` (global rule in `modules/home-manager/generic/claude-code`), removed once the PR is merged or closed; one task per PR; docs in the same PR (`docs/user/` or `docs/dev/` only).
+- Own git worktree under `~/.worktrees/nix-darwin-config/<branch>` (`/` → `-`; global rule in `modules/home-manager/generic/claude-global.nix`), removed once the PR is merged or closed; one task per PR; docs in the same PR (`docs/user/` or `docs/dev/` only).
 - Local CI mirror before every push (see `.github/workflows/ci.yml`):
   - `nix run .#formatter.x86_64-linux -- --check .` (fix with `just fmt`)
   - `nix run nixpkgs#actionlint` and `nix run nixpkgs#zizmor -- .github` (workflow lint)
