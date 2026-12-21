@@ -17,7 +17,7 @@ Work through all sections in order, collect findings, fix what the sections say 
 ## 0. Gather context
 
 - `gh pr view <PR> --json title,body,baseRefName,headRefName,mergeStateStatus,statusCheckRollup` and `gh pr diff <PR>`.
-- Work in the PR's worktree (beside the checkout) so you can evaluate and build.
+- Work in the PR's worktree (`~/.worktrees/nix-darwin-config/<branch>`, see `CLAUDE.md`) so you can evaluate and build.
 - Read the PR description and linked docs first: the review checks the change against its stated intent.
 - `CLAUDE.md` and `README.md` are the standard. If they disagree with this skill, the files win.
 
