@@ -1,4 +1,4 @@
-{ home-manager, ... }:
+{ home-manager, pkgs, ... }:
 
 # Mac mini (M2 Pro, 32 GB), run headless as a LAN server for local LLMs (Ollama).
 {
@@ -50,6 +50,8 @@
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.
   homebrew.brews = [ "herdr" ];
+  # herdr-core (hc), so the nuc's hc and the herdr apps reach ammi as a machine (docs/user/ammi.md).
+  environment.systemPackages = [ (pkgs.callPackage ../../pkgs/herdr-core.nix { }) ];
 
   home-manager.users.andy = import ./home.nix;
 }
