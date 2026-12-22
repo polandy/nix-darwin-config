@@ -1,17 +1,24 @@
-# `ollama-log-rotate`: copy + truncate $LOG_FILE once it exceeds $MAX_BYTES, keeping $KEEP gzipped copies.
+# `ollama-log-rotate <file>...`: copy + truncate each file once it exceeds $MAX_BYTES, keeping $KEEP gzipped copies.
 
-[ -f "$LOG_FILE" ] || exit 0
-size=$(stat -c %s "$LOG_FILE")
-[ "$size" -gt "$MAX_BYTES" ] || exit 0
+rotate() {
+  local log=$1 size i
+  [ -f "$log" ] || return 0
+  size=$(stat -c %s "$log")
+  [ "$size" -gt "$MAX_BYTES" ] || return 0
 
-rm -f "$LOG_FILE.$KEEP.gz"
-for ((i = KEEP - 1; i >= 1; i--)); do
-  if [ -f "$LOG_FILE.$i.gz" ]; then
-    mv "$LOG_FILE.$i.gz" "$LOG_FILE.$((i + 1)).gz"
-  fi
+  rm -f "$log.$KEEP.gz"
+  for ((i = KEEP - 1; i >= 1; i--)); do
+    if [ -f "$log.$i.gz" ]; then
+      mv "$log.$i.gz" "$log.$((i + 1)).gz"
+    fi
+  done
+
+  cp "$log" "$log.1"
+  # The writer holds the file with O_APPEND, so it continues at offset 0.
+  : >"$log"
+  gzip -f "$log.1"
+}
+
+for file in "$@"; do
+  rotate "$file"
 done
-
-cp "$LOG_FILE" "$LOG_FILE.1"
-# The writer holds the file with O_APPEND, so it continues at offset 0.
-: >"$LOG_FILE"
-gzip -f "$LOG_FILE.1"

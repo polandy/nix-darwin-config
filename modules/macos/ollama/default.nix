@@ -6,6 +6,7 @@ let
   user = config.system.primaryUser;
   inherit (config.users.users.${user}) home;
   logFile = "${home}/Library/Logs/ollama.log";
+  memoryLogFile = "${home}/Library/Logs/ollama-memory-watch.log";
   pfAnchor = "com.apple/ollama";
   # Cleared at boot; Ollama starts only once the filter is loaded.
   pfLoadedFile = "/var/run/ollama-pf.loaded";
@@ -43,17 +44,43 @@ let
     name = "ollama-log-rotate";
     runtimeInputs = [ pkgs.coreutils pkgs.gzip ];
     runtimeEnv = {
-      LOG_FILE = logFile;
       MAX_BYTES = toString (cfg.logRotation.maxSizeMb * 1024 * 1024);
       KEEP = toString cfg.logRotation.keep;
     };
     text = builtins.readFile ./log-rotate.sh;
   };
 
+  # find_runner and footprint_mb of runner.sh.
+  runnerInputs = [ pkgs.gawk pkgs.gnused ];
+  runnerEnv = {
+    PS = "/bin/ps";
+    FOOTPRINT = "/usr/bin/footprint";
+  };
+
+  memoryWatch = pkgs.writeShellApplication {
+    name = "ollama-memory-watch";
+    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.jq ] ++ runnerInputs;
+    runtimeEnv = runnerEnv // {
+      MODEL = toString cfg.defaultModel;
+      LIMIT_MB = toString cfg.memoryWatch.maxFootprintMb;
+      STATE_DIR = "${home}/Library/Caches/ollama-memory-watch";
+      OLLAMA_URL = "http://127.0.0.1:${toString cfg.port}";
+      SERVER_PORT = toString cfg.port;
+      NETSTAT = "/usr/sbin/netstat";
+      SLEEP = "${pkgs.coreutils}/bin/sleep";
+      IDLE_SAMPLE_SECONDS = "5";
+      # 1% of the sample; a request uses far more.
+      IDLE_CPU_HUNDREDTHS = "5";
+      UNLOAD_TIMEOUT_SECONDS = "60";
+      LOAD_TIMEOUT_SECONDS = "300";
+    };
+    text = builtins.readFile ./runner.sh + builtins.readFile ./memory-watch.sh;
+  };
+
   checkScript = pkgs.writeShellApplication {
     name = "ollama-check";
-    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.gnugrep pkgs.jq ];
-    runtimeEnv = {
+    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.gnugrep pkgs.jq ] ++ runnerInputs;
+    runtimeEnv = runnerEnv // {
       PF_LOADED_FILE = if filtered then pfLoadedFile else "";
       PF_JOB = "system/${config.launchd.labelPrefix}.ollama-pf";
       CHECK_MODEL = toString cfg.defaultModel;
@@ -66,8 +93,10 @@ let
       OLLAMA_URL = "http://127.0.0.1:${toString cfg.port}";
       GPU_WIRED_LIMIT_MB = if gpuWiredLimitMb == null then "" else toString gpuWiredLimitMb;
       LOG_FILE = logFile;
+      MEMORY_LIMIT_MB = lib.optionalString cfg.memoryWatch.enable (toString cfg.memoryWatch.maxFootprintMb);
+      MEMORY_LOG_FILE = memoryLogFile;
     };
-    text = builtins.readFile ./check.sh;
+    text = builtins.readFile ./runner.sh + builtins.readFile ./check.sh;
   };
 in
 {
@@ -155,11 +184,27 @@ in
       description = "Extra OLLAMA_* variables for `ollama serve`; override the typed options.";
     };
 
+    memoryWatch = {
+      enable = lib.mkEnableOption ''
+        a periodic check that reloads `defaultModel` when its MLX runner has
+        grown above `maxFootprintMb` and no request runs'';
+      maxFootprintMb = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 24576;
+        description = "Physical footprint of the runner (MiB) above which the model is reloaded.";
+      };
+      intervalSeconds = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 300;
+        description = "Seconds between two checks.";
+      };
+    };
+
     logRotation = {
       maxSizeMb = lib.mkOption {
         type = lib.types.ints.positive;
         default = 10;
-        description = "Rotate ~/Library/Logs/ollama.log once it is larger (checked hourly).";
+        description = "Rotate ollama.log and ollama-memory-watch.log in ~/Library/Logs once larger (checked hourly).";
       };
       keep = lib.mkOption {
         type = lib.types.ints.positive;
@@ -195,7 +240,7 @@ in
 
       # Not newsyslog: rename + signal would restart Ollama; the O_APPEND log allows truncation.
       launchd.daemons.ollama-log-rotate = {
-        command = "${logRotate}/bin/ollama-log-rotate";
+        command = "${logRotate}/bin/ollama-log-rotate ${lib.escapeShellArgs [ logFile memoryLogFile ]}";
         serviceConfig = {
           UserName = user;
           StartInterval = 3600;
@@ -203,6 +248,26 @@ in
         };
       };
     }
+
+    (lib.mkIf cfg.memoryWatch.enable {
+      assertions = [{
+        assertion = cfg.defaultModel != null;
+        message = "my.ollama.memoryWatch needs my.ollama.defaultModel.";
+      }];
+
+      # Also on the PATH: a pass by hand.
+      environment.systemPackages = [ memoryWatch ];
+
+      launchd.daemons.ollama-memory-watch = {
+        command = "${memoryWatch}/bin/ollama-memory-watch";
+        serviceConfig = {
+          UserName = user;
+          StartInterval = cfg.memoryWatch.intervalSeconds;
+          StandardOutPath = memoryLogFile;
+          StandardErrorPath = memoryLogFile;
+        };
+      };
+    })
 
     (lib.mkIf filtered {
       launchd.daemons.ollama-pf = {

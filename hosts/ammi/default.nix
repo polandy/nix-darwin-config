@@ -46,6 +46,8 @@
     # qwen3.8:27b-mlx (dense) was too slow on the M2 Pro.
     defaultModel = "gemma4:26b-mlx";
     environment.OLLAMA_KV_CACHE_POLICY = "lean";
+    # The MLX runner grows from 17 GB to over 40 GB with use; reloaded when idle above 24 GiB.
+    memoryWatch.enable = true;
   };
 
   # Trying out Switch games as native Mac apps; Ollama is stopped while playing (docs/user/nxnative.md).

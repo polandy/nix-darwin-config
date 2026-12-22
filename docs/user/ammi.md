@@ -5,7 +5,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 | Module | What it does |
 |--------|--------------|
 | `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). Also used by `amst` (Power Nap off there too) |
-| `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check` |
+| `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
 | `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
@@ -121,6 +121,7 @@ The API has no authentication, so `my.ollama.allowedClientsFile` limits port 114
 | `numParallel` | 1 | Per model. One coding session; more would multiply a GGUF model's 64k KV cache. embeddinggemma gets one 2k slot |
 | `defaultModel` | `gemma4:26b-mlx` | `ollama-check --load` loads it; opencode uses it. Replaced `qwen3.8:27b-mlx`, which was too slow on the M2 Pro; the measurements above are still qwen3.8's |
 | `kvCacheType` | `q8_0` | Halves the KV cache of GGUF models (llama.cpp runner, flash attention is on automatically on Metal). MLX models ignore it |
+| `memoryWatch.maxFootprintMb` | 24576 (default) | The chat model's runner grows with use; above this it is reloaded when idle ([Memory watcher](#memory-watcher)) |
 
 Not set on purpose: `OLLAMA_FLASH_ATTENTION` (llama.cpp only, its automatic mode already enables it on Metal). Further variables (e.g. `OLLAMA_KV_CACHE_POLICY=lean|balanced|warm` for the MLX conversation cache, `OLLAMA_KV_CACHE_DISK_SIZE`) go into `my.ollama.environment`; `ollama serve --help` lists all. The effective values are in the `server config` line of the log after every start (`grep 'server config' ~/Library/Logs/ollama.log | tail -1`).
 
@@ -141,7 +142,7 @@ Pick models up to ~18 GB so they fit with their KV cache into the GPU limit.
 ### Test
 
 ```bash
-ollama-check                                                     # on ammi: GPU limit, pf allowlist, API, models, what is loaded
+ollama-check                                                     # on ammi: GPU limit, pf allowlist, API, models, chat model's footprint, what is loaded
 ollama-check --load                                              # also loads defaultModel and checks its GPU memory against the limit
 curl -s http://<ammi-ip>:11434/api/version                       # from the nuc
 curl -s http://<ammi-ip>:11434/api/chat -d '{"model":"gemma4:26b-mlx","stream":false,
@@ -153,6 +154,35 @@ sudo pfctl -a com.apple/ollama -sr                                # on ammi: the
 From a laptop, tunnel instead of opening the port: `ssh -L 11434:127.0.0.1:11434 andy@ammi.local`, then use `http://localhost:11434`.
 
 A `launchctl kickstart` returns before the job has run, so `ollama-check` first retries for about a minute until the pf loader has finished, then about a minute until the API answers.
+
+### Memory watcher
+
+The MLX runner of the chat model grows with use: 17 GB fresh, 19 to 21 GB after one to three long conversations, 30.5 GB after a night, 43.7 GB at the most, and then macOS kills processes. `org.nixos.ollama-memory-watch` (`my.ollama.memoryWatch`, runs as `andy`) therefore checks `defaultModel` every `intervalSeconds` (300):
+
+- It measures the physical footprint of the runner process with `/usr/bin/footprint`; `ps` and RSS leave out the GPU memory. At or below `maxFootprintMb` (24576) it does nothing.
+- Above the limit it reloads the model, but only while no request runs: no client connection together with a server-to-runner connection, and no CPU time used by the runner, over 5 seconds. Otherwise the next pass tries again. Ollama keeps its connection to the runner open for up to 90 seconds after a request, so a reload waits at least that long when the client also stays connected.
+- A reload unloads the model through the API and loads it again with the server's `keepAlive`. The conversation cache in memory is lost, so the next prompt is slow once. It restarts no server and kills no process, and embeddinggemma stays loaded. A request that comes in meanwhile waits for the load.
+- If the load fails, or the runner has died, the next pass loads the model again. A model that was stopped by hand (`ollama stop`) or evicted for another one stays unloaded until the next request.
+
+It works for MLX models only; a GGUF model runs in a different process.
+
+Log: `~/Library/Logs/ollama-memory-watch.log`, rotated like `ollama.log` ([Logs](#logs)). Passes without a reload write nothing:
+
+```
+2026-12-22 03:10:07 gemma4:26b-mlx reloaded: footprint 30512 MiB -> 17021 MiB (limit 24576 MiB)
+2026-12-23 04:15:09 loading gemma4:26b-mlx failed; trying again on the next pass
+```
+
+The first line is a reload (footprint before and after). Any other line is an error; the same error is written once, not on every pass. While Ollama is stopped on purpose, one line says that the API does not answer. "is above … right after a load" means the limit is too low for the model.
+
+```bash
+ollama-check                                                      # one line: footprint against the limit
+ollama-memory-watch                                               # one pass by hand; no output = nothing to do
+sudo launchctl kickstart system/org.nixos.ollama-memory-watch     # one pass through launchd
+sudo launchctl bootout system/org.nixos.ollama-memory-watch       # off until the next reboot or switch
+```
+
+Off for good: `memoryWatch.enable = false` in `hosts/ammi/default.nix`, then `just switch`. A different limit: `memoryWatch.maxFootprintMb`.
 
 ### opencode
 
@@ -168,7 +198,7 @@ Add its IPv4 address (or a CIDR such as `192.0.2.0/24`) as a line to `/etc/ollam
 
 ### Logs
 
-`~/Library/Logs/ollama.log`. `org.nixos.ollama-log-rotate` checks it hourly: above `logRotation.maxSizeMb` (10) it copies it to `ollama.log.1.gz` and truncates it in place, keeping `logRotation.keep` (5) old logs. Copy + truncate instead of newsyslog, because newsyslog would have to restart Ollama to make it reopen the file. The pf loader logs each change of the allowlist and its failures to `/var/log/ollama-pf.log`.
+`~/Library/Logs/ollama.log`, and `ollama-memory-watch.log` beside it for the [memory watcher](#memory-watcher). `org.nixos.ollama-log-rotate` checks both hourly: above `logRotation.maxSizeMb` (10) it copies a log to `<log>.1.gz` and truncates it in place, keeping `logRotation.keep` (5) old logs. Copy + truncate instead of newsyslog, because newsyslog would have to restart Ollama to make it reopen the file. The pf loader logs each change of the allowlist and its failures to `/var/log/ollama-pf.log`.
 
 ### Rollback
 
