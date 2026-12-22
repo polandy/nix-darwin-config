@@ -39,6 +39,8 @@ echo "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
 echo "tcp46      0      0  *.11434                *.*                    LISTEN"
 echo "tcp4       0      0  127.0.0.1.50200        *.*                    LISTEN"
 echo "tcp4       0      0  192.0.2.1.22           192.0.2.9.60000        ESTABLISHED"
+# conn_late: a request that arrives during the CPU sample.
+[ -e "$F/conn_late" ] && [ -e "$F/sleeps" ] && touch "$F/client" "$F/work"
 [ -e "$F/client" ] && echo "tcp4       0      0  192.0.2.1.11434        192.0.2.9.60001        ESTABLISHED"
 [ -e "$F/work" ] && echo "tcp4       0      0  127.0.0.1.50200        127.0.0.1.60002        ESTABLISHED"
 exit 0
@@ -63,10 +65,12 @@ case "$url" in
     if [ "$data" = '{"model":"m:mlx","keep_alive":0}' ]; then
       [ -e "$F/unload_fails" ] && exit 22
       [ -e "$F/unload_hangs" ] || rm -f "$F/listed" "$F/runner"
+      # A waiting request brought the model back before the first poll.
+      if [ -e "$F/unload_replaced" ]; then touch "$F/listed"; echo 555 >"$F/runner"; cp "$F/fresh_mb" "$F/mb"; fi
     elif [ "$data" = '{"model":"m:mlx"}' ]; then
       [ -e "$F/load_fails" ] && exit 22
       [ -e "$F/load_vanishes" ] && exit 0
-      touch "$F/listed"; echo 201 >"$F/runner"; cp "$F/fresh_mb" "$F/mb"
+      [ -e "$F/runner" ] || { touch "$F/listed"; echo 201 >"$F/runner"; cp "$F/fresh_mb" "$F/mb"; }
     else exit 22; fi ;;
   *) exit 6 ;;
 esac
@@ -139,6 +143,10 @@ setup; echo 200 >"$T/cpu_step"; run
 check "above and busy: CPU time moves" 0 "" "" "" 1
 end
 
+setup; touch "$T/conn_late"; run
+check "above and busy: request arrives during the sample" 0 "" "" "" 1
+end
+
 setup; touch "$T/netstat_empty"; run
 check "unreadable connections" 1 "" "cannot read the connections" ""
 end
@@ -155,6 +163,10 @@ end
 
 setup; touch "$T/unload_fails"; run
 check "unload request fails" 1 "" "unload request for m:mlx failed" "unload"
+end
+
+setup; touch "$T/unload_replaced"; run
+check "a request brings the model back during the unload" 0 "reloaded: footprint 30000 MiB -> 17000 MiB" "" "unload load" 1
 end
 
 setup; touch "$T/unload_hangs"; run
@@ -203,6 +215,22 @@ setup; rm "$T/runner"; run
 check "model missing: runner died" 1 "" "although the server lists it" ""
 run
 check "runner died: the next pass loads" 0 "loaded again" "" "load"
+end
+
+setup; rm "$T/runner"; run
+check "runner died, then stopped by hand" 1 "" "although the server lists it" ""
+rm "$T/listed"; run
+check "stopped by hand after the runner died: not loaded" 1 "" "m:mlx is not loaded" ""
+touch "$T/listed"; run
+check "the marker is gone: a new death is reported first" 1 "" "although the server lists it" ""
+end
+
+setup; rm "$T/runner"; run
+check "runner died, then Ollama stopped" 1 "" "although the server lists it" ""
+touch "$T/api_down"; run
+check "Ollama stopped" 1 "" "the API does not answer" ""
+rm "$T/api_down" "$T/listed"; run
+check "Ollama started later: not loaded" 1 "" "m:mlx is not loaded" ""
 end
 
 setup; rm "$T/runner"; touch "$T/api_down"; run
