@@ -1,6 +1,6 @@
 # `ollama-memory-watch`: one pass that reloads $MODEL when its runner is above $LIMIT_MB and idle (docs/user/ammi.md).
 
-# Holds the pid of the runner this script unloaded ("none": it had died) until the model is back.
+# Holds the pid of the runner this script unloaded until the model is back; "none" when the runner had died.
 pending="$STATE_DIR/reload-pending"
 # Holds the pid of a runner that was above the limit right after its load; reloading it again would not help.
 too_big="$STATE_DIR/above-limit-when-fresh"
@@ -92,6 +92,8 @@ read_runner
 if [ -z "$pid" ]; then
   is_listed=$(listed)
   [ "$is_listed" != unknown ] || fail "no runner of $MODEL, and the API does not answer"
+  # The server lists a dead runner until someone unloads it: a model no longer listed was stopped or evicted since.
+  if [ "$is_listed" = no ] && [ "$(cat "$pending" 2>/dev/null)" = none ]; then rm -f "$pending"; fi
   if [ -e "$pending" ]; then
     load
     log "$MODEL loaded again: footprint $after MiB (limit $LIMIT_MB MiB)"
@@ -116,10 +118,14 @@ if [ "$(cat "$too_big" 2>/dev/null)" = "$pid" ]; then
 fi
 idle || done_ok
 
-echo "$pid" >"$pending"
+old=$pid
+echo "$old" >"$pending"
 generate 30 '+ {keep_alive: 0}' || fail "the unload request for $MODEL failed"
 waited=0
 until [ "$(listed)" = no ]; do
+  # Another runner: a waiting request has brought the model back already.
+  read_runner
+  if [ -n "$pid" ] && [ "$pid" != "$old" ]; then break; fi
   [ "$waited" -lt "$UNLOAD_TIMEOUT_SECONDS" ] || fail "$MODEL is still loaded ${UNLOAD_TIMEOUT_SECONDS}s after the unload request"
   "$SLEEP" 2
   waited=$((waited + 2))

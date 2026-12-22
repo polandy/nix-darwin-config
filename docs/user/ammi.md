@@ -162,7 +162,7 @@ The MLX runner of the chat model grows with use: 17 GB fresh, 19 to 21 GB after 
 - It measures the physical footprint of the runner process with `/usr/bin/footprint`; `ps` and RSS leave out the GPU memory. At or below `maxFootprintMb` (24576) it does nothing.
 - Above the limit it reloads the model, but only while no request runs: no client connection together with a server-to-runner connection, and no CPU time used by the runner, over 5 seconds. Otherwise the next pass tries again. Ollama keeps its connection to the runner open for up to 90 seconds after a request, so a reload waits at least that long when the client also stays connected.
 - A reload unloads the model through the API and loads it again with the server's `keepAlive`. The conversation cache in memory is lost, so the next prompt is slow once. It restarts no server and kills no process, and embeddinggemma stays loaded. A request that comes in meanwhile waits for the load.
-- If the load fails, or the runner has died, the next pass loads the model again. A model that was stopped by hand (`ollama stop`) or evicted for another one stays unloaded until the next request.
+- If the watcher's own load fails, the next pass tries again. If the runner has died, the next pass loads the model as long as the server still lists it (`ollama ps`). A model that was stopped by hand (`ollama stop`), evicted for another one or not used since Ollama started stays unloaded until the next request.
 
 It works for MLX models only; a GGUF model runs in a different process.
 
