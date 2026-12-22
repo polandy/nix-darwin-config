@@ -36,13 +36,16 @@
     allowedClientsFile = "/etc/ollama/allowed-clients";
     # opencode's window (home.nix); MLX sizes its parallelism from it.
     contextLength = 65536;
-    keepAlive = "1h";
+    # Never unload when idle: a reload costs ~10x on the first prompt; the scheduler still evicts when another model needs room.
+    keepAlive = "-1";
     # Chat model plus embeddinggemma (Paperless); two ~17 GB models would evict each other.
     maxLoadedModels = 2;
     # Per model; more would multiply a GGUF model's 64k KV cache.
     numParallel = 1;
     kvCacheType = "q8_0";
-    defaultModel = "qwen3.8:27b-mlx";
+    # qwen3.8:27b-mlx (dense) was too slow on the M2 Pro.
+    defaultModel = "gemma4:26b-mlx";
+    environment.OLLAMA_KV_CACHE_POLICY = "lean";
   };
 
   # Trying out Switch games as native Mac apps; Ollama is stopped while playing (docs/user/nxnative.md).

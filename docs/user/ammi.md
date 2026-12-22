@@ -116,10 +116,10 @@ The API has no authentication, so `my.ollama.allowedClientsFile` limits port 114
 |--------|------|-----|
 | `my.headless.gpuWiredLimitMb` | 26624 | A ~17 GB model plus KV cache and the 4 GB MLX workspace; 6 GB stays for macOS. Up to ~28 GB is possible, below that macOS starts to swap |
 | `contextLength` | 65536 | opencode's window. Pinned, so a changed GPU limit does not switch Ollama's automatic tier. MLX sizes its parallelism from it; GGUF models allocate it. Measured with qwen3.8:27b-mlx: a 55k-token prompt peaks at 23 GB wired (22 GB GPU), 27% memory free, no swap; past ~70k macOS swaps, and at ~82k the MLX runner crashed (Metal GPU watchdog). opencode compacts at ~49k |
-| `keepAlive` | `1h` | Loading a 17 GB model takes a while; ammi does nothing else |
+| `keepAlive` | `"-1"` | Never unload when idle: ammi does nothing else, and a reload loses the prompt cache too (12 s warm, 118 s after an eviction, see `maxLoadedModels`). The scheduler still evicts a model when another does not fit; `ollama stop <model>` frees the memory by hand. A client's own `keep_alive` (e.g. Open WebUI's) overrides this per request |
 | `maxLoadedModels` | 2 | The chat model stays loaded beside embeddinggemma (Paperless), so an embedding call no longer evicts it and its prompt cache (measured: 12 s warm, 118 s after an eviction, 8.8k-token prompt). Measured resident: qwen3.8:27b-mlx at 64k 18.5 GB, embeddinggemma (2k context) 0.7 GB, together ~19.2 GB of the 26 GiB GPU limit; a full 55k prompt adds ~4 GB. Two of the large models do not fit: Ollama's scheduler unloads one when the other does not fit |
 | `numParallel` | 1 | Per model. One coding session; more would multiply a GGUF model's 64k KV cache. embeddinggemma gets one 2k slot |
-| `defaultModel` | `qwen3.8:27b-mlx` | `ollama-check --load` loads it; opencode uses it |
+| `defaultModel` | `gemma4:26b-mlx` | `ollama-check --load` loads it; opencode uses it. Replaced `qwen3.8:27b-mlx`, which was too slow on the M2 Pro; the measurements above are still qwen3.8's |
 | `kvCacheType` | `q8_0` | Halves the KV cache of GGUF models (llama.cpp runner, flash attention is on automatically on Metal). MLX models ignore it |
 
 Not set on purpose: `OLLAMA_FLASH_ATTENTION` (llama.cpp only, its automatic mode already enables it on Metal). Further variables (e.g. `OLLAMA_KV_CACHE_POLICY=lean|balanced|warm` for the MLX conversation cache, `OLLAMA_KV_CACHE_DISK_SIZE`) go into `my.ollama.environment`; `ollama serve --help` lists all. The effective values are in the `server config` line of the log after every start (`grep 'server config' ~/Library/Logs/ollama.log | tail -1`).
@@ -131,9 +131,9 @@ Energy: `my.headless.pmset` (default `{ powernap = 0; }`) is applied at every sw
 ```bash
 ollama list                       # installed (in ~/.ollama/models)
 ollama ps                         # loaded, with memory use
-ollama pull qwen3.8:27b-mlx       # MLX builds (-mlx tags) are the fast path on Apple silicon
+ollama pull gemma4:26b-mlx        # MLX builds (-mlx tags) are the fast path on Apple silicon
 ollama rm <model>
-ollama run qwen3.8:27b-mlx        # chat in the terminal over SSH
+ollama run gemma4:26b-mlx         # chat in the terminal over SSH
 ```
 
 Pick models up to ~18 GB so they fit with their KV cache into the GPU limit.
@@ -144,7 +144,7 @@ Pick models up to ~18 GB so they fit with their KV cache into the GPU limit.
 ollama-check                                                     # on ammi: GPU limit, pf allowlist, API, models, what is loaded
 ollama-check --load                                              # also loads defaultModel and checks its GPU memory against the limit
 curl -s http://<ammi-ip>:11434/api/version                       # from the nuc
-curl -s http://<ammi-ip>:11434/api/chat -d '{"model":"qwen3.8:27b-mlx","stream":false,
+curl -s http://<ammi-ip>:11434/api/chat -d '{"model":"gemma4:26b-mlx","stream":false,
   "messages":[{"role":"user","content":"Say hi in five words."}]}' | jq -r .message.content
 curl -m 3 http://<ammi-ip>:11434/api/version                     # from any other host: connection refused
 sudo pfctl -a com.apple/ollama -sr                                # on ammi: the loaded rules
