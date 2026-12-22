@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/ollama/tests/check.sh — runs ollama-check (check.sh) against fake curl/launchctl/sysctl/sleep.
+# Usage: modules/macos/ollama/tests/check.sh — runs ollama-check (runner.sh + check.sh) against fake curl/launchctl/sysctl/ps/footprint/sleep.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-script="$here/../check.sh"
 fails=0 cases=0
 
 setup() {
   T=$(mktemp -d)
   mkdir "$T/bin"
+  cat "$here/../runner.sh" "$here/../check.sh" >"$T/script"
   cat >"$T/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 url="" data=""
@@ -41,6 +41,13 @@ if [ "$n" -gt 0 ]; then echo $((n - 1)) >"$F/pf_running"; echo "	state = running
 EOF
   printf '#!/usr/bin/env bash\necho 26624\n' >"$T/bin/sysctl"
   printf '#!/usr/bin/env bash\necho "$1" >>"$F/sleeps"\n' >"$T/bin/sleep"
+  cat >"$T/bin/ps" <<'EOF'
+#!/usr/bin/env bash
+echo "100 1 /opt/homebrew/bin/ollama serve"
+[ -e "$F/mb" ] && echo "200 100 /opt/homebrew/bin/ollama runner --model m:mlx --port 50200"
+exit 0
+EOF
+  printf '#!/usr/bin/env bash\n[ "$4" = 200 ] && echo "    phys_footprint: $(($(cat "$F/mb") * 1048576)) B"\n' >"$T/bin/footprint"
   chmod +x "$T/bin/"*
   echo 1 >"$T/pf.loaded"
 }
@@ -50,8 +57,9 @@ run() {
     PF_LOADED_FILE="$T/pf.loaded" PF_JOB=system/org.nixos.ollama-pf CLIENTS_FILE=/etc/ollama/allowed-clients \
     OLLAMA_URL=http://127.0.0.1:11434 GPU_WIRED_LIMIT_MB=26624 LOG_FILE=/tmp/ollama.log \
     CHECK_MODEL="${CHECK_MODEL-m:mlx}" WAIT_SECONDS=10 LOAD_TIMEOUT_SECONDS=300 \
+    MEMORY_LIMIT_MB="${MEMORY_LIMIT_MB-24576}" MEMORY_LOG_FILE=/tmp/watch.log PS="$T/bin/ps" FOOTPRINT="$T/bin/footprint" \
     LAUNCHCTL="$T/bin/launchctl" SYSCTL="$T/bin/sysctl" SLEEP="$T/bin/sleep" \
-    bash -euo pipefail "$script" "$@" >"$T/out" 2>&1
+    bash -euo pipefail "$T/script" "$@" >"$T/out" 2>&1
   echo $? >"$T/rc"
 }
 
@@ -109,6 +117,21 @@ expect "--load but model not listed" 1 "not loaded after the load request" 0
 
 setup; CHECK_MODEL="" run --load
 expect "--load without checkModel" 1 "no model to load" 0
+
+setup; echo 17000 >"$T/mb"; run
+expect "footprint below the limit" 0 "m:mlx footprint: 17000 MiB (limit 24576 MiB)" 0
+
+setup; echo 30000 >"$T/mb"; run
+expect "footprint above the limit" 1 "footprint: 30000 MiB, above the limit of 24576 MiB" 0
+
+setup; echo 0 >"$T/mb"; run
+expect "footprint unreadable" 1 "footprint unreadable" 0
+
+setup; run
+expect "footprint without a runner" 0 "footprint: no runner" 0
+
+setup; echo 30000 >"$T/mb"; MEMORY_LIMIT_MB="" run
+expect "no footprint line without the watcher" 0 "loaded: none" 0
 
 setup; run --bogus
 expect "unknown argument" 2 "usage: ollama-check" 0

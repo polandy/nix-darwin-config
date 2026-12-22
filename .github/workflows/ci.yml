@@ -67,6 +67,8 @@ jobs:
           persist-credentials: false
       - name: Test ollama-check
         run: bash modules/macos/ollama/tests/check.sh
+      - name: Test ollama-memory-watch
+        run: bash modules/macos/ollama/tests/memory-watch.sh
 
   # `nix flake check` skips darwin/home/system configurations, so evaluate each one explicitly.
   evaluate:
@@ -105,6 +107,10 @@ jobs:
         # Evaluation skips writeShellApplication's shellcheck; building runs it.
         run: |
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "ollama-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+      - name: Build ollama-memory-watch
+        if: matrix.name == 'ammi'
+        run: |
+          nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "ollama-memory-watch") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
       - name: Build herdr-core
         if: matrix.name == 'ammi'
         # Evaluation never fetches the pinned release; building checks its hash and the installed version.

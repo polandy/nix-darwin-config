@@ -99,6 +99,19 @@ if [ "$load" = 1 ] && [ -n "$version" ]; then
   fi
 fi
 
+if [ -n "$MEMORY_LIMIT_MB" ] && [ -n "$CHECK_MODEL" ]; then
+  read -r runner _ <<<"$(find_runner "$CHECK_MODEL" || true)"
+  if [ -z "$runner" ]; then
+    pass "$CHECK_MODEL footprint: no runner (limit $MEMORY_LIMIT_MB MiB)"
+  elif ! mb=$(footprint_mb "$runner"); then
+    fail "$CHECK_MODEL footprint unreadable" "$FOOTPRINT -f bytes -p $runner"
+  elif [ "$mb" -gt "$MEMORY_LIMIT_MB" ]; then
+    fail "$CHECK_MODEL footprint: $mb MiB, above the limit of $MEMORY_LIMIT_MB MiB" "ollama-memory-watch reloads it once it is idle; tail $MEMORY_LOG_FILE"
+  else
+    pass "$CHECK_MODEL footprint: $mb MiB (limit $MEMORY_LIMIT_MB MiB)"
+  fi
+fi
+
 if [ -n "$version" ] && loaded=$(curl -fsS --max-time 5 "$OLLAMA_URL/api/ps" | jq -r '[.models[] | "\(.name) (\(.size_vram / 1073741824 | floor) GiB)"] | join(", ")'); then
   pass "loaded: ${loaded:-none}"
 fi
