@@ -157,7 +157,7 @@ Logins are never automated or copied from another host. In an SSH session on amm
 1. `cd ~/nix-darwin-config && git pull && just switch` (asks for the sudo password).
 2. Log in again, then `cd ~ && mise install` downloads the toolchains.
 3. `claude auth login`
-4. `gh auth login` (the stored token is invalid, GitHub answers 401).
+4. `gh auth login`, also when `worker-check` reports an invalid token.
 5. Git identity and commit signing come from `hosts/ammi/home.nix`. The key `~/.ssh/id_ed25519` must be on GitHub as authentication **and** signing key.
 6. `hc server restart --fresh`: a running herdr-core keeps the PATH and limits it was started with, also across a switch. Running programs go on.
 7. `worker-check`
