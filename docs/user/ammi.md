@@ -1,14 +1,16 @@
 # ammi: headless Mac mini
 
-Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs Ollama for the nuc (Paperless, Open WebUI) over the LAN, and one coding worker beside it.
+Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs coding workers (Claude Code) with a Docker VM.
+
+**The local LLM is off since 2026-12-23**: ammi is a pure worker host for now, and Paperless and Open WebUI on the nuc get no answer from it. The [Ollama](#ollama) section stays valid for when it comes back: [Ollama on again](#ollama-on-again).
 
 | Module | What it does |
 |--------|--------------|
 | `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). Also used by `amst` (Power Nap off there too) |
-| `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
-| `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
+| `modules/macos/ollama` | Currently off. Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
+| `modules/home-manager/generic/local-coding.nix` | Currently off with Ollama. opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
-| `modules/macos/worker-host` | What one coding worker (Claude Code) needs beside Ollama: toolchains, PATH, limits, `worker-check` ([Worker host](#worker-host)) |
+| `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM, `worker-check` ([Worker host](#worker-host), [Docker](#docker)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
 ## Setup from scratch
@@ -63,6 +65,8 @@ The coding worker needs logins and toolchains that the switch does not set up: [
 
 ### 5. Ollama allowlist
 
+Only while Ollama is on.
+
 The addresses that may reach Ollama live only on ammi, not in this public repo. One IPv4 address or CIDR per line, `#` starts a comment; the file and `/etc/ollama` must be owned by root and writable only by root:
 
 ```bash
@@ -81,7 +85,8 @@ pmset -g | grep -E ' (sleep|autorestart|womp|powernap) '   # 0, 1, 1, 0
 ls -ld ~                                             # drwx------
 sysctl iogpu.wired_limit_mb                          # 26624
 nc -z 127.0.0.1 5900 && echo screen sharing ok
-ollama-check --load                                  # Ollama, see below
+worker-check                                         # workers and Docker, see below
+ollama-check --load                                  # only while Ollama is on
 ```
 
 ## Operation
@@ -94,6 +99,7 @@ ollama-check --load                                  # Ollama, see below
 | Change GPU memory split | `my.headless.gpuWiredLimitMb` in `default.nix`, then `just switch` |
 | Add an SSH client | Add its public key to `my.headless.ssh.authorizedKeys`, then `just switch` |
 | Check the worker setup | `worker-check` ([Worker host](#worker-host)) |
+| Restart the Docker VM | `sudo launchctl kickstart -k system/org.nixos.colima` ([Docker](#docker)) |
 | Planned reboot | `sudo shutdown -r now` |
 | Update herdr-core | Bump `version` and `hash` in `pkgs/herdr-core.nix` together with the nuc, then `just switch` ([herdr-core](#herdr-core)) |
 
@@ -112,7 +118,7 @@ hc machine ls                               # ammi: "state":"connected", same ve
 
 ## Worker host
 
-`my.workerHost` (`modules/macos/worker-host`) lets ammi run **one** coding worker, a Claude Code session, beside Ollama. Ollama has priority: other services use it, and nothing here changes its settings.
+`my.workerHost` (`modules/macos/worker-host`) lets ammi run coding workers, each a Claude Code session: up to **5 working at the same time, at most 2 of them with image builds or browser suites**. Idle sessions beside them are normal.
 
 What it sets up for `andy`:
 
@@ -121,47 +127,59 @@ What it sets up for `andy`:
 - `shellcheck`, `gitleaks`, `gh`, `jq`, and a current bash, make, grep and awk (macOS ships bash 3.2 and make 3.81).
 - **PATH** in `/etc/zshenv` and fish's `config.fish`, so `ssh ammi <command>` and `hc run --on ammi <command>` find all of it, not only a login shell.
 - `~/dev` and `~/dev/worktrees`.
+- **Docker** with compose and buildx: [Docker](#docker).
 
 ### Limits
 
 | Setting | Value | Why |
 |---------|-------|-----|
-| Workers | 1 | See the memory plan below. Not enforced; `worker-check` fails when a second Claude session runs |
+| Working sessions (`maxWorkers`) | 5 | See the memory plan below. Not enforced; `worker-check` shows the number of open sessions and warns above `warnSessions` (twice as many) |
+| Docker VM (`containers`) | 6 CPUs, 8 GB, 80 GB disk | Shared by all workers ([Docker](#docker)) |
 | `GOMAXPROCS` | 4 | Parallel compile and test processes of Go |
 | `GOMEMLIMIT` | 2048MiB | Per Go process, soft: the garbage collector works harder near it |
 | `NODE_OPTIONS` | `--max-old-space-size=3072` | Per Node process; Node aborts above it. bun ignores it |
 | `VITEST_MAX_WORKERS` | 4 | Parallel vitest workers |
-| `nice` | 10 | Claude Code and everything it starts give way to Ollama's CPU work |
+| `nice` | 10 | Claude Code and everything it starts give way to the rest of the Mac; not what runs in the Docker VM |
 
-Memory plan: a worker may take about **4 GB**. A 55k-token prompt leaves 27% of the 32 GB free ([Settings](#settings-hostsammidefaultnix)), about 8.6 GB. At the memory watcher's limit (24 GiB for the chat model, 0.7 GB for embeddinggemma) about 7 GB remain for macOS and the worker together. Measured on the Linux worker host: a Claude session 0.3 GB, fanin's `go vet` and race build with these limits 0.9 GB, the type checks of JIT-Pack and glissando 1.7 and 1.5 GB, glissando's eslint 2.1 GB. So run one heavy step at a time.
+Memory plan for the 32 GB: Docker VM 8 GB, macOS about 4 GB, and 20 GB for 5 working sessions at about **4 GB** each. This is **calculated, not measured** with 5 workers under load. The CPUs are overcommitted (12 in all, 4 per worker, 6 for the VM), which makes the work slower, not wrong. What the figures come from:
+
+- The VM takes its full 8 GB once used ([Memory](#memory-of-the-vm)).
+- Measured on the Linux worker host: a Claude session 0.3 GB, fanin's `go vet` and race build with these limits 0.9 GB, the type checks of JIT-Pack and glissando 1.7 and 1.5 GB, glissando's eslint 2.1 GB. So run one heavy step at a time per worker.
+- An idle session with its helper processes takes about 0.6 GB. Many idle ones eat into the share of the working ones: end them.
 
 macOS has no hard memory limit per process tree that a user can set, so the plan is a rule, not a guarantee. CI checks on macOS that Go and Node take their limits and that child processes inherit the priority.
 
-There is **no container runtime**: Docker on macOS needs a Linux VM with a fixed share of memory, which is not there beside the models.
-
 ### What runs here
 
-Taken from the projects' scripts and CI, not yet tried on ammi. Everything in the last column stays in CI.
+"Tried" means run on ammi in the trial VM. "Expected" is read from the projects' scripts and CI, not run here.
 
-| Project | On ammi | Only in CI |
-|---------|---------|------------|
-| fanin | `nix develop`, then `make ci` (its dev shell supports macOS) | Integration tests tagged `linux`, the render check (browser) |
-| skipper-cd | `make test lint ui-unit ui-fmt ui-lint` (its dev shell is Linux-only) | `e2e-ui` (Playwright), `docker-build`, `govulncheck`, workflow lint, docs |
-| JIT-Pack | `make ci` | `e2e` and `visual` (Playwright), `docker-build` |
-| Stella | `bun run check`, `lint`, `test` | `test:e2e` (Playwright in Docker), the image |
-| glissando | The steps of `scripts/verify.sh` one by one; `npm run verify` starts them all at once, too much for the memory plan | Browser tests and e2e, object kernels and workflow lint (Docker), the image |
-| honeycomb | `npx eslint`, `npx vue-tsc`, `npx vitest run`, `npx vite build` | `scripts/verify.sh` as a whole: PHP checks without a local PHP, Nextcloud and Playwright need Docker |
+| Project | Without Docker (expected) | With Docker | Only in CI |
+|---------|---------------------------|-------------|------------|
+| fanin | `nix develop`, then `make ci` (its dev shell supports macOS) | Nothing uses it | Integration tests tagged `linux`, the render check (browser) |
+| skipper-cd | `make test lint ui-unit ui-fmt ui-lint` (its dev shell is Linux-only) | Expected: `docker build` | `e2e-ui`: `scripts/ci-ui.sh run` mounts the Mac's Go into the container, which cannot run there. `govulncheck`, workflow lint, docs |
+| JIT-Pack | `make ci` | **Tried**: `scripts/e2e.sh` (Chromium and WebKit), `scripts/visual.sh`, `docker build`, all with the [prefix](#paths-a-container-can-mount) for the caches. Expected: `make e2e-single`, `e2e-server` need `GOOS=linux` for the backend binary, see below | Updating visual baselines |
+| Stella | `bun run check`, `lint`, `test` | Expected: `docker build`, `scripts/lint-workflows.sh`, `scripts/scan-image.sh` | `test:e2e`: the app runs on the Mac, the browser with `--network host` in the VM ([Host network](#host-network)) |
+| glissando | The steps of `scripts/verify.sh` one by one; `npm run verify` starts them all at once, too much for the memory plan | Expected: `scripts/workflow-lint.sh`, `deploy/test-image.sh`. Its scripts mount `mktemp` directories, so use the prefix | Object kernels (an x86_64 Rust sysroot is hard-coded), browser tests and e2e (they run inside a CI job container, no local script) |
+| honeycomb | `npx eslint`, `npx vue-tsc`, `npx vitest run`, `npx vite build` | Expected: the PHP checks (`scripts/php.sh`); e2e with the prefix, because Nextcloud itself runs in a container and its ports reach the Mac's localhost | `scripts/verify.sh` as a whole: too heavy beside other workers |
+
+JIT-Pack in detail, measured in a VM with 6 CPUs:
+
+- `scripts/e2e.sh --project=chromium settings.spec.ts`: 5 passed in 14 s. A tenth of the suite in Chromium and WebKit: 137 passed in 6 minutes. The whole suite is 1366 tests, about 50 minutes here: run single specs and leave the rest to CI.
+- `scripts/visual.sh`: 42 passed against the committed baselines in 4 minutes. The script asks for the amd64 image, which runs through Rosetta and renders like CI. The arm64 image does **not** (39 comparisons failed). So `--platform linux/amd64` must stay, and baselines are never updated from here.
+- `make e2e-single` and `e2e-server` build the backend with `CGO_ENABLED=0 go build`, on ammi a macOS binary. Build it first with `GOOS=linux CGO_ENABLED=0 go build -o jitpackd-e2e ./cmd/jitpackd`, then call `scripts/e2e.sh` directly (not tried).
+- "fatal: not a git repository" in the output is harmless: a worktree's `.git` points to the clone, which is not mounted in the container.
+- One suite per worktree at a time: Playwright empties `test-results` when it starts, and a second run in the same worktree fails with `ENOENT`.
 
 ### Steps only you can do
 
 Logins are never automated or copied from another host. In an SSH session on ammi, outside herdr:
 
-1. `cd ~/nix-darwin-config && git pull && just switch` (asks for the sudo password).
+1. `cd ~/nix-darwin-config && git pull && just switch` (asks for the sudo password). It also starts the Docker VM; the first start downloads its disk image.
 2. Log in again, then `cd ~ && mise install` downloads the toolchains.
 3. `claude auth login`
 4. `gh auth login`, also when `worker-check` reports an invalid token.
 5. Git identity and commit signing come from `hosts/ammi/home.nix`. The key `~/.ssh/id_ed25519` must be on GitHub as authentication **and** signing key. If it has a passphrase, workers can sign only through an agent that the hc core knows: `ssh-add` it before step 6, in the same session.
-6. `hc server restart --fresh`: a running herdr-core keeps the PATH and limits it was started with, also across a switch. Running programs go on.
+6. `hc server restart --fresh`: a running herdr-core keeps the PATH and limits it was started with, also across a switch. Running programs go on. Docker alone does not need this: its commands are in a directory that is already on the PATH.
 7. `worker-check`
 
 macOS keeps logins in the keychain, which can be locked in an SSH session. If step 3 or 4 does not last, run `security unlock-keychain` first.
@@ -173,11 +191,114 @@ worker-check                  # on ammi
 ssh ammi worker-check         # as the orchestrator reaches it
 ```
 
-It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing (it starts the hc core if none runs) and prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, and the number of Claude sessions. It exits 1 if a point fails.
+It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing (it starts the hc core if none runs) and prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count.
 
 Off: `my.workerHost.enable = false` in `hosts/ammi/default.nix`, then `just switch`.
 
+## Docker
+
+`my.workerHost.containers` runs Docker in a Linux VM ([Colima](https://github.com/abiosoft/colima), Apple Virtualization, virtiofs, Rosetta for amd64 images). `docker`, `docker compose`, `docker buildx` and `colima` come from nixpkgs. Workers use `docker` as on Linux; Colima sets the current Docker context, so no `DOCKER_HOST` is needed.
+
+The boot daemon `org.nixos.colima` runs as `andy` without a login. It starts the VM, asks Docker every 20 seconds and, after 4 failures in a row, stops the VM and lets launchd start it again; so `colima stop` by hand lasts only one or two minutes. At shutdown it stops the containers and the VM first (measured: 3 seconds). After a crash of the VM Docker was back in under 4 minutes; the leftovers of a power cut (simulated: every process killed, files from another boot) did not hold up the next start. `docker run --restart` policies work as usual.
+
+### Settings
+
+| Option (`my.workerHost.containers`) | Default | Notes |
+|---|---|---|
+| `cpus`, `memoryGb` | 6, 8 | Applied by restarting the VM |
+| `diskGb` | 80 | Sparse. Can grow, never shrink; a smaller value is ignored and `worker-check` reports it |
+| `mounts` | `dev`, `.worktrees` | Below the home directory, writable |
+| `pruneAfterDays` | 7 | See [Disk](#disk) |
+
+After a change, `just switch` restarts the VM with the new settings, and so does a flake update that brings a new Colima. **That stops all running containers**, so switch when no worker is using Docker. Images, volumes and the disk stay. Nothing here ever deletes the disk; `colima delete --data` does, by hand.
+
+### Memory of the VM
+
+Measured on 2026-12-23 with JIT-Pack's suites:
+
+| VM | Load | Used inside the VM | Taken from the Mac |
+|---|---|---|---|
+| 12 GB | One spec, then the visual suite (amd64) | at most 3.6 GB | 12.0 GB |
+| 12 GB | Idle again, Linux caches dropped | 0.5 GB | 12.0 GB: nothing is given back |
+| 8 GB | e2e suite, visual suite and an image build at once | at most 7.0 GB | 8.2 GB |
+
+So the VM costs its configured size as soon as it has been used, because Linux fills it with file cache, and frees it only when it stops. 8 GB is enough for two suites and a build, with little to spare; a third belongs in the queue.
+
+`ps` and Activity Monitor's "Real Memory" show about twice the size for `com.apple.Virtualization.VirtualMachine` (22 GB for the 12 GB VM). The right figure is the footprint: `footprint -p <pid>`.
+
+### Paths a container can mount
+
+Only `~/dev` and `~/.worktrees` exist in the VM; `~/.ssh`, `~/.claude`, the keychains and the rest of the home do not, and no SSH agent is forwarded. **Mounting any other path gives an empty directory without an error**, owned by root. That hits scripts that mount `~/.cache` or a `mktemp` directory. Point both into the mounts:
+
+```bash
+XDG_CACHE_HOME=~/dev/.cache TMPDIR=~/dev/.tmp scripts/e2e.sh …
+```
+
+Files that a container writes into a mount belong to `andy` on the Mac, even when it runs as root.
+
+### Host network
+
+With `--network host`, "host" is the VM, not the Mac:
+
+| From | To | Works |
+|---|---|---|
+| Mac | A port published with `-p`, or opened by a `--network host` container | `localhost:<port>` |
+| Container | A server on the Mac, also one that listens on 127.0.0.1 only | `host.docker.internal:<port>`, not `localhost` |
+| `--network host` container | Another container with `--network host` | `localhost:<port>` |
+
+A suite with the app on the Mac and the browser in a container therefore needs one of:
+
+- the app in the container too, as JIT-Pack does (simplest);
+- `http://host.docker.internal:<port>` as base URL. Browsers do not treat it as a secure context, so service workers and similar features are off;
+- a relay in the browser's container that listens on its `localhost:<port>` and connects to `host.docker.internal:<port>` (tried with ten lines of Node); the URLs then stay the same.
+
+### Reachability
+
+- The Docker API is a unix socket in `~/.colima/default`, for `andy` only. No TCP.
+- Published ports listen on 127.0.0.1 of the Mac only, also with `-p 0.0.0.0:…`; Colima's default would be every interface. Below 1024 macOS lets a normal user listen only on all interfaces, so there Lima accepts the connection and drops it unless it comes from the Mac itself (tried with port 80).
+- Containers reach every server on the Mac's loopback, Ollama included once it runs: its allowlist does not apply to them.
+
+### Disk
+
+Each Sunday at 04:30 `org.nixos.colima-prune` removes build cache and unused images older than `pruneAfterDays`, and hands the freed space back to macOS. For an image the age counts from its pull or build here. Volumes and containers are never removed, and an image that a stopped container uses stays. By hand: `colima-prune`. `docker system df` shows the use in the VM, `du -sh ~/.colima` on the Mac; the VM cannot take more than `diskGb` plus 20 GB for its system.
+
+### Troubleshooting
+
+Log: `~/Library/Logs/colima.log`, rotated above 5 MB, 3 old ones kept.
+
+| Symptom | Cause and fix |
+|---|---|
+| `Cannot connect to the Docker daemon` | `tail ~/Library/Logs/colima.log`, then `sudo launchctl kickstart -k system/org.nixos.colima` |
+| Daemon not loaded after a switch | `sudo launchctl bootstrap system /Library/LaunchDaemons/org.nixos.colima.plist` |
+| `EACCES` or an empty directory in the container | The mounted path is outside the mounts: [Paths](#paths-a-container-can-mount) |
+| `Connection refused` on `localhost` from a container | [Host network](#host-network) |
+| `does not match the detected host platform` | The tag was last pulled for amd64. It runs, but slower; `docker pull --platform linux/arm64 <image>` |
+| `worker-check`: the VM has another size | The VM still runs with old settings: restart it. The disk cannot shrink |
+
+Off: `containers.enable = false`, then `just switch`. The disk stays until `colima delete --data` (run it before switching off).
+
 ## Ollama
+
+**Currently off** (`my.ollama.enable = false`). The rest of this section describes it when it is on.
+
+### Ollama on again
+
+The model and the workers' plan above do not fit together: at the watcher's limit the models take 24.7 GB, which leaves about 7 GB for macOS and **one** worker, without a Docker VM.
+
+1. In `hosts/ammi/default.nix`: `my.ollama.enable = true`, `my.workerHost.maxWorkers = 1`, `my.workerHost.containers.enable = false`. opencode follows Ollama.
+2. Both jobs were disabled by hand in launchd, which outlives switches and reboots:
+
+   ```bash
+   sudo launchctl enable system/org.nixos.ollama
+   sudo launchctl enable system/org.nixos.ollama-memory-watch
+   ```
+
+3. `just switch`. It reinstalls the Homebrew formula, which the switch to "off" removed; the models in `~/.ollama/models` stay.
+4. `ollama-check --load`, then `worker-check`.
+
+CI keeps evaluating ammi with Ollama on.
+
+### Access
 
 The API has no authentication, so `my.ollama.allowedClientsFile` limits port 11434 to the hosts in `/etc/ollama/allowed-clients` (setup step 5): a pf anchor (`com.apple/ollama`, a sub-anchor the stock `/etc/pf.conf` evaluates, rebuilt from the file every 5 minutes by `org.nixos.ollama-pf`) passes loopback and the listed IPv4 addresses and answers everyone else with a TCP reset. Clients must use ammi's IPv4 address; IPv6 is refused. A missing or empty file, or one not owned by root, leaves loopback only; invalid lines are skipped. Ollama starts only after the anchor has loaded (`/var/run/ollama-pf.loaded`, cleared at boot, holds the number of entries), and `ollama-check` fails if the loader has not succeeded in the last 10 minutes or allowed no client.
 

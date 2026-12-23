@@ -1,6 +1,6 @@
 { home-manager, pkgs, ... }:
 
-# Mac mini (M2 Pro, 32 GB), run headless as a LAN server for local LLMs (Ollama).
+# Mac mini (M2 Pro, 32 GB), run headless as a worker host; the local LLM (Ollama) is off for now.
 {
   imports = [
     ../../modules/macos
@@ -31,7 +31,8 @@
 
   # Paperless and Open WebUI run on the nuc and call the API over the LAN.
   my.ollama = {
-    enable = true;
+    # Off since 2026-12-23, the memory goes to the workers; how to go back: docs/user/ammi.md.
+    enable = false;
     host = "0.0.0.0";
     # The nuc's address, host-local since this repo is public (docs/user/ammi.md).
     allowedClientsFile = "/etc/ollama/allowed-clients";
@@ -54,8 +55,12 @@
   # Trying out Switch games as native Mac apps; Ollama is stopped while playing (docs/user/nxnative.md).
   my.nxnative.enable = true;
 
-  # One coding worker beside Ollama; limits and measurements in docs/user/ammi.md.
-  my.workerHost.enable = true;
+  # Limits, memory plan and measurements in docs/user/ammi.md.
+  my.workerHost = {
+    enable = true;
+    maxWorkers = 5;
+    containers.enable = true;
+  };
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.
   homebrew.brews = [ "herdr" ];

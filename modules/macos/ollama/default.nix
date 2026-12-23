@@ -47,7 +47,7 @@ let
       MAX_BYTES = toString (cfg.logRotation.maxSizeMb * 1024 * 1024);
       KEEP = toString cfg.logRotation.keep;
     };
-    text = builtins.readFile ./log-rotate.sh;
+    text = builtins.readFile ../log-rotate.sh;
   };
 
   # find_runner and footprint_mb of runner.sh.

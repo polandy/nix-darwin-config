@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/worker-host/tests/check.sh — runs worker-check (check.sh) against a fake login shell, claude, gh, git, ssh, ssh-keygen, mise, hc and ps.
+# Usage: modules/macos/worker-host/tests/check.sh — runs worker-check (check.sh) against a fake login shell, claude, gh, git, ssh, ssh-keygen, mise, hc, docker, colima and ps.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
 CALLER_ENV=(CALLER=1)
+SIZE="6 CPUs, 8 GB memory, 80 GB disk"
 
 fake() { # fake <name> <body>
   printf '#!/usr/bin/env bash\n%s\n' "$2" >"$T/bin/$1"
   chmod +x "$T/bin/$1"
+}
+
+vm() { # vm <status> <memory in bytes>
+  echo '{"name":"trial","status":"Running","cpus":1,"memory":1073741824,"disk":1073741824}' >"$T/vm"
+  echo "{\"name\":\"default\",\"status\":\"$1\",\"cpus\":6,\"memory\":$2,\"disk\":85899345920}" >>"$T/vm"
 }
 
 setup() {
@@ -20,6 +26,21 @@ setup() {
   ln -s "$(command -v printenv)" "$T/login/printenv"
   echo 'export GOMAXPROCS=4 GOMEMLIMIT=2GiB' >"$T/login.env"
   { cat "$T/login.env"; echo "export PATH='$T/worker:$T/bin:$PATH' F='$T' HOME='$T/home'"; } >"$T/core.env"
+  # One for the login shell, one for the hc core; paths baked in, like the login shell's.
+  for dir in login bin; do
+    cat >"$T/$dir/docker" <<EOF
+#!/bin/sh
+case "\$*" in
+  version) [ ! -e "$T/docker_down.$dir" ] && echo 29 ;;
+  "compose version" | "buildx version") [ ! -e "$T/no_\$1" ] && echo v1 ;;
+  *) exit 64 ;;
+esac
+EOF
+    chmod +x "$T/$dir/docker"
+  done
+  printf '#!/bin/sh\n[ "$*" = "list --json" ] && %s "%s/vm"\n' "$(type -P cat)" "$T" >"$T/login/colima"
+  chmod +x "$T/login/colima"
+  vm Running 8589934592
   # Started with an empty environment, so its paths are baked in.
   fake login-shell "[ \"\$1\" = -c ] || exit 64
 [ -n \"\${LEAK:-}\" ] && { echo leaked; exit; }
@@ -62,12 +83,13 @@ run() {
   env -i PATH="$T/bin:$PATH" F="$T" HOME="$T/home" USER=andy LEAK=1 "${CALLER_ENV[@]}" \
     LOGIN_SHELL="$T/bin/login-shell" TOOLS="claude git go node" EXPECT_ENV="GOMAXPROCS=4 GOMEMLIMIT=2GiB" \
     WORKER_CLAUDE="$T/worker/claude" CLAUDE="$T/bin/claude" \
+    DOCKER_SIZE="$SIZE" DOCKER_JOB=system/colima DOCKER_LOG=/colima.log MAX_WORKERS=2 WARN_SESSIONS=3 \
     SSH="$T/bin/ssh" SSH_KEYGEN="$T/bin/ssh-keygen" PS="$T/bin/ps" \
     bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1
   echo $? >"$T/rc"
 }
 
-expect() { # expect <name> <rc> <pattern in the output>... ; every FAIL line needs a "->" line with the missing step
+expect() { # expect <name> <rc> <pattern in the output>... ; every FAIL or warn line needs a "->" line with the missing step
   cases=$((cases + 1))
   local name=$1 want=$2 rc bad="" pattern
   shift 2
@@ -76,7 +98,7 @@ expect() { # expect <name> <rc> <pattern in the output>... ; every FAIL line nee
   for pattern in "$@"; do
     grep -q -- "$pattern" "$T/out" || bad="$bad; no '$pattern'"
   done
-  [ "$(grep -c FAIL "$T/out")" = "$(grep -c -- '->' "$T/out")" ] || bad="$bad; a FAIL without its step"
+  [ "$(grep -cE 'FAIL|warn' "$T/out")" = "$(grep -c -- '->' "$T/out")" ] || bad="$bad; a FAIL without its step"
   if [ -n "$bad" ]; then
     echo "FAIL $name: $bad, output:"
     sed 's/^/    /' "$T/out"
@@ -86,7 +108,7 @@ expect() { # expect <name> <rc> <pattern in the output>... ; every FAIL line nee
 }
 
 setup; run
-expect "healthy" 0 "PATH of a non-interactive shell" "limits set" "toolchains installed" "claude is logged in" "gh is logged in" "commits can be signed" "GitHub accepts the SSH key" "hc starts.*with the limits" "1 claude session"
+expect "healthy" 0 "PATH of a non-interactive shell" "limits set" "toolchains installed" "claude is logged in" "gh is logged in" "commits can be signed" "GitHub accepts the SSH key" "hc starts.*with the limits" "Docker answers, VM with $SIZE" "compose and buildx" "Docker answers through hc" "sessions open: 1 (planned: 2 working)"
 
 setup; rm "$T/login/go" "$T/login/node"; run
 expect "tools missing on the non-interactive PATH" 1 "FAIL.*not on the PATH.*: go node" "just switch"
@@ -164,14 +186,38 @@ CALLER_ENV=(CALLER=1)
 setup; touch "$T/hc_fails"; run
 expect "hc does not answer" 1 "FAIL.*hc runs no program" "logins and signing not checked" "hc server status"
 
-setup; echo " 60 1 claude" >>"$T/ps"; run
-expect "two workers at once" 1 "FAIL.*2 claude sessions"
+setup; printf ' 60 1 claude\n 61 1 claude\n' >>"$T/ps"; run
+expect "more sessions than planned to work" 0 "ok.*sessions open: 3 (planned: 2 working)"
+
+setup; printf ' 60 1 claude\n 61 1 claude\n 62 1 claude\n' >>"$T/ps"; run
+expect "sessions above the warning limit" 0 "warn.*sessions open: 4, more than 3" "hc ls"
 
 setup; echo "  1 0 /sbin/launchd" >"$T/ps"; run
-expect "no worker running" 0 "0 claude sessions"
+expect "no worker running" 0 "sessions open: 0"
+
+setup; touch "$T/docker_down.login" "$T/docker_down.bin"; run
+expect "Docker does not answer" 1 "FAIL.*Docker does not answer in a non-interactive shell" "tail /colima.log.*kickstart -k system/colima" "FAIL.*through hc"
+
+setup; vm Stopped 8589934592; run
+expect "Docker answers from another VM" 1 "FAIL.*Docker does not answer in a non-interactive shell"
+
+setup; vm Running 12884901888; run
+expect "VM still has its old size" 1 "FAIL.*VM has 6 CPUs, 12 GB memory, 80 GB disk, not $SIZE" "kickstart -k system/colima"
+
+setup; rm "$T/login/colima"; run
+expect "colima missing" 1 "FAIL.*Docker does not answer"
+
+setup; touch "$T/no_buildx"; run
+expect "a docker plugin is missing" 1 "FAIL.*docker finds no buildx" "just switch"
+
+setup; touch "$T/docker_down.bin"; run
+expect "Docker fails only through hc" 1 "ok.*Docker answers, VM" "FAIL.*Docker does not answer through hc" "hc server restart --fresh"
+
+setup; touch "$T/docker_down.login" "$T/docker_down.bin"; SIZE="" run
+expect "host without containers" 0 "GitHub accepts"
 
 setup; touch "$T/gh_401" "$T/claude_out" "$T/ssh_denied"; run
-expect "goes on after a failure" 1 "claude is not logged in" "gh is not logged in" "Permission denied" "1 claude session"
+expect "goes on after a failure" 1 "claude is not logged in" "gh is not logged in" "Permission denied" "Docker answers" "sessions open: 1"
 
 setup; run --bogus
 expect "unknown argument" 2 "usage: worker-check"

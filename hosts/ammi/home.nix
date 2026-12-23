@@ -12,7 +12,7 @@ in
   ];
 
   my.localCoding = {
-    enable = true;
+    inherit (osConfig.my.ollama) enable;
     baseUrl = "http://127.0.0.1:${toString osConfig.my.ollama.port}/v1";
     model = osConfig.my.ollama.defaultModel;
     contextLength = osConfig.my.ollama.contextLength;

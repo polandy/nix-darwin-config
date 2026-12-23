@@ -30,7 +30,7 @@ check whether it will request a TCC permission — if yes, it goes in the homebr
 
 [Colima](https://github.com/abiosoft/colima) provides a seamless way to run Docker workloads in a virtualized environment using Apple's Virtualization framework.
 
-Start a Colima instance with optimized settings for Apple Silicon:
+On `ammi` it is declared and starts at boot ([ammi.md](./ammi.md#docker)); do not start it by hand there. On the other Macs, start an instance with settings for Apple Silicon:
 
 * `colima start --vm-type=vz --vz-rosetta --cpu 2 --memory 2 --disk 20`
   (`vz` and Rosetta run x86 images natively on Apple Silicon instead of through QEMU)

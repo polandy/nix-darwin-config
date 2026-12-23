@@ -1,4 +1,4 @@
-# Coding workers (Claude Code) beside the Ollama server: toolchains, PATH, limits, worker-check. See docs/user/ammi.md.
+# Coding workers (Claude Code): toolchains, PATH, limits, Docker, worker-check. See docs/user/ammi.md.
 { config, lib, pkgs, ... }:
 
 let
@@ -26,7 +26,9 @@ let
     name = "worker-check";
     runtimeInputs = [ pkgs.coreutils pkgs.gawk pkgs.gh pkgs.git pkgs.jq ];
     runtimeEnv = {
-      TOOLS = lib.concatStringsSep " " ([ "claude" "hc" "git" "gh" "jq" "shellcheck" "gitleaks" "make" "mise" ] ++ cfg.commands);
+      MAX_WORKERS = toString cfg.maxWorkers;
+      WARN_SESSIONS = toString cfg.warnSessions;
+      TOOLS = lib.concatStringsSep " " ([ "claude" "hc" "git" "gh" "jq" "shellcheck" "gitleaks" "make" "mise" ] ++ lib.optionals cfg.containers.enable [ "docker" "colima" ] ++ cfg.commands);
       EXPECT_ENV = lib.concatStringsSep " " (lib.mapAttrsToList (name: value: "${name}=${value}") limits);
       WORKER_CLAUDE = "${home}/${wrapperDir}/claude";
       CLAUDE = "/opt/homebrew/bin/claude";
@@ -34,13 +36,33 @@ let
       SSH = "/usr/bin/ssh";
       SSH_KEYGEN = "/usr/bin/ssh-keygen";
       PS = "/bin/ps";
-    };
+    } // cfg.checkEnv;
     text = builtins.readFile ./check.sh;
   };
 in
 {
+  imports = [ ./containers.nix ];
+
   options.my.workerHost = {
-    enable = lib.mkEnableOption "what a coding worker (Claude Code) needs, limited to the memory Ollama leaves";
+    enable = lib.mkEnableOption "what coding workers (Claude Code) need, with limits per process";
+
+    maxWorkers = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 1;
+      description = "Claude sessions working at the same time that the memory is planned for. Not enforced.";
+    };
+    warnSessions = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 2 * cfg.maxWorkers;
+      defaultText = lib.literalExpression "2 * maxWorkers";
+      description = "Open Claude sessions, idle ones included, above which worker-check warns.";
+    };
+    checkEnv = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      internal = true;
+      description = "What worker-check expects of optional parts, as environment variables.";
+    };
 
     tools = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
