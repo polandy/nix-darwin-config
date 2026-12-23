@@ -59,6 +59,8 @@ sudo /nix/var/nix/profiles/default/bin/nix run --inputs-from . nix-darwin -- swi
 
 This sets the hostname to `ammi`. Later updates: `git pull && just switch`.
 
+The coding worker needs logins and toolchains that the switch does not set up: [Steps only you can do](#steps-only-you-can-do), after step 6.
+
 ### 5. Ollama allowlist
 
 The addresses that may reach Ollama live only on ammi, not in this public repo. One IPv4 address or CIDR per line, `#` starts a comment; the file and `/etc/ollama` must be owned by root and writable only by root:
@@ -97,7 +99,7 @@ ollama-check --load                                  # Ollama, see below
 
 ## herdr-core
 
-The herdr apps (iOS, Android) connect to the nuc's `hc`, which reaches ammi over SSH as `andy` with the nuc key from `my.headless.ssh.authorizedKeys` and starts `herdr-core connect` there. `pkgs/herdr-core.nix` installs the upstream release binary (`macos-aarch64`, signed and notarized, left unpatched) into `/run/current-system/sw/bin`, which is on the PATH of non-interactive SSH commands; Homebrew's `herdr` formula has no herdr-core, and `/opt/homebrew/bin` is not on that PATH. Only the plain executable is installed, as upstream does outside the home folder; the bundled `Herdr Core.app` (macOS privacy prompts under its own name) is left out.
+The herdr apps (iOS, Android) connect to the nuc's `hc`, which reaches ammi over SSH as `andy` with the nuc key from `my.headless.ssh.authorizedKeys` and starts `herdr-core connect` there. `pkgs/herdr-core.nix` installs the upstream release binary (`macos-aarch64`, signed and notarized, left unpatched) into `/run/current-system/sw/bin`, which is on the PATH of non-interactive SSH commands; Homebrew's `herdr` formula has no herdr-core. Only the plain executable is installed, as upstream does outside the home folder; the bundled `Herdr Core.app` (macOS privacy prompts under its own name) is left out.
 
 Keep the version equal to the nuc's (`system/nuc/herdr-core.nix` in the nixos repo). `hc update` cannot replace a store path: to update, take `sha256` of the `macos-aarch64` target from `https://releases.herdr.dev/core/<version>/manifest.json`, convert it with `nix hash convert --hash-algo sha256 --to sri <hex>`, set `version` and `hash`, then `just switch`.
 
@@ -115,7 +117,7 @@ hc machine ls                               # ammi: "state":"connected", same ve
 What it sets up for `andy`:
 
 - **Claude Code**: the Homebrew cask every Mac here gets, with the permission lists and the guard hook of `modules/home-manager/generic/claude-code` (as on `amst`) and the global `CLAUDE.md`. The lists ask before every edit, commit and push and deny `curl` and `wget`, so a worker stops as `blocked` until someone answers.
-- **Toolchains** through mise: Go 1.27, Node 24, bun 1.4 and golangci-lint 2.12 by default. A project's own pin wins (`mise.toml`, `go.mod`, `.node-version`, `packageManager` in `package.json`) and is downloaded on first use.
+- **Toolchains** through mise: Go 1.27, Node 24, bun 1.4 and golangci-lint 2.12 by default. A project's own pin wins (`mise.toml`, `go.mod`, `.node-version`, `packageManager` in `package.json`) and is downloaded on first use. No `mise trust` is needed below `~/dev` and `~/.worktrees`: both are in mise's `trusted_config_paths`, because mise otherwise refuses a `mise.toml` with `[env]`, and no one is there to answer for a worker. Such a file can run commands, so clone only your own repos there.
 - `shellcheck`, `gitleaks`, `gh`, `jq`, and a current bash, make, grep and awk (macOS ships bash 3.2 and make 3.81).
 - **PATH** in `/etc/zshenv` and fish's `config.fish`, so `ssh ammi <command>` and `hc run --on ammi <command>` find all of it, not only a login shell.
 - `~/dev` and `~/dev/worktrees`.
@@ -158,7 +160,7 @@ Logins are never automated or copied from another host. In an SSH session on amm
 2. Log in again, then `cd ~ && mise install` downloads the toolchains.
 3. `claude auth login`
 4. `gh auth login`, also when `worker-check` reports an invalid token.
-5. Git identity and commit signing come from `hosts/ammi/home.nix`. The key `~/.ssh/id_ed25519` must be on GitHub as authentication **and** signing key.
+5. Git identity and commit signing come from `hosts/ammi/home.nix`. The key `~/.ssh/id_ed25519` must be on GitHub as authentication **and** signing key. If it has a passphrase, workers can sign only through an agent that the hc core knows: `ssh-add` it before step 6, in the same session.
 6. `hc server restart --fresh`: a running herdr-core keeps the PATH and limits it was started with, also across a switch. Running programs go on.
 7. `worker-check`
 
@@ -171,7 +173,7 @@ worker-check                  # on ammi
 ssh ammi worker-check         # as the orchestrator reaches it
 ```
 
-It changes nothing and prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, what `hc` starts, and the number of Claude sessions. It exits 1 if a point fails.
+It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing (it starts the hc core if none runs) and prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, and the number of Claude sessions. It exits 1 if a point fails.
 
 Off: `my.workerHost.enable = false` in `hosts/ammi/default.nix`, then `just switch`.
 
@@ -185,7 +187,7 @@ The API has no authentication, so `my.ollama.allowedClientsFile` limits port 114
 |--------|------|-----|
 | `my.headless.gpuWiredLimitMb` | 26624 | A ~17 GB model plus KV cache and the 4 GB MLX workspace; 6 GB stays for macOS. Up to ~28 GB is possible, below that macOS starts to swap |
 | `contextLength` | 65536 | opencode's window. Pinned, so a changed GPU limit does not switch Ollama's automatic tier. MLX sizes its parallelism from it; GGUF models allocate it. Measured with qwen3.8:27b-mlx: a 55k-token prompt peaks at 23 GB wired (22 GB GPU), 27% memory free, no swap; past ~70k macOS swaps, and at ~82k the MLX runner crashed (Metal GPU watchdog). opencode compacts at ~49k |
-| `keepAlive` | `"-1"` | Never unload when idle: ammi does nothing else, and a reload loses the prompt cache too (12 s warm, 118 s after an eviction, see `maxLoadedModels`). The scheduler still evicts a model when another does not fit; `ollama stop <model>` frees the memory by hand. A client's own `keep_alive` (e.g. Open WebUI's) overrides this per request |
+| `keepAlive` | `"-1"` | Never unload when idle: Ollama has priority on ammi, and a reload loses the prompt cache too (12 s warm, 118 s after an eviction, see `maxLoadedModels`). The scheduler still evicts a model when another does not fit; `ollama stop <model>` frees the memory by hand. A client's own `keep_alive` (e.g. Open WebUI's) overrides this per request |
 | `maxLoadedModels` | 2 | The chat model stays loaded beside embeddinggemma (Paperless), so an embedding call no longer evicts it and its prompt cache (measured: 12 s warm, 118 s after an eviction, 8.8k-token prompt). Measured resident: qwen3.8:27b-mlx at 64k 18.5 GB, embeddinggemma (2k context) 0.7 GB, together ~19.2 GB of the 26 GiB GPU limit; a full 55k prompt adds ~4 GB. Two of the large models do not fit: Ollama's scheduler unloads one when the other does not fit |
 | `numParallel` | 1 | Per model. One coding session; more would multiply a GGUF model's 64k KV cache. embeddinggemma gets one 2k slot |
 | `defaultModel` | `gemma4:26b-mlx` | `ollama-check --load` loads it; opencode uses it. Replaced `qwen3.8:27b-mlx`, which was too slow on the M2 Pro; the measurements above are still qwen3.8's |

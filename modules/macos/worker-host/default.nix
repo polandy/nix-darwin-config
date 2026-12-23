@@ -106,7 +106,11 @@ in
 
       programs.mise.globalConfig = {
         tools = lib.mkForce cfg.tools;
-        settings.idiomatic_version_file_enable_tools = [ "go" "node" "bun" ];
+        settings = {
+          idiomatic_version_file_enable_tools = [ "go" "node" "bun" ];
+          # A mise.toml with [env], tasks or templates is refused until trusted; nobody answers for an unattended worker.
+          trusted_config_paths = map (dir: "${home}/${dir}") [ "dev" ".worktrees" ];
+        };
       };
 
       # `brew shellenv` puts Homebrew first again; mise's activation comes later and still wins.

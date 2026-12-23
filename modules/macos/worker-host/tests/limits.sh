@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Usage: tests/limits.sh <set-environment> — on macOS, with go and node on the PATH: the worker's PATH and limits take effect there.
+# Usage: tests/limits.sh <set-environment> <claude wrapper> <niceness> — on macOS, with go and node on the PATH: the worker's PATH and limits take effect there.
 set -euo pipefail
-set_environment=$1
+set_environment=$1 wrapper=$2 niceness=$3
 fails=0
 
 expect() { # expect <name> <want> <got>
@@ -51,9 +51,17 @@ else
   fails=$((fails + 1))
 fi
 
-# getpriority(2) in a grandchild; nice adds to the caller's value, and GitHub's macOS runner starts at -10.
+# The generated wrapper, with a stand-in for Claude Code whose child reports getpriority(2).
+# nice adds to the caller's value, and GitHub's macOS runner starts at -10.
+cat >"$work/claude" <<'EOF'
+#!/bin/bash
+/usr/bin/perl -e 'print getpriority(0, 0)'
+echo " $*"
+EOF
+chmod +x "$work/claude"
+sed "s|/opt/homebrew/bin/claude|$work/claude|" "$wrapper" >"$work/wrapper"
+grep -q "$work/claude" "$work/wrapper" || { echo "FAIL the wrapper does not start /opt/homebrew/bin/claude"; fails=$((fails + 1)); }
 base=$(/usr/bin/perl -e 'print getpriority(0, 0)')
-inherited=$(/usr/bin/nice -n 10 /bin/bash -c '/bin/bash -c "/usr/bin/perl -e \"print getpriority(0, 0)\"; true"; true')
-expect "priority inherited by a child process (from $base)" $((base + 10)) "$inherited"
+expect "wrapper: child's priority (from $base) and arguments" "$((base + niceness)) -p a b" "$(bash "$work/wrapper" -p "a b")"
 
 [ "$fails" = 0 ]

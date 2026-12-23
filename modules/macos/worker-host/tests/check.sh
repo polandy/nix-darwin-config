@@ -145,7 +145,7 @@ expect "GitHub refuses the key" 1 "FAIL.*GitHub.*Permission denied" "ssh -T git@
 setup; echo "export PATH='$T/bin:$PATH'" >>"$T/core.env"; run
 expect "hc core still has the old PATH" 1 "FAIL.*hc starts $T/bin/claude" "hc server restart --fresh"
 
-setup; mv "$T/bin/claude" "$T/claude"; echo "export PATH='$T/bin:/usr/bin:/bin'" >>"$T/core.env"; run
+setup; mkdir "$T/bare"; cp "$T/bin/gh" "$T/bin/git" "$T/bare/"; for tool in bash sh env cat printenv true; do ln -s "$(type -P "$tool")" "$T/bare/$tool"; done; echo "export PATH='$T/bare'" >>"$T/core.env"; run
 expect "hc finds no claude" 1 "FAIL.*hc starts no claude" "hc server restart --fresh"
 
 setup; echo 'export GOMEMLIMIT=1GiB' >>"$T/core.env"; run
