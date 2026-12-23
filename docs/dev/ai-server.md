@@ -32,6 +32,7 @@ claude ──ANTHROPIC_BASE_URL──▶ tailscale serve :443 ──▶ LiteLLM 
 | `modules/macos/ai-server/default.nix` | `my.aiServer` options: GPU limit, launchd daemons; enables `my.headless`: power, SSH, Tailscale, restart after a freeze, no Spotlight indexing, no automatic macOS updates or diagnostics upload (key-only SSH only once `my.headless.ssh.authorizedKeys` is set) |
 | `modules/macos/ai-server/check.sh` | `ai-server-check`: health check from FileVault to an end-to-end API request |
 | `modules/home-manager/generic/claude-code/` | Hardened Claude Code settings + PreToolUse hook (imported on `amst` and, through `my.workerHost`, on `ammi`) |
+| `modules/home-manager/generic/claude-global.nix` | Claude Code on every host: global `~/.claude/CLAUDE.md`, no attribution in commits and PRs |
 | `modules/home-manager/generic/ai-client.nix` | `claude-local` fish function for dev machines (`my.aiClient.url`) |
 
 The step-by-step setup is in [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
@@ -89,6 +90,6 @@ Limits: the hook is regex-based defense in depth, not a sandbox. Base64, variabl
 
 `mutableSettings = true` merges these keys into the existing `~/.claude/settings.json` instead of replacing it with a read-only symlink. The declared permission arrays replace the existing ones, so an entry removed here is gone from the live file after the next switch.
 
-The global `~/.claude/CLAUDE.md` (worktree rules) comes from `modules/home-manager/generic/claude-global.nix`, which every host imports. On the first switch an existing unmanaged file is moved to `CLAUDE.md.backup` on macOS (`home-manager.backupFileExtension`); standalone `home-manager switch` on Linux has no backup extension and stops instead, so move the file aside first.
+`modules/home-manager/generic/claude-global.nix`, which every host imports, enables `programs.claude-code` (no package, `mutableSettings`) and provides the global `~/.claude/CLAUDE.md` (worktree rules). It also sets `attribution` (`commit` and `pr` to `""`, `sessionUrl` to `false`), so Claude Code adds no `Co-Authored-By` or `Claude-Session` trailer to commits and no footer to PR descriptions, as `CLAUDE.md` requires; the object form, because older Claude Code versions reject `attribution = false` and skip the whole settings file. With `mutableSettings` only these keys are merged, so the dev machines keep their own permissions. On the first switch an existing unmanaged file is moved to `CLAUDE.md.backup` on macOS (`home-manager.backupFileExtension`); standalone `home-manager switch` on Linux has no backup extension and stops instead, so move the file aside first.
 
 The module is imported **only on `amst` and `ammi`** (the latter through `modules/macos/worker-host`). On the dev machines it would replace the current permissions and block `curl`/`wget`. Only import it there deliberately.

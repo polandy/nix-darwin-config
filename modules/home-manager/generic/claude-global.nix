@@ -1,7 +1,21 @@
-# Global ~/.claude/CLAUDE.md for Claude Code on every host (the claude-code module is only on amst and ammi).
+# Claude Code on every host: no attribution, global CLAUDE.md (docs/dev/ai-server.md).
 { ... }:
 
 {
+  programs.claude-code = {
+    enable = true;
+    # Installed outside Nix (Homebrew cask on macOS, metapac on Linux).
+    package = null;
+    # Merge into ~/.claude/settings.json instead of a read-only symlink.
+    mutableSettings = true;
+    # Object form: older versions reject attribution = false and skip the whole file.
+    settings.attribution = {
+      commit = "";
+      pr = "";
+      sessionUrl = false;
+    };
+  };
+
   home.file.".claude/CLAUDE.md".text = ''
     # Git worktrees
 
