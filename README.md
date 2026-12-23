@@ -118,6 +118,8 @@ nix-config/
     │   ├── base/           # Foundational settings (users, core packages, basic homebrew)
     │   ├── headless/       # Headless server defaults: power, SSH keys, Screen Sharing, GPU limit (amst, ammi)
     │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (ammi, currently off)
+    │   ├── node-exporter/  # Host metrics for Prometheus (ammi)
+    │   ├── pf-allowlist/   # Limits a port to the clients in a host-local file (ollama, node-exporter)
     │   ├── worker-host/    # Coding workers: toolchains, PATH, limits, Docker VM (ammi)
     │   ├── nxnative/       # nxnative build toolchain: Xcode, Metal toolchain, Python venv (ammi)
     │   ├── devops/         # Work-related and devops tools

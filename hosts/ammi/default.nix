@@ -6,6 +6,7 @@
     ../../modules/macos
     ../../modules/macos/headless
     ../../modules/macos/ollama
+    ../../modules/macos/node-exporter
     ../../modules/macos/nxnative
     ../../modules/macos/worker-host
     ../../modules/home-manager
@@ -53,6 +54,9 @@
     # The MLX runner grows from 17 GB to over 40 GB with use; reloaded when idle above 24 GiB.
     memoryWatch.enable = true;
   };
+
+  # Scraped by the Prometheus on the nuc (docs/user/ammi.md).
+  my.nodeExporter.enable = true;
 
   # Trying out Switch games as native Mac apps; Ollama is stopped while playing (docs/user/nxnative.md).
   my.nxnative.enable = true;
