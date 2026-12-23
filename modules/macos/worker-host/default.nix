@@ -98,6 +98,8 @@ in
 
     home-manager.users.${user} = { lib, ... }: {
       imports = [ ../../home-manager/generic/claude-code ];
+      # An unattended worker hangs at a prompt.
+      my.claudeCode.askBeforeChanges = false;
 
       home.file."${wrapperDir}/claude".source = claude;
       home.activation.workerDirs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

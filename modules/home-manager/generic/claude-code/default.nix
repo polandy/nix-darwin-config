@@ -1,5 +1,5 @@
 # Hardened Claude Code settings for unattended use, see docs/dev/ai-server.md.
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   guardBash = pkgs.writeShellApplication {
@@ -9,7 +9,13 @@ let
   };
 in
 {
-  programs.claude-code = {
+  options.my.claudeCode.askBeforeChanges = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = "Ask before file edits, git commit and git push; rm and mv are always asked.";
+  };
+
+  config.programs.claude-code = {
     enable = true;
     # Installed outside Nix (Homebrew cask on macOS, metapac on Linux).
     package = null;
@@ -28,11 +34,12 @@ in
           "Bash(git show:*)"
           "Bash(ls:*)"
         ];
-        ask = [
+        ask = lib.optionals config.my.claudeCode.askBeforeChanges [
           "Edit"
           "Write"
           "Bash(git commit:*)"
           "Bash(git push:*)"
+        ] ++ [
           "Bash(rm:*)"
           "Bash(mv:*)"
         ];

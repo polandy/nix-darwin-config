@@ -79,13 +79,14 @@ Alternative: **OpenRouter** offers an Anthropic-compatible endpoint (`ANTHROPIC_
 
 ## Claude Code hardening
 
-`modules/home-manager/generic/claude-code/` sets allow/ask/deny permission lists (read-only tools allowed, edits and commits asked, privilege, network and secret access denied).
+`modules/home-manager/generic/claude-code/` sets allow/ask/deny permission lists (read-only tools allowed; edits, commits, pushes, `rm` and `mv` asked; privilege, network and secret access denied).
 
 - **PreToolUse hook** (`guard-bash.sh`): permission rules only match the *start* of a command, so the hook also catches denied commands inside chains, substitutions, pipes into interpreters and wrappers.
+- **Worker host** (`my.claudeCode.askBeforeChanges = false`, set by `modules/macos/worker-host`): only `rm` and `mv` stay in `ask`, because an unattended worker hangs at a prompt. An `ask` rule prompts in every permission mode; without one, the default mode still asks before edits, commits and pushes, so a worker runs with `--permission-mode auto`.
 
 Limits: the hook is regex-based defense in depth, not a sandbox. Base64, variables and generated scripts get past it. For real isolation, also turn on Claude Code's sandbox (`sandbox.enabled`).
 
-`mutableSettings = true` merges these keys into the existing `~/.claude/settings.json` instead of replacing it with a read-only symlink. The declared permission arrays replace the existing ones.
+`mutableSettings = true` merges these keys into the existing `~/.claude/settings.json` instead of replacing it with a read-only symlink. The declared permission arrays replace the existing ones, so an entry removed here is gone from the live file after the next switch.
 
 The global `~/.claude/CLAUDE.md` (worktree rules) comes from `modules/home-manager/generic/claude-global.nix`, which every host imports. On the first switch an existing unmanaged file is moved to `CLAUDE.md.backup` on macOS (`home-manager.backupFileExtension`); standalone `home-manager switch` on Linux has no backup extension and stops instead, so move the file aside first.
 
