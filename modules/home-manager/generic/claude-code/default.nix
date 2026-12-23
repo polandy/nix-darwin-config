@@ -68,6 +68,9 @@ in
           "Read(~/.gnupg/**)"
           "Read(~/.config/sops/**)"
           "Edit(~/.claude/settings.json)"
+          # Project settings take precedence and can set disableAllHooks.
+          "Edit(//**/.claude/settings.json)"
+          "Edit(//**/.claude/settings.local.json)"
         ];
       };
 

@@ -1,0 +1,67 @@
+# <want><TAB><command>; \n in a command is a newline.
+# Force pushes
+deny	git push --force
+deny	git push --force origin x
+deny	git push origin x --force
+deny	git push -f
+deny	git push origin x -f
+deny	git push -fu origin x
+deny	git push -uf origin x
+deny	git push origin x -uf
+deny	git push origin +x
+deny	git push origin +HEAD:x
+deny	git push origin "+x"
+deny	git push origin '+x:x'
+deny	git push "--force" origin x
+deny	git push \\n  --force origin x
+deny	git add . && git push -fu origin x
+deny	git -C /tmp/repo push --force
+deny	git -C /tmp/repo push -f
+deny	git -C /tmp/repo push -fu origin x
+deny	git -C /tmp/repo push -uf origin x
+deny	git -C /tmp/repo push origin +x
+deny	git -C "/tmp/my repo" push --force
+deny	git -c push.default=current push --force
+deny	git -c push.default=current push -f
+deny	git -c push.default=current push -fu origin x
+deny	git -c push.default=current push -uf origin x
+deny	git -c push.default=current push origin +x
+deny	git -c user.name="A B" push -f
+deny	git --no-pager push -f
+deny	git --git-dir=/tmp/r/.git --work-tree /tmp/r push --force
+deny	git -C /tmp/repo -c a.b=c push -uf origin x
+# Already denied before; not loosened here
+deny	git push --force-with-lease
+deny	git push --force-with-lease=x:abc123 origin x
+# Other history rewrites
+deny	git reset --hard HEAD~1
+deny	git -C /tmp/repo reset --hard
+deny	git clean -fd
+# Ordinary pushes and mentions
+allow	git push
+allow	git push -u origin fix/x
+allow	git push -nu origin x
+allow	git -C /tmp/repo push -u origin x
+allow	git -c push.default=current push origin x
+allow	git push origin my-f
+allow	git push origin fix-force
+allow	git push origin feat/-f-flag
+allow	git push -u origin fix/force-push--force
+allow	git push --follow-tags
+allow	git commit -m "deny --force and -f pushes"
+allow	git commit -m "deny -fu and +ref" && git push origin x
+allow	git -C /tmp/repo commit -m "push -f is denied"
+allow	git push origin x && rm -f /tmp/x
+allow	git stash push -m x
+# Shell writes to Claude Code settings
+deny	echo '{}' > .claude/settings.json
+deny	echo '{}' >> /tmp/repo/.claude/settings.local.json
+deny	echo '{}' >".claude/settings.json"
+deny	cp /tmp/x .claude/settings.json
+deny	cd /tmp && mv x repo/.claude/settings.local.json
+deny	echo '{}' | tee .claude/settings.local.json
+deny	ln -sf /tmp/x .claude/settings.json
+allow	cat .claude/settings.json
+allow	jq . .claude/settings.json > /tmp/out.json
+allow	cp /tmp/x .claude/skills/x.md
+allow	git add .claude/settings.json
