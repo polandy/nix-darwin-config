@@ -1,6 +1,6 @@
 # ammi: headless Mac mini
 
-Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs Ollama for the nuc (Paperless, Open WebUI) over the LAN.
+Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs Ollama for the nuc (Paperless, Open WebUI) over the LAN, and one coding worker beside it.
 
 | Module | What it does |
 |--------|--------------|
@@ -8,6 +8,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 | `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
 | `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
+| `modules/macos/worker-host` | What one coding worker (Claude Code) needs beside Ollama: toolchains, PATH, limits, `worker-check` ([Worker host](#worker-host)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
 ## Setup from scratch
@@ -90,6 +91,7 @@ ollama-check --load                                  # Ollama, see below
 | Screen Sharing from iPad | Free: **RealVNC Viewer** → `ammi.local` (over WireGuard: the IP), user `andy` + macOS password. Paid: **Screens 5** (Apple's High Performance mode, virtual displays). Without a monitor, an HDMI dummy plug gives a proper resolution. Log out afterwards so GUI agents stop |
 | Change GPU memory split | `my.headless.gpuWiredLimitMb` in `default.nix`, then `just switch` |
 | Add an SSH client | Add its public key to `my.headless.ssh.authorizedKeys`, then `just switch` |
+| Check the worker setup | `worker-check` ([Worker host](#worker-host)) |
 | Planned reboot | `sudo shutdown -r now` |
 | Update herdr-core | Bump `version` and `hash` in `pkgs/herdr-core.nix` together with the nuc, then `just switch` ([herdr-core](#herdr-core)) |
 
@@ -105,6 +107,73 @@ Register ammi once on the nuc and check it:
 hc machine add andy@<ammi-ip> --name ammi   # on the nuc
 hc machine ls                               # ammi: "state":"connected", same version as the nuc
 ```
+
+## Worker host
+
+`my.workerHost` (`modules/macos/worker-host`) lets ammi run **one** coding worker, a Claude Code session, beside Ollama. Ollama has priority: other services use it, and nothing here changes its settings.
+
+What it sets up for `andy`:
+
+- **Claude Code**: the Homebrew cask every Mac here gets, with the permission lists and the guard hook of `modules/home-manager/generic/claude-code` (as on `amst`) and the global `CLAUDE.md`. The lists ask before every edit, commit and push and deny `curl` and `wget`, so a worker stops as `blocked` until someone answers.
+- **Toolchains** through mise: Go 1.27, Node 24, bun 1.4 and golangci-lint 2.12 by default. A project's own pin wins (`mise.toml`, `go.mod`, `.node-version`, `packageManager` in `package.json`) and is downloaded on first use.
+- `shellcheck`, `gitleaks`, `gh`, `jq`, and a current bash, make, grep and awk (macOS ships bash 3.2 and make 3.81).
+- **PATH** in `/etc/zshenv` and fish's `config.fish`, so `ssh ammi <command>` and `hc run --on ammi <command>` find all of it, not only a login shell.
+- `~/dev` and `~/dev/worktrees`.
+
+### Limits
+
+| Setting | Value | Why |
+|---------|-------|-----|
+| Workers | 1 | See the memory plan below. Not enforced; `worker-check` fails when a second Claude session runs |
+| `GOMAXPROCS` | 4 | Parallel compile and test processes of Go |
+| `GOMEMLIMIT` | 2048MiB | Per Go process, soft: the garbage collector works harder near it |
+| `NODE_OPTIONS` | `--max-old-space-size=3072` | Per Node process; Node aborts above it. bun ignores it |
+| `VITEST_MAX_WORKERS` | 4 | Parallel vitest workers |
+| `nice` | 10 | Claude Code and everything it starts give way to Ollama's CPU work |
+
+Memory plan: a worker may take about **4 GB**. A 55k-token prompt leaves 27% of the 32 GB free ([Settings](#settings-hostsammidefaultnix)), about 8.6 GB. At the memory watcher's limit (24 GiB for the chat model, 0.7 GB for embeddinggemma) about 7 GB remain for macOS and the worker together. Measured on the Linux worker host: a Claude session 0.3 GB, fanin's `go vet` and race build with these limits 0.9 GB, the type checks of JIT-Pack and glissando 1.7 and 1.5 GB, glissando's eslint 2.1 GB. So run one heavy step at a time.
+
+macOS has no hard memory limit per process tree that a user can set, so the plan is a rule, not a guarantee. CI checks on macOS that Go and Node take their limits and that child processes inherit the priority.
+
+There is **no container runtime**: Docker on macOS needs a Linux VM with a fixed share of memory, which is not there beside the models.
+
+### What runs here
+
+Taken from the projects' scripts and CI, not yet tried on ammi. Everything in the last column stays in CI.
+
+| Project | On ammi | Only in CI |
+|---------|---------|------------|
+| fanin | `nix develop`, then `make ci` (its dev shell supports macOS) | Integration tests tagged `linux`, the render check (browser) |
+| skipper-cd | `make test lint ui-unit ui-fmt ui-lint` (its dev shell is Linux-only) | `e2e-ui` (Playwright), `docker-build`, `govulncheck`, workflow lint, docs |
+| JIT-Pack | `make ci` | `e2e` and `visual` (Playwright), `docker-build` |
+| Stella | `bun run check`, `lint`, `test` | `test:e2e` (Playwright in Docker), the image |
+| glissando | The steps of `scripts/verify.sh` one by one; `npm run verify` starts them all at once, too much for the memory plan | Browser tests and e2e, object kernels and workflow lint (Docker), the image |
+| honeycomb | `npx eslint`, `npx vue-tsc`, `npx vitest run`, `npx vite build` | `scripts/verify.sh` as a whole: PHP checks without a local PHP, Nextcloud and Playwright need Docker |
+
+### Steps only you can do
+
+Logins are never automated or copied from another host. In an SSH session on ammi, outside herdr:
+
+1. `cd ~/nix-darwin-config && git pull && just switch` (asks for the sudo password).
+2. Log in again, then `cd ~ && mise install` downloads the toolchains.
+3. `claude auth login`
+4. `gh auth login` (the stored token is invalid, GitHub answers 401).
+5. Git identity and commit signing come from `hosts/ammi/home.nix`. The key `~/.ssh/id_ed25519` must be on GitHub as authentication **and** signing key.
+6. `hc server restart --fresh`: a running herdr-core keeps the PATH and limits it was started with, also across a switch. Running programs go on.
+7. `worker-check`
+
+macOS keeps logins in the keychain, which can be locked in an SSH session. If step 3 or 4 does not last, run `security unlock-keychain` first.
+
+### Check
+
+```bash
+worker-check                  # on ammi
+ssh ammi worker-check         # as the orchestrator reaches it
+```
+
+It changes nothing and prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, what `hc` starts, and the number of Claude sessions. It exits 1 if a point fails.
+
+Off: `my.workerHost.enable = false` in `hosts/ammi/default.nix`, then `just switch`.
 
 ## Ollama
 

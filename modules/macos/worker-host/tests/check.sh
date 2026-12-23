@@ -16,6 +16,7 @@ setup() {
     printf '#!/bin/sh\n' >"$T/login/$tool"
     chmod +x "$T/login/$tool"
   done
+  ln -s "$(command -v printenv)" "$T/login/printenv"
   echo 'export GOMAXPROCS=4 GOMEMLIMIT=2GiB' >"$T/login.env"
   # Started with an empty environment, so its paths are baked in.
   fake login-shell "[ \"\$1\" = -c ] || exit 64
@@ -84,8 +85,8 @@ expect "healthy" 0 "PATH of a non-interactive shell" "limits set" "toolchains in
 setup; rm "$T/login/go" "$T/login/node"; run
 expect "tools missing on the non-interactive PATH" 1 "FAIL.*not on the PATH.*: go node" "just switch"
 
-setup; printf '#!/bin/sh\n' >"$T/login/other"; chmod +x "$T/login/other"; sed -i.bak "s|^PATH=.*|PATH='$T/bin'|" "$T/bin/login-shell"; run
-expect "another claude first on the PATH" 1 "FAIL.*claude is $T/bin/claude"
+setup; mkdir "$T/brew"; cp "$T/login/claude" "$T/brew/"; sed "s|^PATH=.*|PATH='$T/brew:$T/login'|" "$T/bin/login-shell" >"$T/shell"; cat "$T/shell" >"$T/bin/login-shell"; run
+expect "another claude first on the PATH" 1 "FAIL.*claude is $T/brew/claude"
 
 setup; echo 'export GOMAXPROCS=4' >"$T/login.env"; run
 expect "a limit is not set" 1 "FAIL.*limits.*GOMEMLIMIT" "just switch"

@@ -1,0 +1,122 @@
+# Coding workers (Claude Code) beside the Ollama server: toolchains, PATH, limits, worker-check. See docs/user/ammi.md.
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.my.workerHost;
+  user = config.system.primaryUser;
+  inherit (config.users.users.${user}) home;
+
+  # Stable paths: a running hc core keeps its PATH across switches.
+  wrapperDir = ".local/share/worker-host/bin";
+  pathDirs = [ "${home}/${wrapperDir}" "${home}/.local/share/mise/shims" ];
+
+  limits = {
+    GOMAXPROCS = toString cfg.maxProcs;
+    GOMEMLIMIT = "${toString cfg.goMemLimitMb}MiB";
+    NODE_OPTIONS = "--max-old-space-size=${toString cfg.nodeHeapMb}";
+    VITEST_MAX_WORKERS = toString cfg.maxProcs;
+  };
+
+  # Everything a worker starts inherits the priority.
+  claude = pkgs.writeShellScript "claude" ''
+    exec /usr/bin/nice -n ${toString cfg.niceness} /opt/homebrew/bin/claude "$@"
+  '';
+
+  check = pkgs.writeShellApplication {
+    name = "worker-check";
+    runtimeInputs = [ pkgs.coreutils pkgs.gawk pkgs.gh pkgs.git pkgs.jq ];
+    runtimeEnv = {
+      TOOLS = lib.concatStringsSep " " ([ "claude" "hc" "git" "gh" "jq" "shellcheck" "gitleaks" "make" "mise" ] ++ cfg.commands);
+      EXPECT_ENV = lib.concatStringsSep " " (lib.mapAttrsToList (name: value: "${name}=${value}") limits);
+      WORKER_CLAUDE = "${home}/${wrapperDir}/claude";
+      CLAUDE = "/opt/homebrew/bin/claude";
+      # Apple's: the ones that know UseKeychain, and that git on macOS signs with.
+      SSH = "/usr/bin/ssh";
+      SSH_KEYGEN = "/usr/bin/ssh-keygen";
+      PS = "/bin/ps";
+    };
+    text = builtins.readFile ./check.sh;
+  };
+in
+{
+  options.my.workerHost = {
+    enable = lib.mkEnableOption "what a coding worker (Claude Code) needs, limited to the memory Ollama leaves";
+
+    tools = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = {
+        go = "1.27";
+        node = "24";
+        bun = "1.4";
+        golangci-lint = "2.12";
+      };
+      description = ''
+        mise's global toolchains, replacing the generic ones. A project's own
+        pin (mise.toml, go.mod, .node-version, packageManager) wins and is
+        installed on first use.
+      '';
+    };
+    commands = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ "go" "gofmt" "node" "npm" "npx" "bun" "golangci-lint" ];
+      description = "Commands of `tools` that worker-check looks for on the PATH.";
+    };
+
+    maxProcs = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 4;
+      description = "GOMAXPROCS and VITEST_MAX_WORKERS: parallel compile and test processes.";
+    };
+    goMemLimitMb = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 2048;
+      description = "GOMEMLIMIT per Go process: a soft limit, the garbage collector works harder near it.";
+    };
+    nodeHeapMb = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 3072;
+      description = "Old-space heap of each Node process; Node aborts above it.";
+    };
+    niceness = lib.mkOption {
+      type = lib.types.ints.between 0 20;
+      default = 10;
+      description = "CPU priority of Claude Code and everything it starts (0 normal, 20 lowest).";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    environment = {
+      variables = limits;
+      # Through set-environment, so also for `ssh host <command>` and what hc starts. mise before Homebrew, which may bring its own node.
+      systemPath = lib.mkMerge [
+        (lib.mkBefore pathDirs)
+        (lib.mkOrder 1100 [ "/opt/homebrew/bin" ])
+      ];
+      # bash and make: the projects' scripts need newer ones than macOS ships.
+      systemPackages = [ check pkgs.bash pkgs.gnumake pkgs.gnugrep pkgs.gawk pkgs.shellcheck pkgs.gitleaks ];
+    };
+
+    home-manager.users.${user} = { lib, ... }: {
+      imports = [ ../../home-manager/generic/claude-code ];
+
+      home.file."${wrapperDir}/claude".source = claude;
+      home.activation.workerDirs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        run mkdir -p "$HOME/dev/worktrees"
+      '';
+
+      programs.mise.globalConfig = {
+        tools = lib.mkForce cfg.tools;
+        settings.idiomatic_version_file_enable_tools = [ "go" "node" "bun" ];
+      };
+
+      # `brew shellenv` puts Homebrew first again; mise's activation comes later and still wins.
+      programs.fish.shellInit = lib.mkAfter ''
+        fish_add_path --path --prepend --move ${lib.escapeShellArgs pathDirs}
+      '';
+      programs.zsh.initContent = lib.mkOrder 560 ''
+        typeset -U path
+        path=(${lib.escapeShellArgs pathDirs} $path)
+      '';
+    };
+  };
+}

@@ -111,13 +111,14 @@ nix-config/
 │   ├── amba/               # Personal Mac (nix-darwin)
 │   ├── ambp/               # Work Mac (nix-darwin)
 │   ├── amst/               # Mac Studio, headless AI server (nix-darwin)
-│   └── ammi/               # Mac mini, headless Ollama server (nix-darwin)
+│   └── ammi/               # Mac mini, headless Ollama server and worker host (nix-darwin)
 └── modules/                # Shared configuration modules
     ├── macos/              # macOS-only modules (nix-darwin)
     │   ├── ai-server/      # Headless MLX + LiteLLM inference server (amst)
     │   ├── base/           # Foundational settings (users, core packages, basic homebrew)
     │   ├── headless/       # Headless server defaults: power, SSH keys, Screen Sharing, GPU limit (amst, ammi)
     │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (ammi)
+    │   ├── worker-host/    # One coding worker beside Ollama: toolchains, PATH, limits (ammi)
     │   ├── nxnative/       # nxnative build toolchain: Xcode, Metal toolchain, Python venv (ammi)
     │   ├── devops/         # Work-related and devops tools
     │   ├── leisure/        # Personal and hobby applications
