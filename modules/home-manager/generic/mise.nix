@@ -1,8 +1,9 @@
-{ ... }:
+{ lib, pkgs, ... }:
 
 {
   programs.mise = {
     enable = true;
+    package = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin (pkgs.callPackage ../../../pkgs/mise-rustls.nix { });
     enableFishIntegration = true;
     globalConfig = {
       tools = {
