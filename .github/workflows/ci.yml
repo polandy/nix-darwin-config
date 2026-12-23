@@ -69,6 +69,8 @@ jobs:
         run: bash modules/macos/ollama/tests/check.sh
       - name: Test ollama-memory-watch
         run: bash modules/macos/ollama/tests/memory-watch.sh
+      - name: Test worker-check
+        run: bash modules/macos/worker-host/tests/check.sh
 
   # `nix flake check` skips darwin/home/system configurations, so evaluate each one explicitly.
   evaluate:
@@ -111,6 +113,18 @@ jobs:
         if: matrix.name == 'ammi'
         run: |
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "ollama-memory-watch") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+      - name: Build worker-check
+        if: matrix.name == 'ammi'
+        run: |
+          nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "worker-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+      - name: Check worker PATH and limits
+        if: matrix.name == 'ammi'
+        # Only macOS can show that the limits work on macOS.
+        run: |
+          env=$(nix build --no-link --print-out-paths '.#darwinConfigurations.ammi.config.system.build.setEnvironment')
+          wrapper=$(nix build --no-link --print-out-paths '.#darwinConfigurations.ammi.config.home-manager.users.andy.home.file.".local/share/worker-host/bin/claude".source')
+          niceness=$(nix eval '.#darwinConfigurations.ammi.config.my.workerHost.niceness')
+          nix shell --inputs-from . nixpkgs#go nixpkgs#nodejs --command bash modules/macos/worker-host/tests/limits.sh "$env" "$wrapper" "$niceness"
       - name: Build herdr-core
         if: matrix.name == 'ammi'
         # Evaluation never fetches the pinned release; building checks its hash and the installed version.

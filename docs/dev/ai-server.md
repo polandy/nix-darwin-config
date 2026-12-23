@@ -31,7 +31,7 @@ claude ──ANTHROPIC_BASE_URL──▶ tailscale serve :443 ──▶ LiteLLM 
 | `hosts/amst/bootstrap.sh` | Idempotent first-time setup on a fresh Mac |
 | `modules/macos/ai-server/default.nix` | `my.aiServer` options: GPU limit, launchd daemons; enables `my.headless`: power, SSH, Tailscale, restart after a freeze, no Spotlight indexing, no automatic macOS updates or diagnostics upload (key-only SSH only once `my.headless.ssh.authorizedKeys` is set) |
 | `modules/macos/ai-server/check.sh` | `ai-server-check`: health check from FileVault to an end-to-end API request |
-| `modules/home-manager/generic/claude-code/` | Hardened Claude Code settings + PreToolUse hook (imported on `amst` only) |
+| `modules/home-manager/generic/claude-code/` | Hardened Claude Code settings + PreToolUse hook (imported on `amst` and, through `my.workerHost`, on `ammi`) |
 | `modules/home-manager/generic/ai-client.nix` | `claude-local` fish function for dev machines (`my.aiClient.url`) |
 
 The step-by-step setup is in [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
@@ -89,4 +89,4 @@ Limits: the hook is regex-based defense in depth, not a sandbox. Base64, variabl
 
 The global `~/.claude/CLAUDE.md` (worktree rules) comes from `modules/home-manager/generic/claude-global.nix`, which every host imports. On the first switch an existing unmanaged file is moved to `CLAUDE.md.backup` on macOS (`home-manager.backupFileExtension`); standalone `home-manager switch` on Linux has no backup extension and stops instead, so move the file aside first.
 
-The module is imported **only on `amst`**. On the dev machines it would replace the current permissions and block `curl`/`wget`. Only import it there deliberately.
+The module is imported **only on `amst` and `ammi`** (the latter through `modules/macos/worker-host`). On the dev machines it would replace the current permissions and block `curl`/`wget`. Only import it there deliberately.

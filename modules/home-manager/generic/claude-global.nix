@@ -1,4 +1,4 @@
-# Global ~/.claude/CLAUDE.md for Claude Code on every host (the claude-code module is amst-only).
+# Global ~/.claude/CLAUDE.md for Claude Code on every host (the claude-code module is only on amst and ammi).
 { ... }:
 
 {
