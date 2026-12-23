@@ -51,10 +51,9 @@ else
   fails=$((fails + 1))
 fi
 
-# getpriority(2), what the scheduler uses; ps only for the record.
-# shellcheck disable=SC2016 # expands in the inner shell
-/usr/bin/nice -n 10 /bin/bash -c '/bin/bash -c "/usr/bin/perl -e \"print getpriority(0, 0)\"; true"; echo; /bin/ps -o pid,ppid,nice,pri,comm -p $$,$PPID' >"$work/nice" 2>&1
-cat "$work/nice"
-expect "priority inherited by a child process" 10 "$(head -1 "$work/nice")"
+# getpriority(2) in a grandchild; nice adds to the caller's value, and GitHub's macOS runner starts at -10.
+base=$(/usr/bin/perl -e 'print getpriority(0, 0)')
+inherited=$(/usr/bin/nice -n 10 /bin/bash -c '/bin/bash -c "/usr/bin/perl -e \"print getpriority(0, 0)\"; true"; true')
+expect "priority inherited by a child process (from $base)" $((base + 10)) "$inherited"
 
 [ "$fails" = 0 ]
