@@ -14,6 +14,11 @@ fail() { # fail <what> <missing step>
   failed=1
 }
 
+warn() { # warn <what> <possible step>
+  printf '  \033[33mwarn\033[0m  %s\n' "$1"
+  printf '        -> %s\n' "$2"
+}
+
 # What `ssh host <command>` gets: the login shell, non-interactive, without this shell's environment.
 in_login_shell() {
   env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$LOGIN_SHELL" -c "$1" 2>/dev/null || true
@@ -125,15 +130,46 @@ else
   fi
 fi
 
-# Sessions, without the processes claude starts under its own name.
+# Docker as a worker gets it.
+if [ -n "${DOCKER_SIZE:-}" ]; then
+  restart="tail $DOCKER_LOG; sudo launchctl kickstart -k $DOCKER_JOB"
+  # Colima lists the VM's size, docker shows that the daemon in it answers.
+  running=$(in_login_shell 'docker version >/dev/null && colima list --json' | jq -r 'select(.name == "default" and .status == "Running")
+    | "\(.cpus) CPUs, \(.memory / 1073741824) GB memory, \(.disk / 1073741824) GB disk"' 2>/dev/null || true)
+  if [ -z "$running" ]; then
+    fail "Docker does not answer in a non-interactive shell" "$restart"
+  elif [ "$running" != "$DOCKER_SIZE" ]; then
+    fail "the Docker VM has $running, not $DOCKER_SIZE" "$restart (a disk only grows)"
+  else
+    pass "Docker answers, VM with $running"
+  fi
+
+  missing=()
+  for plugin in compose buildx; do
+    [ -n "$(in_login_shell "docker $plugin version")" ] || missing+=("$plugin")
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    fail "docker finds no ${missing[*]}" "just switch"
+  else
+    pass "docker finds compose and buildx"
+  fi
+
+  if in_hc docker version >/dev/null; then
+    pass "Docker answers through hc"
+  else
+    fail "Docker does not answer through hc" "$fresh"
+  fi
+fi
+
+# Sessions, without the processes claude starts under its own name; idle ones are normal.
 sessions=$("$PS" -axo pid=,ppid=,comm= | awk '
   { name = $3; sub(/.*\//, "", name) }
   name == "claude" { parent[$1] = $2 }
   END { for (pid in parent) if (!(parent[pid] in parent)) n++; print n + 0 }')
-case "$sessions" in
-  0) pass "0 claude sessions running" ;;
-  1) pass "1 claude session running" ;;
-  *) fail "$sessions claude sessions running, the memory is planned for one" "end the others: hc ls" ;;
-esac
+if [ "$sessions" -gt "$WARN_SESSIONS" ]; then
+  warn "claude sessions open: $sessions, more than $WARN_SESSIONS" "end idle ones: hc ls"
+else
+  pass "claude sessions open: $sessions (planned: $MAX_WORKERS working)"
+fi
 
 exit "$failed"

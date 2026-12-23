@@ -1,4 +1,4 @@
-# `ollama-log-rotate <file>...`: copy + truncate each file once it exceeds $MAX_BYTES, keeping $KEEP gzipped copies.
+# `<file>...`: copy + truncate each file once it exceeds $MAX_BYTES, keeping $KEEP gzipped copies.
 
 rotate() {
   local log=$1 size i

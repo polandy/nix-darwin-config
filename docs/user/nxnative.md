@@ -51,7 +51,7 @@ Update the checkout with `git -C ~/gaming/nxnative pull`.
 
 ## Playing on ammi
 
-Ollama wires up to 26 GB for the GPU (`gpuWiredLimitMb`). Stop it while playing and start it again afterwards:
+Ollama wires up to 26 GB for the GPU (`gpuWiredLimitMb`). It is currently off on ammi; when it runs, stop it while playing and start it again afterwards:
 
 ```bash
 sudo launchctl bootout system/org.nixos.ollama
