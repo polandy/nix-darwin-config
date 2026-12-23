@@ -174,6 +174,28 @@ if [ -n "${DOCKER_SIZE:-}" ]; then
   fi
 fi
 
+# node_exporter, where the host runs it; the filter's own state needs root, so its loader's marker counts.
+if [ -n "${EXPORTER_URL:-}" ]; then
+  metrics=$(curl -fsS --max-time 5 "$EXPORTER_URL/metrics" 2>/dev/null || true)
+  if [[ $metrics == *node_exporter_build_info* ]]; then
+    pass "node_exporter answers on $EXPORTER_URL"
+  else
+    fail "node_exporter does not answer on $EXPORTER_URL" "sudo launchctl kickstart -k system/org.nixos.prometheus-node-exporter"
+  fi
+
+  if [ -z "$(find "$EXPORTER_PF_LOADED" -mmin -10 2>/dev/null)" ]; then
+    fail "node_exporter's pf allowlist not loaded in the last 10 minutes" "cat /var/log/node-exporter-pf.log; sudo launchctl kickstart system/org.nixos.node-exporter-pf"
+  elif clients=$(cat "$EXPORTER_PF_LOADED") && [ "${clients:-0}" -gt 0 ]; then
+    pass "node_exporter's pf allowlist loaded: $clients client entries"
+  else
+    fail "node_exporter's pf allowlist has no clients: loopback only" "check $EXPORTER_CLIENTS and /var/log/node-exporter-pf.log"
+  fi
+
+  if [[ $("$FIREWALL" --getglobalstate 2>/dev/null || true) != *"State = 0"* ]]; then
+    warn "the macOS application firewall is not off: it can block node_exporter without a visible prompt" "$FIREWALL --getglobalstate"
+  fi
+fi
+
 # Sessions, without the processes claude starts under its own name; idle ones are normal.
 sessions=$("$PS" -axo pid=,ppid=,comm= | awk '
   { name = $3; sub(/.*\//, "", name) }

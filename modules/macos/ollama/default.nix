@@ -7,9 +7,8 @@ let
   inherit (config.users.users.${user}) home;
   logFile = "${home}/Library/Logs/ollama.log";
   memoryLogFile = "${home}/Library/Logs/ollama-memory-watch.log";
-  pfAnchor = "com.apple/ollama";
-  # Cleared at boot; Ollama starts only once the filter is loaded.
-  pfLoadedFile = "/var/run/ollama-pf.loaded";
+  # Ollama starts only once the filter is loaded.
+  pfLoadedFile = config.my.pfAllowlist.ollama.loadedFile;
   filtered = cfg.allowedClientsFile != null;
   gpuWiredLimitMb = lib.attrByPath [ "my" "headless" "gpuWiredLimitMb" ] null config;
 
@@ -20,20 +19,6 @@ let
     OLLAMA_MAX_LOADED_MODELS = lib.mapNullable toString cfg.maxLoadedModels;
     OLLAMA_NUM_PARALLEL = lib.mapNullable toString cfg.numParallel;
     OLLAMA_KV_CACHE_TYPE = cfg.kvCacheType;
-  };
-
-  # Sub-anchors of com.apple are evaluated by the stock /etc/pf.conf.
-  pfLoad = pkgs.writeShellApplication {
-    name = "ollama-pf-load";
-    runtimeInputs = [ pkgs.gnugrep pkgs.coreutils ];
-    runtimeEnv = {
-      PFCTL = "/sbin/pfctl";
-      ANCHOR = pfAnchor;
-      PORT = toString cfg.port;
-      CLIENTS_FILE = toString cfg.allowedClientsFile;
-      LOADED_FILE = pfLoadedFile;
-    };
-    text = builtins.readFile ./pf-load.sh;
   };
 
   serve = pkgs.writeShellScript "ollama-serve" (lib.optionalString filtered ''
@@ -100,6 +85,8 @@ let
   };
 in
 {
+  imports = [ ../pf-allowlist ];
+
   options.my.ollama = {
     enable = lib.mkEnableOption "Ollama server as a boot daemon";
 
@@ -270,14 +257,9 @@ in
     })
 
     (lib.mkIf filtered {
-      launchd.daemons.ollama-pf = {
-        command = "${pfLoad}/bin/ollama-pf-load";
-        serviceConfig = {
-          RunAtLoad = true;
-          # Reapplied in case something reloads the com.apple anchor.
-          StartInterval = 300;
-          StandardErrorPath = "/var/log/ollama-pf.log";
-        };
+      my.pfAllowlist.ollama = {
+        inherit (cfg) port;
+        clientsFile = cfg.allowedClientsFile;
       };
     })
   ]);
