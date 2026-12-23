@@ -20,7 +20,8 @@ setup() {
   fake colima 'echo "colima $*" >>"$F/calls"
 case "$1" in
   start) cp "$COLIMA_HOME/default/colima.yaml" "$COLIMA_HOME/_lima/_config/override.yaml" "$F/" && [ ! -e "$F/start_fails" ] && touch "$F/up" ;;
-  stop) [ ! -e "$F/stop_fails" ] && rm -f "$F/up" ;;
+  stop) [ -e "$F/stop_hangs" ] && rm "$F/stop_hangs" && exec sleep 30
+    [ ! -e "$F/stop_fails" ] && rm -f "$F/up" ;;
 esac'
   # shellcheck disable=SC2016
   fake limactl 'case "$1" in
@@ -40,12 +41,12 @@ run_env() { # replaces the shell, so $! is the script itself; call it in a subsh
     bash -euo pipefail "$@" >"$T/out" 2>&1
 }
 
-# Runs until the job ends by itself, or until it reports "running" and gets the signal.
+# Runs until the job ends by itself, or until it reports "running" (or $WHEN) and gets the signal.
 run_job() { # run_job [signal]
   run_env "$here/../colima-run.sh" &
   local env_pid=$!
   if [ -n "${1:-}" ]; then
-    until grep -qE "running$" "$T/out" 2>/dev/null; do
+    until grep -qE "${WHEN:-running$}" "$T/out" 2>/dev/null; do
       kill -0 "$env_pid" 2>/dev/null || break
       sleep 0.05
     done
@@ -79,6 +80,13 @@ grep -q "log-rotate $T/log" "$T/calls" || { echo "FAIL the log is not rotated"; 
 
 setup; touch "$T/up"; run_job TERM
 expect "restarts a VM that outlived its job" 0 "colima stop,$start,colima stop"
+
+setup; touch "$T/up" "$T/stop_hangs"; WHEN="stopping it" run_job TERM
+expect "a signal interrupts the stop of an old VM" 0 "colima stop,colima stop"
+
+setup; touch "$T/start_fails"; run_job
+[ "$(grep -E '^(log-rotate|colima start)' "$T/calls" | head -1)" = "log-rotate $T/log" ] ||
+  { echo "FAIL the log is not rotated before the start"; fails=$((fails + 1)); }
 
 setup; touch "$T/stop_fails"; run_job TERM
 expect "forces a stop that fails" 0 "$start,colima stop,limactl stop --force colima"

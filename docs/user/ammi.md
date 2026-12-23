@@ -94,7 +94,7 @@ ollama-check --load                                  # only while Ollama is on
 | Task | How |
 |------|-----|
 | Apply config | `just switch` |
-| Upgrade Homebrew packages (Ollama) | `just upgrade`, then `sudo launchctl kickstart -k system/org.nixos.ollama` |
+| Upgrade Homebrew packages | `just upgrade`; while Ollama is on, then `sudo launchctl kickstart -k system/org.nixos.ollama` |
 | Screen Sharing from iPad | Free: **RealVNC Viewer** → `ammi.local` (over WireGuard: the IP), user `andy` + macOS password. Paid: **Screens 5** (Apple's High Performance mode, virtual displays). Without a monitor, an HDMI dummy plug gives a proper resolution. Log out afterwards so GUI agents stop |
 | Change GPU memory split | `my.headless.gpuWiredLimitMb` in `default.nix`, then `just switch` |
 | Add an SSH client | Add its public key to `my.headless.ssh.authorizedKeys`, then `just switch` |
@@ -191,7 +191,7 @@ worker-check                  # on ammi
 ssh ammi worker-check         # as the orchestrator reaches it
 ```
 
-It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing (it starts the hc core if none runs) and prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count.
+It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing: it does not start a core, which would keep the caller's environment, so after a reboot, until the nuc or an `hc` command has started one, it reports that none runs. It prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count.
 
 Off: `my.workerHost.enable = false` in `hosts/ammi/default.nix`, then `just switch`.
 
@@ -275,7 +275,7 @@ Log: `~/Library/Logs/colima.log`, rotated above 5 MB, 3 old ones kept.
 | `does not match the detected host platform` | The tag was last pulled for amd64. It runs, but slower; `docker pull --platform linux/arm64 <image>` |
 | `worker-check`: the VM has another size | The VM still runs with old settings: restart it. The disk cannot shrink |
 
-Off: `containers.enable = false`, then `just switch`. The disk stays until `colima delete --data` (run it before switching off).
+Off, also the way back from a VM problem: `containers.enable = false`, then `just switch`, not a rollback of the generation ([Rollback](#rollback)). The disk stays until `colima delete --data` (run it before switching off).
 
 ## Ollama
 
@@ -286,7 +286,7 @@ Off: `containers.enable = false`, then `just switch`. The disk stays until `coli
 The model and the workers' plan above do not fit together: at the watcher's limit the models take 24.7 GB, which leaves about 7 GB for macOS and **one** worker, without a Docker VM.
 
 1. In `hosts/ammi/default.nix`: `my.ollama.enable = true`, `my.workerHost.maxWorkers = 1`, `my.workerHost.containers.enable = false`. opencode follows Ollama.
-2. Both jobs were disabled by hand in launchd, which outlives switches and reboots:
+2. Both jobs were disabled by hand in launchd; clear that:
 
    ```bash
    sudo launchctl enable system/org.nixos.ollama
@@ -394,4 +394,4 @@ Add its IPv4 address (or a CIDR such as `192.0.2.0/24`) as a line to `/etc/ollam
 
 ### Rollback
 
-`sudo darwin-rebuild switch --rollback` returns to the previous generation (old daemons, old GPU limit; the pf anchor stays loaded until the next reboot, or `sudo pfctl -a com.apple/ollama -F all`). For one setting, change it in `default.nix` and `just switch`.
+To switch back, change the setting in `default.nix` and `just switch`; for the Docker VM that is `containers.enable = false`. Do not use `sudo darwin-rebuild switch --rollback` for it: a generation with Ollama loads its jobs with `launchctl load -w`, which clears the manual disable and starts Ollama beside the workers. A pf anchor left by Ollama stays loaded until the next reboot, or `sudo pfctl -a com.apple/ollama -F all`.

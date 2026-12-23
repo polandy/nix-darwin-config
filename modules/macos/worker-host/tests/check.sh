@@ -48,7 +48,10 @@ EOF
 PATH='$T/worker:$T/login'
 eval \"\$2\""
   # shellcheck disable=SC2016 # expands in the fake
-  fake claude '[ "$*" = "auth status" ] && [ ! -e "$F/claude_out" ]'
+  fake claude '[ "$*" = "auth status --json" ] || exit 64
+[ -e "$F/claude_crash" ] && { echo "{"; exit 70; }
+[ -e "$F/claude_out" ] && { echo "{\"loggedIn\": false}"; exit 1; }
+echo "{\"loggedIn\": true}"; [ ! -e "$F/claude_rc" ]'
   # shellcheck disable=SC2016
   fake gh '[ "$*" = "auth status" ] && { [ ! -e "$F/gh_401" ] || [ -n "${GH_TOKEN:-}" ]; }'
   # shellcheck disable=SC2016
@@ -62,13 +65,15 @@ echo "Hi andy! You have successfully authenticated, but GitHub does not provide 
   fake mise '[ "$1 $2" = "ls --missing" ] || exit 64; [ -e "$F/mise_fails" ] && exit 1; cat "$F/missing" 2>/dev/null; exit 0'
   # Runs the program with the core's environment, not the caller's.
   # shellcheck disable=SC2016
-  fake hc '[ "$1 $2 $4" = "exec --timeout --cwd" ] || exit 64
+  fake hc 'touch "$F/hc_called"
+[ "$1 $2 $4" = "exec --timeout --cwd" ] || exit 64
 [ -e "$F/hc_fails" ] && exit 1
 cd "$5" || exit 64
 shift 5
 exec env -i /bin/bash -c ". \"\$0\"; exec \"\$@\"" "$F/core.env" "$@"'
   # shellcheck disable=SC2016
-  fake ps 'cat "$F/ps"'
+  fake ps 'case "$*" in *uid=*) cat "$F/core" ;; *) cat "$F/ps" ;; esac'
+  echo "$(id -u) /run/current-system/sw/bin/hc serve" >"$T/core"
   printf '  1 0 /sbin/launchd\n 50 1 /opt/homebrew/bin/claude\n 51 50 claude\n' >"$T/ps"
   echo me >"$T/git.user.name"
   echo me@example.org >"$T/git.user.email"
@@ -145,6 +150,17 @@ expect "no Claude Code settings" 1 "FAIL.*guard hook"
 
 setup; touch "$T/claude_out"; run
 expect "claude not logged in" 1 "FAIL.*claude is not logged in" "claude auth login"
+
+setup; touch "$T/claude_crash"; run
+grep -q "not logged in" "$T/out" && { echo "FAIL a crash is reported as a missing login"; fails=$((fails + 1)); }
+expect "claude auth status gives no answer" 1 "FAIL.*no answer through hc (exit 70)" "hc exec --cwd"
+
+setup; touch "$T/claude_rc"; run
+expect "logged in despite a non-zero exit" 0 "claude is logged in"
+
+setup; echo "0 /run/current-system/sw/bin/hc serve" >"$T/core"; run
+[ -e "$T/hc_called" ] && { echo "FAIL hc is called without a core of this user, which starts one"; fails=$((fails + 1)); }
+expect "no hc core running" 1 "FAIL.*no hc core runs" "hc ls" "Docker answers, VM" "sessions open: 1"
 
 setup; touch "$T/gh_401"; run
 expect "gh login invalid" 1 "FAIL.*gh is not logged in" "gh auth login"
