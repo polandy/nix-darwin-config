@@ -15,13 +15,8 @@ in
     description = "Ask before file edits, git commit and git push; rm and mv are always asked.";
   };
 
+  # enable, package and mutableSettings come from ../claude-global.nix.
   config.programs.claude-code = {
-    enable = true;
-    # Installed outside Nix (Homebrew cask on macOS, metapac on Linux).
-    package = null;
-    # Merge into ~/.claude/settings.json instead of a read-only symlink.
-    mutableSettings = true;
-
     settings = {
       permissions = {
         allow = [
