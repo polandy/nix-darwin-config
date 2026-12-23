@@ -71,6 +71,8 @@ jobs:
         run: bash modules/macos/ollama/tests/memory-watch.sh
       - name: Test worker-check
         run: bash modules/macos/worker-host/tests/check.sh
+      - name: Test guard-bash
+        run: bash modules/home-manager/generic/claude-code/tests/guard-bash.sh
 
   # `nix flake check` skips darwin/home/system configurations, so evaluate each one explicitly.
   evaluate:

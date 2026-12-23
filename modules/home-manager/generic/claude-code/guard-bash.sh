@@ -2,6 +2,9 @@
 
 cmd=$(jq -r '.tool_input.command // empty')
 [ -z "$cmd" ] && exit 0
+# grep works per line: also check the command with continuation lines joined.
+nl=$'\\\n'
+cmd+=$'\n'"${cmd//"$nl"/}"
 
 # Command start: separator, optional VAR=x/env/xargs wrappers, optional quote, backslash or directory.
 sep='(^|[;&|({`]|\$\(|-(exec|ok)(dir)?[[:space:]])'
@@ -34,7 +37,14 @@ if printf '%s\n' "$rm_args" | grep -Eq -- '[[:space:]](-[a-zA-Z]*[rR]|--recursiv
   printf '%s\n' "$rm_args" | grep -Eq -- '[[:space:]](-[a-zA-Z]*f|--force)'; then
   block "recursive forced delete"
 fi
-check "history rewrite" "git[[:space:]]+(push[^;&|]*[[:space:]](--force|-f([[:space:]]|$)|\+)|reset[[:space:]]+--hard|clean[[:space:]]+-[a-z]*f)"
+# Global options before the subcommand; a value may be a separate, quoted word.
+value="(\"[^\"]*\"|'[^']*'|[^[:space:]\"'])+"
+git="git([[:space:]]+(-[Cc]|--[a-z-]+)[[:space:]]+${value}|[[:space:]]+-${value})*[[:space:]]+"
+# Matches --force-with-lease too; -f also inside a group of short flags (-fu, -uf).
+check "history rewrite" "${git}(push[^;&|]*[[:space:]][\"']?(--force|-[46dnquv]*f|\+)|reset[[:space:]]+--hard|clean[[:space:]]+-[a-z]*f)"
+# A project's settings can turn this hook off; the Edit deny rules cover only the file tools and commands Claude Code can parse.
+settings='\.claude/settings(\.local)?\.json'
+check "write to Claude Code settings" ">[|]?[[:space:]]*[\"']?[^[:space:];&|]*${settings}|${start}(cp|mv|ln|install|rsync|tee)[[:space:]][^;&|]*${settings}"
 check "secret access" "(\.ssh/|\.aws/|\.gnupg/|\.config/sops/|(^|[[:space:]/\"'=])\.env([[:space:]]|$|\.|[\"'])|\.pem([[:space:]]|$|[\"'])|id_(rsa|ecdsa|ed25519|dsa)([[:space:]]|$|[\"']))"
 
 exit 0
