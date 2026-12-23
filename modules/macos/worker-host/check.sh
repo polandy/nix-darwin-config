@@ -77,10 +77,18 @@ in_hc() {
   hc exec --timeout 20 --cwd "$HOME" "$@" 2>&1 </dev/null
 }
 fresh="hc server restart --fresh, in an SSH login outside herdr"
+# Any hc command, `server status` too, starts a core when none runs, and that core keeps this shell's environment for later workers: look first.
+core_runs() {
+  "$PS" -axo uid=,command= | awk -v uid="$(id -u)" '$1 == uid && $2 ~ /(^|\/)(hc|herdr-core)$/ && $3 == "serve" { found = 1 } END { exit !found }'
+}
 
-if ! in_hc true >/dev/null; then
+hc_answers=""
+if ! core_runs; then
+  fail "no hc core runs; logins and signing not checked" "hc ls, in an SSH login outside herdr: starts one with that login's environment"
+elif ! in_hc true >/dev/null; then
   fail "hc runs no program here; logins and signing not checked" "hc server status"
 else
+  hc_answers=1
   started=$(in_hc sh -c 'command -v claude || true')
   wrong=()
   for limit in "${limits[@]}"; do
@@ -94,11 +102,14 @@ else
     pass "hc starts $started with the limits"
   fi
 
-  if in_hc "$CLAUDE" auth status >/dev/null; then
-    pass "claude is logged in"
-  else
-    fail "claude is not logged in" "claude auth login"
-  fi
+  # The answer, not the exit code: a timeout or a crash is no missing login. Never print it, it names the account.
+  status=0
+  auth=$(hc exec --timeout 20 --cwd "$HOME" "$CLAUDE" auth status --json 2>/dev/null </dev/null) || status=$?
+  case $(jq -r .loggedIn <<<"$auth" 2>/dev/null || true) in
+  true) pass "claude is logged in" ;;
+  false) fail "claude is not logged in" "claude auth login" ;;
+  *) fail "claude auth status gave no answer through hc (exit $status)" "hc exec --cwd ~ $CLAUDE auth status" ;;
+  esac
 
   if in_hc gh auth status >/dev/null; then
     pass "gh is logged in"
@@ -154,7 +165,9 @@ if [ -n "${DOCKER_SIZE:-}" ]; then
     pass "docker finds compose and buildx"
   fi
 
-  if in_hc docker version >/dev/null; then
+  if [ -z "$hc_answers" ]; then
+    : # reported above
+  elif in_hc docker version >/dev/null; then
     pass "Docker answers through hc"
   else
     fail "Docker does not answer through hc" "$fresh"

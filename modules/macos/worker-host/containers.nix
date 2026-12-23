@@ -152,6 +152,8 @@ in
         RunAtLoad = true;
         KeepAlive = true;
         ThrottleInterval = 30;
+        # Colima exits without it; not left to launchd.
+        EnvironmentVariables.HOME = home;
         # Longer than a stop, the forced one included (STOP_SECONDS twice).
         ExitTimeOut = 150;
         # Without it launchd throttles the VM's CPU and disk.
@@ -165,6 +167,7 @@ in
       command = "${prune}/bin/colima-prune";
       serviceConfig = {
         UserName = user;
+        EnvironmentVariables.HOME = home;
         StartCalendarInterval = [{ Weekday = 0; Hour = 4; Minute = 30; }];
         StandardOutPath = logFile;
         StandardErrorPath = logFile;

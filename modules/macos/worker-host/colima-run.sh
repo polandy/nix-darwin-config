@@ -13,11 +13,12 @@ interruptible() {
 
 # Not `colima stop --force`: it asks the VM first and hangs when that is dead.
 force_stop() {
-  timeout "$STOP_SECONDS" limactl stop --force "$INSTANCE" || log "forced stop failed"
+  interruptible timeout "$STOP_SECONDS" limactl stop --force "$INSTANCE" || log "forced stop failed"
 }
 
+# Interruptible too: a SIGTERM during a stop starts it over, so the exit takes two STOP_SECONDS at most, within launchd's limit.
 stop_vm() {
-  timeout "$STOP_SECONDS" colima stop --profile "$PROFILE" || force_stop
+  interruptible timeout "$STOP_SECONDS" colima stop --profile "$PROFILE" || force_stop
 }
 
 # shellcheck disable=SC2329 # called by the trap
@@ -49,6 +50,8 @@ fi
 install -m 600 "$COLIMA_CONFIG" "$COLIMA_HOME/$PROFILE/colima.yaml"
 install -m 600 "$LIMA_OVERRIDE" "$COLIMA_HOME/_lima/_config/override.yaml"
 
+# Also here: a start that keeps failing never reaches the loop below.
+log-rotate "$LOG_FILE" || log "log rotation failed"
 log "starting"
 if ! interruptible timeout "$START_SECONDS" colima start --profile "$PROFILE" --save-config=false; then
   log "start failed; cleaning up, launchd tries again"
