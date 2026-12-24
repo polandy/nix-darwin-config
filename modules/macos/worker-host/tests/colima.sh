@@ -14,7 +14,7 @@ fake() { # fake <name> <body>
 setup() {
   T=$(mktemp -d "$ROOT/XXXXXX")
   mkdir -p "$T/bin" "$T/home"
-  echo "cpu: 6" >"$T/colima.yaml"
+  echo "cpu: 10" >"$T/colima.yaml"
   echo "portForwards: []" >"$T/override.yaml"
   # shellcheck disable=SC2016 # expands in the fake
   fake colima 'echo "colima $*" >>"$F/calls"

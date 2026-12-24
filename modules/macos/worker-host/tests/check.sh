@@ -4,7 +4,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
 CALLER_ENV=(CALLER=1)
-SIZE="6 CPUs, 8 GB memory, 80 GB disk"
+SIZE="10 CPUs, 8 GB memory, 80 GB disk"
 
 fake() { # fake <name> <body>
   printf '#!/usr/bin/env bash\n%s\n' "$2" >"$T/bin/$1"
@@ -13,7 +13,7 @@ fake() { # fake <name> <body>
 
 vm() { # vm <status> <memory in bytes>
   echo '{"name":"trial","status":"Running","cpus":1,"memory":1073741824,"disk":1073741824}' >"$T/vm"
-  echo "{\"name\":\"default\",\"status\":\"$1\",\"cpus\":6,\"memory\":$2,\"disk\":85899345920}" >>"$T/vm"
+  echo "{\"name\":\"default\",\"status\":\"$1\",\"cpus\":10,\"memory\":$2,\"disk\":85899345920}" >>"$T/vm"
 }
 
 setup() {
@@ -255,7 +255,7 @@ setup; vm Stopped 8589934592; run
 expect "Docker answers from another VM" 1 "FAIL.*Docker does not answer in a non-interactive shell"
 
 setup; vm Running 12884901888; run
-expect "VM still has its old size" 1 "FAIL.*VM has 6 CPUs, 12 GB memory, 80 GB disk, not $SIZE" "kickstart -k system/colima"
+expect "VM still has its old size" 1 "FAIL.*VM has 10 CPUs, 12 GB memory, 80 GB disk, not $SIZE" "kickstart -k system/colima"
 
 setup; rm "$T/login/colima"; run
 expect "colima missing" 1 "FAIL.*Docker does not answer"
