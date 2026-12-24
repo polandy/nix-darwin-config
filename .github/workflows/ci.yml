@@ -69,6 +69,8 @@ jobs:
         run: bash modules/macos/ollama/tests/check.sh
       - name: Test ollama-memory-watch
         run: bash modules/macos/ollama/tests/memory-watch.sh
+      - name: Test the pf allowlist loader
+        run: bash modules/macos/pf-allowlist/tests/pf-load.sh
       - name: Test worker-check
         run: bash modules/macos/worker-host/tests/check.sh
       - name: Test colima-run and colima-prune
@@ -128,6 +130,10 @@ jobs:
         if: matrix.name == 'ammi'
         run: |
           nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.colima.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.colima-prune.plist".source'
+      - name: Build the node_exporter jobs
+        if: matrix.name == 'ammi'
+        run: |
+          nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.prometheus-node-exporter.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.node-exporter-pf.plist".source'
       - name: Check worker PATH and limits
         if: matrix.name == 'ammi'
         # Only macOS can show that the limits work on macOS.

@@ -10,6 +10,8 @@ let
   wrapperDir = ".local/share/worker-host/bin";
   pathDirs = [ "${home}/${wrapperDir}" "${home}/.local/share/mise/shims" ];
 
+  exporter = lib.attrByPath [ "my" "nodeExporter" ] { enable = false; } config;
+
   limits = {
     GOMAXPROCS = toString cfg.maxProcs;
     GOMEMLIMIT = "${toString cfg.goMemLimitMb}MiB";
@@ -24,7 +26,7 @@ let
 
   check = pkgs.writeShellApplication {
     name = "worker-check";
-    runtimeInputs = [ pkgs.coreutils pkgs.gawk pkgs.gh pkgs.git pkgs.jq ];
+    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.findutils pkgs.gawk pkgs.gh pkgs.git pkgs.jq ];
     runtimeEnv = {
       MAX_WORKERS = toString cfg.maxWorkers;
       WARN_SESSIONS = toString cfg.warnSessions;
@@ -36,6 +38,11 @@ let
       SSH = "/usr/bin/ssh";
       SSH_KEYGEN = "/usr/bin/ssh-keygen";
       PS = "/bin/ps";
+    } // lib.optionalAttrs exporter.enable {
+      EXPORTER_URL = "http://127.0.0.1:${toString exporter.port}";
+      EXPORTER_PF_LOADED = config.my.pfAllowlist.node-exporter.loadedFile;
+      EXPORTER_CLIENTS = toString exporter.allowedClientsFile;
+      FIREWALL = "/usr/libexec/ApplicationFirewall/socketfilterfw";
     } // cfg.checkEnv;
     text = builtins.readFile ./check.sh;
   };

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/worker-host/tests/check.sh — runs worker-check (check.sh) against a fake login shell, claude, gh, git, ssh, ssh-keygen, mise, hc, docker, colima and ps.
+# Usage: modules/macos/worker-host/tests/check.sh — runs worker-check (check.sh) against a fake login shell, claude, gh, git, ssh, ssh-keygen, mise, hc, docker, colima, curl, socketfilterfw and ps.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
@@ -73,6 +73,13 @@ shift 5
 exec env -i /bin/bash -c ". \"\$0\"; exec \"\$@\"" "$F/core.env" "$@"'
   # shellcheck disable=SC2016
   fake ps 'case "$*" in *uid=*) cat "$F/core" ;; *) cat "$F/ps" ;; esac'
+  # shellcheck disable=SC2016
+  fake curl '[ "${*: -1}" = http://127.0.0.1:9100/metrics ] || exit 64; [ -e "$F/exporter_down" ] && exit 7; cat "$F/metrics"'
+  # shellcheck disable=SC2016
+  fake socketfilterfw 'cat "$F/firewall"'
+  echo 'node_exporter_build_info{version="1"} 1' >"$T/metrics"
+  echo "Firewall is disabled. (State = 0)" >"$T/firewall"
+  echo 1 >"$T/exporter-pf.loaded"
   echo "$(id -u) /run/current-system/sw/bin/hc serve" >"$T/core"
   printf '  1 0 /sbin/launchd\n 50 1 /opt/homebrew/bin/claude\n 51 50 claude\n' >"$T/ps"
   echo me >"$T/git.user.name"
@@ -90,6 +97,7 @@ run() {
     LOGIN_SHELL="$T/bin/login-shell" TOOLS="claude git go node" EXPECT_ENV="GOMAXPROCS=4 GOMEMLIMIT=2GiB" \
     WORKER_CLAUDE="$T/worker/claude" CLAUDE="$T/bin/claude" \
     DOCKER_SIZE="$SIZE" DOCKER_JOB=system/colima DOCKER_LOG=/colima.log MAX_WORKERS=2 WARN_SESSIONS=3 \
+    EXPORTER_URL="${EXPORTER-http://127.0.0.1:9100}" EXPORTER_PF_LOADED="$T/exporter-pf.loaded" EXPORTER_CLIENTS=/etc/node-exporter/allowed-clients FIREWALL="$T/bin/socketfilterfw" \
     SSH="$T/bin/ssh" SSH_KEYGEN="$T/bin/ssh-keygen" PS="$T/bin/ps" \
     bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1
   echo $? >"$T/rc"
@@ -114,7 +122,7 @@ expect() { # expect <name> <rc> <pattern in the output>... ; every FAIL or warn 
 }
 
 setup; run
-expect "healthy" 0 "PATH of a non-interactive shell" "limits set" "toolchains installed" "claude is logged in" "gh is logged in" "commits can be signed" "GitHub accepts the SSH key" "hc starts.*with the limits" "Docker answers, VM with $SIZE" "compose and buildx" "Docker answers through hc" "sessions open: 1 (planned: 2 working)"
+expect "healthy" 0 "PATH of a non-interactive shell" "limits set" "toolchains installed" "claude is logged in" "gh is logged in" "commits can be signed" "GitHub accepts the SSH key" "hc starts.*with the limits" "Docker answers, VM with $SIZE" "compose and buildx" "Docker answers through hc" "sessions open: 1 (planned: 2 working)" "node_exporter answers" "pf allowlist loaded: 1 client"
 
 setup; rm "$T/login/go" "$T/login/node"; run
 expect "tools missing on the non-interactive PATH" 1 "FAIL.*not on the PATH.*: go node" "just switch"
@@ -238,6 +246,27 @@ expect "host without containers" 0 "GitHub accepts"
 
 setup; touch "$T/gh_401" "$T/claude_out" "$T/ssh_denied"; run
 expect "goes on after a failure" 1 "claude is not logged in" "gh is not logged in" "Permission denied" "Docker answers" "sessions open: 1"
+
+setup; touch "$T/exporter_down"; run
+expect "node_exporter down" 1 "FAIL.*node_exporter does not answer" "kickstart -k system/org.nixos.prometheus-node-exporter" "pf allowlist loaded: 1 client"
+
+setup; echo "hello" >"$T/metrics"; run
+expect "another server on the exporter's port" 1 "FAIL.*node_exporter does not answer"
+
+setup; rm "$T/exporter-pf.loaded"; run
+expect "exporter's pf allowlist never loaded" 1 "FAIL.*not loaded in the last 10 minutes" "kickstart system/org.nixos.node-exporter-pf"
+
+setup; touch -t 202001010000 "$T/exporter-pf.loaded"; run
+expect "exporter's pf allowlist stale" 1 "FAIL.*not loaded in the last 10 minutes"
+
+setup; echo 0 >"$T/exporter-pf.loaded"; run
+expect "exporter's pf allowlist without clients" 1 "FAIL.*loopback only" "/etc/node-exporter/allowed-clients"
+
+setup; echo "Firewall is enabled. (State = 1)" >"$T/firewall"; run
+expect "application firewall on" 0 "warn.*application firewall"
+
+setup; touch "$T/exporter_down"; rm "$T/exporter-pf.loaded"; EXPORTER="" run
+expect "host without node_exporter" 0 "sessions open: 1"
 
 setup; run --bogus
 expect "unknown argument" 2 "usage: worker-check"

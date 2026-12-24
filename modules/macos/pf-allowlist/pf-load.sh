@@ -1,4 +1,4 @@
-# `ollama-pf-load`: loads the pf anchor from the host-local allowlist; a missing, unsafe or empty file leaves loopback only.
+# `<name>-pf-load`: loads the pf anchor of one port from its host-local allowlist; a missing, unsafe or empty file leaves loopback only.
 
 log() { echo "$(date) $*" >&2; }
 # Runs every 5 minutes: allowlist warnings only when the result changes, so the log stays small.
@@ -32,9 +32,9 @@ if [ ${#clients[@]} -gt 0 ]; then
   table=${table%, }
 fi
 
-rules="table <ollama_clients> const { $table }
+rules="table <$TABLE> const { $table }
 pass in quick on lo0 proto tcp to port $PORT
-pass in quick proto tcp from <ollama_clients> to port $PORT
+pass in quick proto tcp from <$TABLE> to port $PORT
 block return in quick proto tcp to port $PORT
 "
 

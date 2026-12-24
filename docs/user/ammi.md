@@ -11,6 +11,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 | `modules/home-manager/generic/local-coding.nix` | Currently off with Ollama. opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
 | `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM, `worker-check` ([Worker host](#worker-host), [Docker](#docker)) |
+| `modules/macos/node-exporter` | Host metrics for Prometheus on port 9100, with a pf allowlist ([Host metrics](#host-metrics)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
 ## Setup from scratch
@@ -105,7 +106,7 @@ ollama-check --load                                  # only while Ollama is on
 
 ## herdr-core
 
-The herdr apps (iOS, Android) connect to the nuc's `hc`, which reaches ammi over SSH as `andy` with the nuc key from `my.headless.ssh.authorizedKeys` and starts `herdr-core connect` there. The iPad mini's app also reaches ammi directly, with its own key `herdr-mobile-ipadmini` in `my.headless.ssh.authorizedKeys`: the command its "Add the key yourself" screen offers writes to `~/.ssh/authorized_keys`, which sshd here ignores, so a new app key goes into that list instead, followed by `just switch`. `pkgs/herdr-core.nix` installs the upstream release binary (`macos-aarch64`, signed and notarized, left unpatched) into `/run/current-system/sw/bin`, which is on the PATH of non-interactive SSH commands; Homebrew's `herdr` formula has no herdr-core. Only the plain executable is installed, as upstream does outside the home folder; the bundled `Herdr Core.app` (macOS privacy prompts under its own name) is left out.
+The herdr apps (iOS, Android) connect to the nuc's `hc`, which reaches ammi over SSH as `andy` with the nuc key from `my.headless.ssh.authorizedKeys` and starts `herdr-core connect` there. The apps on the iPad mini and the Pixel also reach ammi directly, with their own keys `herdr-mobile-ipadmini` and `herdr-mobile-p9p` in `my.headless.ssh.authorizedKeys`: the command the app's "Add the key yourself" screen offers writes to `~/.ssh/authorized_keys`, which sshd here ignores, so a new app key goes into that list instead, followed by `just switch`. `pkgs/herdr-core.nix` installs the upstream release binary (`macos-aarch64`, signed and notarized, left unpatched) into `/run/current-system/sw/bin`, which is on the PATH of non-interactive SSH commands; Homebrew's `herdr` formula has no herdr-core. Only the plain executable is installed, as upstream does outside the home folder; the bundled `Herdr Core.app` (macOS privacy prompts under its own name) is left out.
 
 Keep the version equal to the nuc's (`system/nuc/herdr-core.nix` in the nixos repo). `hc update` cannot replace a store path: to update, take `sha256` of the `macos-aarch64` target from `https://releases.herdr.dev/core/<version>/manifest.json`, convert it with `nix hash convert --hash-algo sha256 --to sri <hex>`, set `version` and `hash`, then `just switch`.
 
@@ -191,7 +192,7 @@ worker-check                  # on ammi
 ssh ammi worker-check         # as the orchestrator reaches it
 ```
 
-It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing: it does not start a core, which would keep the caller's environment, so after a reboot, until the nuc or an `hc` command has started one, it reports that none runs. It prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count.
+It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing: it does not start a core, which would keep the caller's environment, so after a reboot, until the nuc or an `hc` command has started one, it reports that none runs. It prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), node_exporter and its pf allowlist ([Host metrics](#host-metrics)), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count.
 
 Off: `my.workerHost.enable = false` in `hosts/ammi/default.nix`, then `just switch`.
 
@@ -276,6 +277,36 @@ Log: `~/Library/Logs/colima.log`, rotated above 5 MB, 3 old ones kept.
 | `worker-check`: the VM has another size | The VM still runs with old settings: restart it. The disk cannot shrink |
 
 Off, also the way back from a VM problem: `containers.enable = false`, then `just switch`, not a rollback of the generation ([Rollback](#rollback)). The disk stays until `colima delete --data` (run it before switching off).
+
+## Host metrics
+
+`my.nodeExporter` (`modules/macos/node-exporter`) runs Prometheus' node_exporter on port **9100** as the boot daemon `org.nixos.prometheus-node-exporter`, under its own user `_prometheus-node-exporter`. launchd restarts it when it dies. It has no authentication, so `org.nixos.node-exporter-pf` limits the port with a pf anchor (`com.apple/node-exporter`), as for [Ollama](#access): loopback and the IPv4 addresses in the allow file pass, everyone else gets a TCP reset. The exporter starts only after the anchor has loaded.
+
+**Allow file**: `/etc/node-exporter/allowed-clients`, written by hand on ammi, one IPv4 address or CIDR per line. Without it, or when the file or its directory is not owned by root or others can write to it, only loopback gets an answer.
+
+```bash
+sudo mkdir -p /etc/node-exporter
+echo '<nuc-ip>   # Prometheus' | sudo tee /etc/node-exporter/allowed-clients
+sudo chmod 644 /etc/node-exporter/allowed-clients
+sudo launchctl kickstart system/org.nixos.node-exporter-pf   # after the switch: applies it now instead of within 5 minutes
+```
+
+**Check**:
+
+```bash
+worker-check                                       # on ammi: answers on loopback, allowlist loaded, application firewall off
+curl -s http://<ammi-ip>:9100/metrics | head       # from the nuc
+curl -m 3 http://<ammi-ip>:9100/metrics            # from any other host: connection refused
+sudo pfctl -a com.apple/node-exporter -sr          # on ammi: the loaded rules
+```
+
+Logs: `/var/lib/prometheus-node-exporter/prometheus-node-exporter.log` and `/var/log/node-exporter-pf.log`.
+
+**Not available**: temperature, power draw and fan speed; on Apple silicon the exporter does not offer them. Its `thermal` collector reads a value that only Intel Macs have and is off.
+
+**Application firewall**: it is off on ammi, and pf does the filtering. Leave it off: the exporter has no developer signature, so the firewall could wait for an answer to a prompt that nobody sees. `worker-check` warns when it is on.
+
+**Off**: `my.nodeExporter.enable = false` in `hosts/ammi/default.nix`, then `just switch`. The anchor stays loaded until the next reboot, or `sudo pfctl -a com.apple/node-exporter -F all`.
 
 ## Ollama
 
