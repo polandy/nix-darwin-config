@@ -1,5 +1,8 @@
 # PreToolUse hook: blocks dangerous commands anywhere in a Bash call and asks before rm and mv outside
 # ~/dev/worktrees (defense in depth, see docs/dev/ai-server.md).
+# It catches rm and mv written as a command in any quoting, wrapper or block, by mistake or habit. It is no wall
+# against a command that hides its name on purpose: a name put together from variables, escape codes or printed text,
+# a script written to a file and run, history expansion, renaming through a variable. Account permissions are.
 
 # Claude Code runs the command when a hook exits with anything but 0 and 2.
 trap '[ $? -eq 0 ] || exit 2' EXIT
@@ -67,12 +70,31 @@ decide() { # decide <allow|ask> <reason>
 }
 ask() { decide ask "guard-bash hook: rm, mv or find -delete, not provably limited to literal paths below ~/dev/worktrees"; }
 
-# The word rm or mv (not --rm, rm.md or rm/x), or find's -delete.
-mention='(^|[^A-Za-z0-9_.-])(rm|mv)([^A-Za-z0-9_./-]|$)|(^|[^A-Za-z0-9_-])-delete([^A-Za-z0-9_-]|$)'
-# git grep -O<pager>, also in a group of short flags.
-pager='(^|[[:space:]])-[A-Za-z0-9]*O(rm|mv)([^A-Za-z0-9_./-]|$)'
-# Without case: on a case-insensitive file system RM runs rm.
-mentions() { [[ ${1,,} =~ $mention || $1 =~ $pager ]]; }
+# Which rm or mv may start a command. The harmless forms are named here, all others go to the parser:
+# - part of a longer literal word (format, rmdir, --platform) or of a variable's name ($form);
+# - next to a dot or a dash, or before a slash (rm.md, pre-rm, --rm, rm/x).
+# These prefixes only look like a longer word:
+suspect='(^|[^a-z0-9_.-]'                                   # nothing literal, also the end of an expansion or a quote
+suspect+='|\$[0-9]+|\$[^[:space:]/]*:[a-z][0-9]*'           # $1rm, and zsh's $x:trm
+suspect+='|\\([ntrfv_]|x[0-9a-f]{1,2}|[0-7]{1,4})'          # '\nrm', an escape that some program reads
+suspect+='|[<>]&[0-9]*-?|\$-|\$\{[^}]*-'                    # >&-rm, $-rm and ${x-rm}
+suspect+="|(^|[[:space:]\"'\\\\])-[a-z0-9]+)"               # -Srm: a value glued to an option
+suspect="$suspect(rm|mv)([^a-z0-9_./-]|$)"
+# Taken apart by quotes, backslashes or continuation lines.
+gap=$'(\\$?["\']|\\\\\n?)+'
+suspect+="|(r${gap}m|m${gap}v)([^a-z0-9_./-]|$)"
+# find's -delete.
+suspect+='|(^|[^a-z0-9_-])-delete([^a-z0-9_-]|$)'
+# Options that end in the letters.
+long_options=(perm form inform outform keyform platform confirm noconfirm term norm)
+
+mentions() { # mentions <text>: has an rm or mv in none of the harmless forms
+  local text=${1,,} name # on a case-insensitive file system RM runs rm
+  [[ $text == *rm* || $text == *mv* || $text == *-delete* || $text == *["\"'\\"]* ]] || return 1
+  for name in "${long_options[@]}"; do text=${text//-"$name"/-_}; done
+  # git grep -O<pager> and env -S<command>, also in a group of short flags.
+  [[ $text =~ $suspect || $1 =~ -[A-Za-z0-9]*[OS]([Rr][Mm]|[Mm][Vv])([^A-Za-z0-9_./-]|$) ]]
+}
 
 quoting=$'["\'\\\\]'
 bare=${raw//"$nl"/}
@@ -94,6 +116,7 @@ doubt=0   # something is not proven: ask at the end, unless a later command is b
 moved=0   # a cd came before: relative paths are unknown
 changed=0 # a command came before that may change where a path leads
 others=0  # there is something besides rm and mv
+printed=0 # rm or mv was printed
 sep=next  # what precedes the command: pipe or next
 
 protected() { # protected <path>: has a .claude or .git component
@@ -163,19 +186,25 @@ proven() { # the current command is a plain rm or mv, limited to paths below the
 }
 
 check_words() { # the blocks above once more, on the words of the current command instead of the raw text
-  local word name rm=0 recursive=0 force=0 text
+  local k word name rm=0 recursive=0 force=0 text
   # Quoted separators do not end a command.
   text=("${words[@]//[;&|$'\n']/_}")
   if [[ "${text[*]}" =~ $settings_write ]]; then block "write to Claude Code settings"; fi
   if [[ "${text[*]}" =~ $secret ]]; then block "secret access"; fi
-  for word in "${words[@]}"; do
+  # env -S splits its argument into a command.
+  if [[ " ${text[*]}" =~ [[:space:]/]env[[:space:]](.*[[:space:]])?(-[A-Za-z0-9]*S|--s[a-z-]*[=[:space:]])(.*) ]]; then
+    check_forced "${BASH_REMATCH[3]}"
+  fi
+  for k in "${!words[@]}"; do
+    word=${words[k]}
     if ((rm)); then
       if [[ $word == -- ]]; then break; fi
       if [[ $word =~ ^(-[A-Za-z]*[rR]|--r) ]]; then recursive=1; fi
       if [[ $word =~ ^(-[A-Za-z]*f|--f) ]]; then force=1; fi
     else
-      name=${word%%[<>]*}
-      name=${name##*[/\(\`]}
+      # What is left behind the last expansion: it may be empty.
+      name=${shapes[k]%%[<>]*}
+      name=${name##*[/\(\`\$\}]}
       if [[ ${name,,} == rm ]]; then rm=1; fi
     fi
   done
@@ -186,17 +215,20 @@ stop() { # the parser cannot go on: ask, unless the rest shows an rm with both f
   local rest=${raw:i} more
   end_word
   rest=${rest//"$nl"/}
+  rest=${rest//[<>]&-/ }
   rest=${rest//>&/}
   rest=${rest//&>/}
   rest=${rest//$quoting/}
   read -ra more <<<"${rest%%[;&|$'\n']*}" || true
   words+=("${more[@]}")
+  shapes+=("${more[@]}")
   if ((${#words[@]})); then check_words; fi
   check_forced "$rest"
   if [[ $c == "}" ]]; then
     # The end of a block: what follows is not an argument, but commands of its own.
     rest=${rest// \} /;}
     while read -ra words; do
+      shapes=("${words[@]}")
       if ((${#words[@]})); then check_words; fi
     done <<<"${rest//[;&|]/$'\n'}"
   fi
@@ -222,7 +254,8 @@ runs_program() { # rg and git grep can start a program that an option names
 
 only_text() { # only_text <separator after it>: in this command, rm and mv are data or its own subcommand
   case ${words[0]} in
-    echo | printf) [[ $1 != pipe ]] ;;
+    echo) [[ $1 != pipe ]] ;;
+    printf) [[ $1 != pipe && ${words[1]-} != -v* ]] ;;
     grep) true ;;
     rg) ! runs_program ;;
     git) [[ $(git_subcommand) =~ ^(add|commit|diff|grep|log|mv|rm|show|status)$ ]] && ! runs_program ;;
@@ -235,7 +268,8 @@ only_text() { # only_text <separator after it>: in this command, rm and mv are d
 renames() { # defines a function, an alias or another program for a name, also behind `then`, `{` or `noglob`
   local word
   case ${words[0]} in
-    echo | printf | grep | rg | git | gh | docker) return 1 ;; # all other words are arguments
+    printf) if [[ ${words[1]-} == -v* ]]; then return 0; else return 1; fi ;; # -v can set zsh's functions[...]
+    echo | grep | rg | git | gh | docker) return 1 ;;                          # all other words are arguments
   esac
   for word in "${words[@]}"; do
     if [[ $word =~ $renaming ]]; then return 0; fi
@@ -257,10 +291,11 @@ harmless() { # creates no links and no .claude, changes no variables
 end_word() {
   if ((started)); then
     words+=("$word")
+    shapes+=("$shape")
     literal+=("$is_literal")
     quoted+=("$is_quoted")
   fi
-  word="" started=0 is_literal=1 is_quoted=0
+  word="" shape="" started=0 is_literal=1 is_quoted=0
 }
 
 end_command() { # end_command <separator after it>
@@ -276,17 +311,22 @@ end_command() { # end_command <separator after it>
     others=1
     # From here on, a name may stand for another command.
     if renames; then doubt=1; fi
-    for entry in "${words[@]}"; do
-      if mentions "$entry"; then only_text "$1" || doubt=1; fi
+    for entry in "${shapes[@]}"; do
+      mentions "$entry" || continue
+      only_text "$1" || doubt=1
+      if [[ ${words[0]} == echo || ${words[0]} == printf ]]; then printed=1; fi
     done
+    # What a loop or an if prints goes into the pipe behind it.
+    if [[ $1 == pipe && ${words[0]} =~ ^(fi|done|esac|end)$ ]] && ((printed)); then doubt=1; fi
     harmless || changed=1
   fi
   sep=$1
-  words=() literal=() quoted=()
+  words=() shapes=() literal=() quoted=()
 }
 
-add() { # add <text>
+add() { # add <text> [shape]
   word+=$1
+  shape+=${2-$1}
   started=1
 }
 
@@ -294,8 +334,12 @@ add() { # add <text>
 # stop at every construct that is not fully understood, since a lost quote turns commands into text.
 plain_expansion='^\{[A-Za-z_][A-Za-z0-9_]*(:?[-+=?][A-Za-z0-9_./,:@%+-]*)?\}'
 renaming='^(function|alias|hash)$|^(functions|[gs]?aliases|commands|BASH_ALIASES|BASH_CMDS)\['
+expansion='^([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[-@*#?!])'
+descriptor='^([0-9]+|-)(.?)'
 words=() literal=() quoted=()
-word="" started=0 is_literal=1 is_quoted=0 in_double=0
+# The shape of a word is its text with every $name cut to "$", so that the letters behind it stand out.
+shapes=()
+word="" shape="" started=0 is_literal=1 is_quoted=0 in_double=0
 i=0
 while ((i < ${#raw})); do
   c=${raw:i:1} next=${raw:i+1:1}
@@ -314,6 +358,13 @@ while ((i < ${#raw})); do
     [[ -n $next ]] || stop
     # Without a blank before it, a continuation line can join two characters to an operator such as $( or <<.
     [[ $next != $'\n' ]] || ((i == 1)) || [[ ${raw:i-2:1} == [[:blank:]] ]] || stop
+  fi
+  if [[ $c == "$" && ${raw:i} =~ $expansion ]]; then
+    part=${BASH_REMATCH[0]}
+    i=$((i + ${#part}))
+    if [[ ${part,,} == rm || ${part,,} == mv ]]; then add "$c$part" "$c{$part}"; else add "$c$part" "$c"; fi
+    is_literal=0
+    continue
   fi
   if ((in_double)); then
     case $c in
@@ -355,6 +406,14 @@ while ((i < ${#raw})); do
       if [[ $next == ["&|"] ]]; then
         add "$next"
         i=$((i + 1))
+      fi
+      if [[ $next == "&" && ${raw:i} =~ $descriptor ]]; then
+        # The operator ends here, and in bash a command can follow ">&-" at once.
+        add "${BASH_REMATCH[1]}"
+        i=$((i + ${#BASH_REMATCH[1]}))
+        end_word
+        [[ -z ${BASH_REMATCH[2]} || ${BASH_REMATCH[2]} == [[:space:]\;\|\&\<\>\)] ]] || doubt=1
+        continue
       fi
       # A comment, although the word has started.
       [[ ${raw:i:1} != "#" ]] || stop

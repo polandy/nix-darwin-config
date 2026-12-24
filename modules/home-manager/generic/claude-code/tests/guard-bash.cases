@@ -509,3 +509,114 @@ ask	BASH_CMDS[echo]=/usr/bin/env; echo rm /etc/hosts
 none	grep -rn function . | grep rm
 none	rg alias src && git commit -m "rm alias"
 none	git grep hash && echo rm
+# The mention check knows the harmless forms; every other rm or mv goes to the parser (fourth review)
+# A closed descriptor ends at "-", the command can follow at once
+ask	>&-rm /etc/hosts
+ask	<&-rm /etc/hosts
+ask	2>&-rm /etc/hosts
+ask	ls; >&-rm /etc/hosts
+ask	ls; <&-rm /etc/hosts
+ask	>&-mv /etc/hosts /tmp/x
+ask	2>&-mv f ~/f
+ask	>&-"rm" /etc/hosts
+ask	>&-r\m /etc/hosts
+ask	>&-<&-rm /etc/hosts
+ask	>&1rm /etc/hosts
+ask	>&1-rm /etc/hosts
+ask	rm f >&2.x
+ask	>&-RM f
+deny	2>&-rm -rf ~/x
+deny	>&-rm -r -f ~/x
+deny	ls && 2>&-rm -rf ~/x
+deny	echo "$(ls)"; >&-rm -r -f ~/x
+none	git commit -m "read >&-rm as a command"
+# An expansion that may be empty, joined to the name
+ask	"$x"rm /etc/hosts
+ask	""$x""rm /etc/hosts
+ask	$x"rm" /etc/hosts
+ask	$x\rm /etc/hosts
+ask	$x'rm' /etc/hosts
+ask	$x''r"m" /etc/hosts
+ask	$1rm /etc/hosts
+ask	$10rm /etc/hosts
+ask	$!rm /etc/hosts
+ask	$@rm /etc/hosts
+ask	$x[1]rm /etc/hosts
+ask	$x:trm /etc/hosts
+ask	"$x:t"rm /etc/hosts
+ask	"$x"/bin/rm /etc/hosts
+ask	${x-rm} /etc/hosts
+ask	${x:-rm} /etc/hosts
+ask	"${x-rm}" /etc/hosts
+ask	rm$x /etc/hosts
+ask	"$x"mv /etc/hosts /tmp/x
+ask	$x"mv" /etc/hosts /tmp/x
+ask	$x\mv /etc/hosts /tmp/x
+ask	$x'mv' /etc/hosts /tmp/x
+ask	$1mv /etc/hosts /tmp/x
+ask	nohup "$x"rm /etc/hosts
+deny	"$x"rm -rf ~/x
+deny	$x"rm" -r -f ~/x
+deny	$x\rm -rf ~/x
+deny	$1rm -rf ~/x
+deny	$x'rm' -r --force ~/x
+none	echo "$x"rm
+none	git commit -m "$1rm"
+# env -S splits its argument into a command
+ask	env -S"rm /etc/hosts"
+ask	env "-Srm /etc/hosts"
+ask	env -S "rm /etc/hosts"
+ask	env -S 'rm /etc/hosts'
+ask	env -Srm\ /etc/hosts
+ask	env -vS"rm /etc/hosts"
+ask	env -vSrm\ /etc/hosts
+ask	env -vS "rm /etc/hosts"
+ask	env -iS'A=b rm /etc/hosts'
+ask	env '-SA=b\_rm\_/etc/hosts'
+ask	env --split-string="rm /etc/hosts"
+ask	env --split-string 'rm /etc/hosts'
+ask	/usr/bin/env -Srm\ /etc/hosts
+ask	env -S"mv /etc/hosts /tmp/x"
+ask	env "-Smv /etc/hosts /tmp/x"
+ask	env -vSmv\ /etc/hosts\ /tmp/x
+deny	env -S"rm -rf ~/x"
+deny	env "-Srm -r -f /x"
+deny	env -vSrm\ -rf\ /x
+deny	env -S 'rm -r' -f /x
+deny	env --split-string='rm -rf /x'
+# Names glued to other options, and behind an escape
+ask	script -qcrm /dev/null
+ask	watch $'ls\nrm /etc/hosts'
+ask	watch '"$x"rm /etc/hosts'
+ask	watch '>&-rm /etc/hosts'
+ask	watch 'r"m" /etc/hosts'
+# A pipe behind a compound command reads what is printed in it
+ask	if true\nthen\necho rm /etc/hosts\nfi | xargs env
+ask	for i in a\ndo\necho rm /etc/hosts\ndone | xargs env
+ask	while true\ndo\necho mv /etc/hosts /tmp/x\nbreak\ndone | xargs env
+ask	until false\ndo\nprintf "rm /etc/hosts"\nbreak\ndone |& xargs env
+ask	for i in a\ndo\nif true\nthen\necho rm /etc/hosts\nfi\ndone 2>&1 | xargs env
+none	if true\nthen\necho rm\nfi
+none	for i in a\ndo\ngrep rm f\ndone | sort
+# printf -v assigns
+ask	printf -v x rm; $x /etc/hosts
+ask	printf -v x "rm /etc/hosts"\n$x
+ask	printf -v 'functions[echo]' '"$@"'; echo rm /etc/hosts
+none	printf '%s' "rm asks"
+# Longer words, variable names, options and file names that contain the letters
+none	npm run confirm && npm run alarm
+none	make format platform terminal
+none	echo $form "$platform" ${alarm} ${x:-form}; ls
+none	cat "$dir/alarm" "$x-platform" ${x}-platform
+none	find . -perm 644 -name '*.form'
+none	openssl x509 -inform DER -outform PEM -in a
+none	terraform apply --confirm --platform=arm
+none	docker run --rm -it img sh
+none	docker run "--rm" img $(pwd)
+none	ls $(git rev-parse --show-toplevel)/rm.md
+none	echo "$(date)" alarm confirm rmdir mvn
+none	python3 -m platform > out.rm
+none	cat x.mv pre-rm $(ls)
+none	rmdir sub && mvn -q test
+none	sed -n 's/form/norm/p' f
+none	git log --grep='\bmv\b'
