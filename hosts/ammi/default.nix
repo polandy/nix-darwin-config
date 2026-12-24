@@ -70,6 +70,8 @@
     containers.enable = true;
     fanind = {
       enable = true;
+      # Unique per worker host, fanind checks it; the default 7421 belongs to another host.
+      tunnelPort = 7422;
       publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwJDJP8LY5gUAh9QW438i8Gwfbk4D0CHTmKdY2Pl/+g fanind-worker-hosts";
     };
   };

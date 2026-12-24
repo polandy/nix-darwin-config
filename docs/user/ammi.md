@@ -198,7 +198,7 @@ Off: `my.workerHost.enable = false` in `hosts/ammi/default.nix`, then `just swit
 
 ### Workers from fanind
 
-[fanind](https://github.com/polandy/fanin) runs on another host and starts Claude workers here over SSH, in the account `worker` (`my.workerHost.fanind`): no administrator, no sudo, no access to `andy`'s home. Its key runs commands and opens one reverse tunnel to `127.0.0.1:7421`, only from the addresses in a file on ammi; without that file it does not work. No terminal, no other forwarding. The account has the toolchains, limits and Claude Code settings of `andy`, but no key, no `gh` login and **no Docker**: the Docker VM is `andy`'s and mounts `andy`'s `~/dev` writable, so its socket would open that directory.
+[fanind](https://github.com/polandy/fanin) runs on another host and starts Claude workers here over SSH, in the account `worker` (`my.workerHost.fanind`): no administrator, no sudo, no access to `andy`'s home. Its key runs commands and opens one reverse tunnel to `127.0.0.1:7422` (`tunnelPort` in `hosts/ammi/default.nix`; unique per worker host, fanind refuses a duplicate), only from the addresses in a file on ammi; without that file it does not work. No terminal, no other forwarding. The account has the toolchains, limits and Claude Code settings of `andy`, but no key, no `gh` login and **no Docker**: the Docker VM is `andy`'s and mounts `andy`'s `~/dev` writable, so its socket would open that directory.
 
 Every local account can reach the tunnel's port while it is open; fanind's run token guards what is behind it. The [memory plan](#limits) counts the sessions of both accounts together.
 
@@ -220,7 +220,7 @@ Once, in this order:
    sudo chmod 644 /etc/worker-host/allowed-clients
    ```
 
-4. In the account: `sudo -iu worker`, then `mise install` and `claude auth login`. Log out, and see in a new `sudo -iu worker` whether `claude auth status` still says logged in. If not, stop here and leave ammi out of fanind's `hosts.yaml`: its workers could not start. `claude setup-token` makes a token that needs no keychain, but nothing in this configuration hands one to the account yet.
+4. In the account: `sudo -iu worker`, then `mise install` and `claude auth login`. The account needs a login keychain that exists before the login; a locked one is enough, Claude Code then keeps the login in its own file with mode 0600. Without any keychain the login fails with "Couldn't save your login". Log out, and see in a new `sudo -iu worker` whether `claude auth status` still says logged in. If not, stop here and leave ammi out of fanind's `hosts.yaml`: its workers could not start. `claude setup-token` makes a token that needs no keychain, but nothing in this configuration hands one to the account yet.
 5. The `fanin` binary for macOS on arm64, same version as fanind, as `/Users/worker/.local/bin/fanin`, executable (`fanin_path` in fanind's `hosts.yaml`).
 6. On the control host: fanin's `docs/user/install.md`, "Remote worker hosts".
 
