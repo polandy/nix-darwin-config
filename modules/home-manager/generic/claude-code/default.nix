@@ -4,7 +4,7 @@
 let
   guardBash = pkgs.writeShellApplication {
     name = "claude-guard-bash";
-    runtimeInputs = [ pkgs.jq pkgs.gnugrep ];
+    runtimeInputs = [ pkgs.coreutils pkgs.findutils pkgs.jq pkgs.gnugrep ];
     text = builtins.readFile ./guard-bash.sh;
   };
 in
@@ -12,7 +12,11 @@ in
   options.my.claudeCode.askBeforeChanges = lib.mkOption {
     type = lib.types.bool;
     default = true;
-    description = "Ask before file edits, git commit and git push; rm and mv are always asked.";
+    description = ''
+      Ask before file edits, git commit, git push and every rm and mv. When
+      false, the guard hook alone decides about rm and mv: it asks unless every
+      path is below ~/dev/worktrees.
+    '';
   };
 
   # enable, package and mutableSettings come from ../claude-global.nix.
@@ -34,7 +38,7 @@ in
           "Write"
           "Bash(git commit:*)"
           "Bash(git push:*)"
-        ] ++ [
+          # An ask rule wins over the hook's "allow".
           "Bash(rm:*)"
           "Bash(mv:*)"
         ];
@@ -74,6 +78,8 @@ in
         hooks = [{
           type = "command";
           command = "${guardBash}/bin/claude-guard-bash";
+          # A hook that cannot start or times out would let the command through.
+          onFailure = "block";
         }];
       }];
     };

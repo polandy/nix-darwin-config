@@ -1,4 +1,5 @@
-# <want><TAB><command>; \n in a command is a newline.
+# <want><TAB><command>; \n in a command is a newline, @H@ the home directory. The cwd is ~/dev/worktrees/repo.
+# deny: blocked; ask: prompts; allow: skips the prompt; none: no decision, the permission rules go on.
 # Force pushes
 deny	git push --force
 deny	git push --force origin x
@@ -38,21 +39,21 @@ deny	git reset --hard HEAD~1
 deny	git -C /tmp/repo reset --hard
 deny	git clean -fd
 # Ordinary pushes and mentions
-allow	git push
-allow	git push -u origin fix/x
-allow	git push -nu origin x
-allow	git -C /tmp/repo push -u origin x
-allow	git -c push.default=current push origin x
-allow	git push origin my-f
-allow	git push origin fix-force
-allow	git push origin feat/-f-flag
-allow	git push -u origin fix/force-push--force
-allow	git push --follow-tags
-allow	git commit -m "deny --force and -f pushes"
-allow	git commit -m "deny -fu and +ref" && git push origin x
-allow	git -C /tmp/repo commit -m "push -f is denied"
-allow	git push origin x && rm -f /tmp/x
-allow	git stash push -m x
+none	git push
+none	git push -u origin fix/x
+none	git push -nu origin x
+none	git -C /tmp/repo push -u origin x
+none	git -c push.default=current push origin x
+none	git push origin my-f
+none	git push origin fix-force
+none	git push origin feat/-f-flag
+none	git push -u origin fix/force-push--force
+none	git push --follow-tags
+none	git commit -m "deny --force and -f pushes"
+none	git commit -m "deny -fu and +ref" && git push origin x
+none	git -C /tmp/repo commit -m "push -f is denied"
+ask	git push origin x && rm -f /tmp/x
+none	git stash push -m x
 # Shell writes to Claude Code settings
 deny	echo '{}' > .claude/settings.json
 deny	echo '{}' >> /tmp/repo/.claude/settings.local.json
@@ -61,7 +62,561 @@ deny	cp /tmp/x .claude/settings.json
 deny	cd /tmp && mv x repo/.claude/settings.local.json
 deny	echo '{}' | tee .claude/settings.local.json
 deny	ln -sf /tmp/x .claude/settings.json
-allow	cat .claude/settings.json
-allow	jq . .claude/settings.json > /tmp/out.json
-allow	cp /tmp/x .claude/skills/x.md
-allow	git add .claude/settings.json
+none	cat .claude/settings.json
+none	jq . .claude/settings.json > /tmp/out.json
+none	cp /tmp/x .claude/skills/x.md
+none	git add .claude/settings.json
+# rm and mv: every path strictly below ~/dev/worktrees
+allow	rm @H@/dev/worktrees/repo/f
+allow	rm ~/dev/worktrees/repo/f
+allow	rm f
+allow	rm ./sub/../f
+allow	rm f sub/g ~/dev/worktrees/other/h
+allow	rm -r sub
+allow	rm -r ~/dev/worktrees/other
+allow	rm -f f
+allow	rm -- -f
+allow	rm -v f 2>/dev/null
+allow	rm "a b/f" 'a b/g' a\ b/h
+allow	rm "@H@/dev/worktrees/repo/a b/f"
+allow	rm "~/f"
+allow	rm inlink/f
+allow	mv f sub/g
+allow	mv f sub/g ~/dev/worktrees/other/
+allow	mv -n -- f g
+allow	rm f; rm g && rm h || rm i\nrm j
+allow	rm f && mv g h
+allow	rm \\n  f
+# Something else besides rm and mv: no decision, the rest is judged as before
+none	rm -r sub && npm run build
+none	mkdir -p new && mv f new/
+none	cd sub && rm ~/dev/worktrees/repo/f
+none	git status 2>&1 && rm f
+# Outside, or across the border
+ask	rm /etc/hosts
+ask	rm @H@/f
+ask	rm ~/f
+ask	rm f /etc/hosts
+ask	rm /etc/hosts f
+ask	mv f ~/f
+ask	mv ~/f f
+ask	mv f g ~/dev/other/
+ask	rm ../../f
+ask	rm sub/../../../f
+ask	rm ~/dev/worktrees/../f
+ask	rm outlink/f
+ask	rm -r outlink/
+ask	rm outlink
+ask	mv f outlink
+ask	rm outlink/../f
+ask	rm -r ~/dev/worktrees
+ask	rm -r ~/dev/worktrees/
+ask	rm -r ~/dev/worktrees/.
+ask	rm -r ..
+ask	rm -r ~/dev/worktrees-old
+ask	rm ~/dev/worktrees-old/f
+ask	rm ~/dev/inlink-from-outside
+ask	rm "~/../../../f"
+ask	rm "/etc/a b"
+ask	rm '/etc/a b'
+ask	rm /etc/a\ b
+ask	rm -- /etc/hosts
+ask	rm -- f /etc/hosts
+ask	rm \\n  /etc/hosts
+# Not resolvable for certain
+ask	rm $X
+ask	rm "$X/f"
+ask	rm "$HOME/dev/worktrees/repo/f"
+ask	rm $(cat list)
+ask	rm "$(cat list)"
+ask	rm `cat list`
+ask	rm $'f'
+ask	rm *
+ask	rm sub/*.log
+ask	rm f?
+ask	rm [ab]
+ask	rm {f,/etc/hosts}
+ask	rm ~root/f
+ask	rm ~
+ask	rm =ls
+ask	rm ""
+ask	rm "a\nb"
+ask	rm "f
+ask	rm
+ask	mv f
+ask	rm f -v
+ask	rm --recursive sub
+ask	rm f >/etc/x
+ask	rm f & ls
+ask	(rm f)
+ask	{ rm f; }
+ask	rm f # comment
+ask	HOME=/ rm ~/dev/worktrees/f
+ask	mv -t /tmp f
+ask	mv -t sub f
+ask	mv --target-directory=/tmp f
+# An earlier command changes where a path leads
+ask	cd /etc && rm hosts
+ask	cd sub; rm f
+ask	cd /etc\nrm hosts
+ask	pushd /etc && rm hosts
+ask	ln -s /etc l && rm l/hosts
+ask	mv outlink l && rm l/f
+ask	HOME=/; rm ~/dev/worktrees/f
+ask	npm test && rm f
+ask	echo ${HOME:=/} && rm ~/dev/worktrees/f
+ask	echo "${HOME:=/}" && rm ~/dev/worktrees/f
+# Separators
+ask	ls; rm /etc/hosts
+ask	ls;rm /etc/hosts
+ask	ls\nrm /etc/hosts
+ask	ls && rm /etc/hosts
+ask	ls || rm /etc/hosts
+ask	ls | rm /etc/hosts
+ask	ls |\nrm f
+ask	ls & rm /etc/hosts
+ask	rm f; rm /etc/hosts
+ask	rm f\nmv f /tmp
+ask	rm f || mv f /tmp
+# Other ways to run them
+ask	find . -exec rm {} \;
+ask	find . -exec rm {} +
+ask	find . -execdir /bin/rm {} +
+ask	find . -name x -delete
+ask	find . "-delete"
+ask	ls | xargs rm
+ask	ls | xargs -I {} sh -c 'rm {}'
+ask	ls | xargs -0 -n1 mv -t /tmp
+ask	/bin/rm f
+ask	/bin/rm /etc/hosts
+ask	command rm /etc/hosts
+ask	\rm /etc/hosts
+ask	r''m /etc/hosts
+ask	"rm" /etc/hosts
+ask	r\\nm /etc/hosts
+ask	env rm /etc/hosts
+ask	env A=b mv f /tmp
+ask	A=b rm /etc/hosts
+ask	nohup rm /etc/hosts
+ask	timeout 5 rm /etc/hosts
+ask	if true; then rm /etc/hosts; fi
+ask	for f in a; do rm /etc/hosts; done
+ask	! rm /etc/hosts
+ask	echo $(rm /etc/hosts)
+ask	echo "$(rm /etc/hosts)"
+ask	echo "`rm /etc/hosts`"
+ask	cat <(rm /etc/hosts)
+ask	trap 'rm /etc/hosts' EXIT
+ask	alias x='rm /etc/hosts'
+ask	a=rm; $a /etc/hosts
+ask	watch "rm /etc/hosts"
+ask	git submodule foreach rm f
+ask	git -c alias.x='!rm f' x
+ask	docker run -v /:/h img rm /h/f
+ask	echo 'rm /etc/hosts' | tee x
+ask	cat <<EOF >x.sh\nrm f\nEOF
+# Mentions, and the subcommands of other programs
+none	git commit -m "ask before rm and mv"
+none	git add . && git commit -m 'drop rm' && git push origin x
+none	gh pr create --title "rm guard" --body 'rm and mv ask'
+none	grep -rn rm .
+none	echo "rm is asked"
+none	git rm f
+none	git -C sub mv f g
+none	docker rm c
+none	docker volume rm v
+none	docker run --rm img
+none	cat docs/rm.md rm-guard.txt
+none	npm run format
+none	find . -name '*.go'
+# Still blocked inside, too
+deny	rm -rf sub
+deny	rm -r -f sub
+deny	rm -fr sub
+deny	rm -Rf ~/dev/worktrees/repo/sub
+deny	rm --recursive --force sub
+deny	ls && rm -rf sub
+# Both flags, whatever stands between them and however rm is spelled
+deny	rm -r 2>&1 -f sub
+deny	rm -f 2>&1 -r sub
+deny	rm -r 2>&1 -f ~/dev/worktrees/other
+deny	rm -r "a&b" -f sub
+deny	rm -r "-f" sub
+deny	rm -r -\f sub
+deny	rm -r 2>&1 --force sub
+deny	rm $X; rm -r 2>&1 -f sub
+deny	rm -r $(cat list) -f sub
+deny	rm -r "$(cat list)" -f sub
+deny	(rm -r 2>&1 -f sub)
+deny	rm>/dev/null -r -f sub
+deny	RM -rf sub
+deny	timeout 5 rm -rf sub
+deny	/bin/rm -r 2>&1 -f sub
+none	git rm -r -f sub
+none	git commit -m "rm -r and -f"
+ask	rm -r sub & ls -f
+# .claude and .git, in any spelling
+ask	mv settings.json .claude/
+ask	mv newdir .claude
+ask	mv x .claude/./settings.json
+ask	mv x .claude//settings.json
+ask	mv x .CLAUDE/settings.json
+ask	mv x .cla""ude/f
+ask	mv x '.claude'/f
+ask	mv .claude x
+ask	mv x ~/dev/worktrees/other/.claude/f
+ask	mv x conflink/f
+ask	rm conflink/f
+ask	rm .claude/settings.json
+ask	rm -r .claude
+ask	rm -r .claude/
+ask	rm .git
+ask	rm -r .git/hooks
+ask	mv f .git/hooks/pre-commit
+ask	mv f .GIT/config
+ask	ls && rm .claude/f
+allow	rm .gitignore .claude.md
+allow	mv f .github/f
+# A directory with a .claude somewhere in it
+ask	mv conf other
+ask	rm -r conf
+ask	mv f conf sub/
+ask	rm -r deep
+ask	mkdir -p new/.claude && mv new other
+allow	mv f conf/
+allow	rm conf/f
+# Blocked paths, taken apart by quotes
+deny	mv .en""v x
+deny	mv x .e'n'v
+deny	mv x .ss\h/f
+deny	mv x .claude/settings"".json
+deny	mv x 2>&1 .claude/settings.json
+deny	mv "a&b" .claude/settings.json
+deny	rm f; cp x .claude/settings"".json
+# The working directory and its parents
+ask	rm -r .
+ask	rm -r ./
+ask	rm -r sub/..
+ask	rm -r ../repo
+ask	rm -r ~/dev/worktrees/repo
+ask	rm -r uplink
+ask	mv . ../other
+ask	mv sub/f .
+# In any case
+ask	RM /etc/hosts
+ask	RM f
+ask	/bin/RM /etc/hosts
+ask	MV f /tmp
+ask	ls | xargs Rm
+# Searches that start a program
+ask	rg --pre rm x .
+ask	rg --pre=rm x .
+ask	rg --hostname-bin rm x .
+ask	git grep --open-files-in-pager=rm x
+ask	git grep --open-files-in-pager rm x
+ask	git grep -O rm x
+ask	git grep -Orm x
+ask	git grep -nOrm x
+ask	rg --pre ./x y && rm f
+none	rg -n rm .
+none	git grep -n rm
+# Quotes nested in "${...}" (second review)
+ask	echo "${a:-"don't"}"; rm /etc/hosts; echo "${b:-"can't"}"
+ask	echo "${a:-"don't"}"; mv /etc/hosts /tmp/x; echo "${b:-"can't"}"
+deny	echo "${a:-"don't"}"; rm -r 2>&1 -f ~/x; echo "${b:-"can't"}"
+ask	echo "${x:-"'"}"; rm /etc/hosts # '
+ask	git commit -m "${x:-"'"}"; rm -r ~/dev # '
+ask	echo "${x#'"'}"; rm /etc/hosts # '
+# Only a plain ${name} or ${name:-word} is read; every other expansion asks
+none	git commit -m "${x} drops rm"
+none	git commit -m "${x:-a.b} drops rm"
+none	echo ${x} rm
+ask	echo "${x:-${y:-"'"}}"; rm /etc/hosts # '
+ask	echo "${x:-${y}}" rm
+ask	echo ${x#"'"} rm
+ask	echo ${x:-\'} rm
+ask	echo "${x:-\"}" rm
+ask	echo "${(q)x}" rm
+ask	echo "${x" rm
+ask	echo "${x:-`ls`}" rm
+# $'...' and $"..."
+ask	echo $'a\'b' rm
+ask	echo $'\''; rm /etc/hosts # '
+ask	echo a$'\''; rm /etc/hosts # '
+ask	echo $"a" rm
+ask	echo $"${x:-"'"}"; rm /etc/hosts # '
+ask	r$'m' /etc/hosts
+ask	r$"m" /etc/hosts
+ask	r$''m /etc/hosts
+none	echo "$'a rm"
+# Heredocs and here-strings
+ask	cat <<'EOF'\nit's rm\nEOF
+ask	cat <<EOF; rm /etc/hosts\n'\nEOF
+ask	cat <<-EOF\nrm\nEOF
+ask	cat <<<rm
+ask	echo a <<<"'" rm
+ask	git commit -F - <<'EOF'\ndrop rm\nEOF
+none	echo "a << b" rm
+# Backticks
+ask	echo `echo "'"`; rm /etc/hosts # '
+ask	echo "`echo "'"`"; rm /etc/hosts # '
+ask	echo "`echo \"'\"`"; rm /etc/hosts # '
+none	git commit -m 'drop `rm`'
+none	git commit -m "drop \`rm\`"
+# Arithmetic
+ask	echo $((1 + 1)) rm
+ask	echo "$((1 + 1))" rm
+ask	echo "$(("1"))"; rm /etc/hosts
+ask	echo $[1 + 1] rm
+ask	echo "$[1 + 1]" rm
+ask	echo "$["1"]" rm
+ask	((x = 1 << 2)); rm f
+# Comments
+ask	echo a # don't\nrm /etc/hosts # don't
+ask	# don't\nrm /etc/hosts # don't
+ask	echo a;# don't\nrm /etc/hosts # don't
+ask	echo a ># '\nrm /etc/hosts # '
+ask	echo a >&# '\nrm /etc/hosts # '
+none	echo a#b rm
+none	echo "# rm"
+# Line continuations: read between words, not inside one
+none	echo a \\n  rm
+none	git commit -m "a \\nrm"
+ask	echo a\\nb rm
+ask	echo "$\\n(rm /etc/hosts)"
+ask	echo $\\n(rm /etc/hosts)
+ask	echo $\\n'\''; rm /etc/hosts # '
+ask	echo "$\\n{x:-"'"}"; rm /etc/hosts # '
+ask	cat <\\n<EOF\n'\nEOF\nrm /etc/hosts # '
+ask	r\\nm /etc/hosts
+# Unbalanced quotes, and nothing behind a backslash
+ask	echo rm "a
+ask	echo rm 'a
+ask	echo "a" rm 'b"
+ask	rm f\
+ask	echo rm \
+# A command under another name
+ask	function echo { "$@"; }; echo rm /etc/hosts
+ask	alias echo=command\necho rm /etc/hosts
+# Both flags behind such a construct
+deny	echo "${x:-"a"}"; rm -r 2>&1 -f sub
+deny	echo $'a'; rm -r 2>&1 -f sub
+deny	echo $"a"; rm -r 2>&1 -f sub
+deny	echo "$(ls)"; rm -r 2>&1 -f sub
+deny	echo "$(rm -r 2>&1 -f sub)"
+deny	echo `rm -r 2>&1 -f sub`
+deny	echo $((1)); rm -r 2>&1 -f sub
+deny	echo $[1]; rm -r 2>&1 -f sub
+deny	cat <<EOF\na\nEOF\nrm -r 2>&1 -f sub
+deny	ls # a\nrm -r 2>&1 -f sub
+deny	echo a\\nb; rm -r 2>&1 \\n  -f sub
+deny	rm -r "${x:-"a"}" -f sub
+deny	rm -r $'a' -f sub
+ask	echo "${x:-"a"}"; rm -r "2>&1;" -f sub
+# zsh ends a block at "}", also without a ";" before it (third review)
+ask	{ ls; echo a } always { rm /etc/hosts }
+ask	{ ls; echo a} always { rm /etc/hosts }
+ask	{ ls; echo a}always{ rm /etc/hosts }
+ask	{ ls; echo "a" } always { rm /etc/hosts }
+ask	{ ls; echo a; } always { rm /etc/hosts; }
+ask	{\necho start } always { rm -r ~/x }
+ask	{ ls; git add a } always { rm -r ~/dev }
+ask	{\nls\ngit commit -m a } always { rm -r ~/x }
+ask	{ ls; grep a b } always { rm /etc/hosts }
+ask	{ ls; gh pr view 1 } always { rm /etc/hosts }
+ask	{ ls; printf a } always { mv /etc/hosts /tmp/x; echo rm }
+ask	{ ls; echo a } always { mv /etc/hosts /tmp/rm }
+ask	{ cd /; echo rm } always { rm x }
+ask	if [[ ! -n a ]] { ls; echo a } else { rm /etc/hosts }
+ask	if [[ ! -n a ]] { ls; echo a } elif [[ -n a ]] { rm /etc/hosts }
+ask	if [[ -n a ]] { ls; echo a } rm /etc/hosts
+ask	if false { ls\necho a } elif true { rm /etc/hosts }
+ask	while true { ls; echo a } always { rm x }
+ask	until true { ls; echo a } rm /etc/hosts
+ask	repeat 1 { ls; echo a } rm x
+ask	for i in a; { ls; echo a } rm x
+ask	{ ls; echo a } rm /etc/hosts
+ask	{ ls; echo ${x} } always { rm /etc/hosts }
+ask	{ ls; echo ${x}} always { rm /etc/hosts }
+ask	{ ls; echo a >f } always { rm /etc/hosts }
+deny	{ ls; echo a } always { rm -r 2>&1 -f ~/x }
+deny	{ ls; echo a } always { rm -r 2>&1 --force ~/x }
+deny	{ ls; echo a } always { rm -r &>/dev/null -f ~/x }
+deny	{ ls; echo a } always { ls; if true; then rm -r 2>&1 -f ~/x; fi }
+deny	if [[ -n a ]] { ls; echo a } rm -r 2>&1 -f ~/x
+deny	{ ls; echo a }; { ls; echo b } rm -r 2>&1 -f ~/x
+deny	{ ls; echo a } always { rm -rf ~/x }
+deny	rm -r 2>&1 {a,b} -f
+ask	{ ls; echo a } always { rm -r 2>&1 $x ~/x }
+none	echo "a } rm"
+none	git commit -m 'close the } before rm'
+none	echo a \} rm
+none	echo ${x}y rm
+# Other short forms and command starts of zsh and bash
+ask	if [[ -n a ]] rm /etc/hosts
+ask	if true; then echo a; else rm /etc/hosts; fi
+ask	for i in a; rm /etc/hosts
+ask	for i (a) rm /etc/hosts
+ask	foreach i (a); rm /etc/hosts; end
+ask	for ((i = 0; i < 1; i++)) rm /etc/hosts
+ask	while rm /etc/hosts; do break; done
+ask	until rm /etc/hosts; do break; done
+ask	repeat 1 rm /etc/hosts
+ask	repeat 1; do rm /etc/hosts; done
+ask	select i in a; rm /etc/hosts
+ask	case a in a) rm /etc/hosts;; esac
+ask	case a in (a) echo b;| *) rm /etc/hosts;; esac
+ask	case a { a) echo b;& b) rm /etc/hosts }
+ask	() { rm /etc/hosts }
+ask	() { "$@" } rm /etc/hosts
+ask	function { rm /etc/hosts }
+ask	function { "$@" } rm /etc/hosts
+ask	{rm /etc/hosts}
+ask	{ echo a\n} rm /etc/hosts
+ask	coproc rm /etc/hosts
+ask	nocorrect rm /etc/hosts
+ask	- rm /etc/hosts
+ask	=rm /etc/hosts
+ask	echo =(rm /etc/hosts)
+ask	echo a > >(rm /etc/hosts)
+ask	echo *(e:'rm /etc/hosts':)
+ask	>f rm /etc/hosts
+ask	2>&1 rm /etc/hosts
+ask	&>f rm /etc/hosts
+ask	echo a |& rm /etc/hosts
+ask	echo a &! rm /etc/hosts
+ask	echo a &| rm /etc/hosts
+ask	echo a >&2|rm /etc/hosts
+ask	echo a >|f|rm /etc/hosts
+ask	echo a >>|f;rm /etc/hosts
+ask	echo a &>f&rm /etc/hosts
+ask	alias -g X='; rm /etc/hosts'\necho a X
+ask	alias -g X=';'\necho a X rm /etc/hosts
+# A command under another name, wherever the definition stands
+ask	{ function echo { "$@"; }; }; echo rm /etc/hosts
+ask	if true; then function echo { "$@"; }; fi; echo rm /etc/hosts
+ask	noglob function echo { "$@"; }; echo rm /etc/hosts
+ask	time { function grep { "$@"; }; }; grep rm /etc/hosts
+ask	if true; then alias echo=command; fi\necho rm /etc/hosts
+ask	builtin alias echo=command\necho rm /etc/hosts
+ask	A=b \alias echo=command\necho rm /etc/hosts
+ask	>f alias echo=command\necho rm /etc/hosts
+ask	hash echo=/usr/bin/env; echo rm /etc/hosts
+ask	hash -p /usr/bin/env echo; echo rm /etc/hosts
+ask	aliases[echo]=command\necho rm /etc/hosts
+ask	functions[echo]='"$@"'; echo rm /etc/hosts
+ask	BASH_CMDS[echo]=/usr/bin/env; echo rm /etc/hosts
+none	grep -rn function . | grep rm
+none	rg alias src && git commit -m "rm alias"
+none	git grep hash && echo rm
+# The mention check knows the harmless forms; every other rm or mv goes to the parser (fourth review)
+# A closed descriptor ends at "-", the command can follow at once
+ask	>&-rm /etc/hosts
+ask	<&-rm /etc/hosts
+ask	2>&-rm /etc/hosts
+ask	ls; >&-rm /etc/hosts
+ask	ls; <&-rm /etc/hosts
+ask	>&-mv /etc/hosts /tmp/x
+ask	2>&-mv f ~/f
+ask	>&-"rm" /etc/hosts
+ask	>&-r\m /etc/hosts
+ask	>&-<&-rm /etc/hosts
+ask	>&1rm /etc/hosts
+ask	>&1-rm /etc/hosts
+ask	rm f >&2.x
+ask	>&-RM f
+deny	2>&-rm -rf ~/x
+deny	>&-rm -r -f ~/x
+deny	ls && 2>&-rm -rf ~/x
+deny	echo "$(ls)"; >&-rm -r -f ~/x
+none	git commit -m "read >&-rm as a command"
+# An expansion that may be empty, joined to the name
+ask	"$x"rm /etc/hosts
+ask	""$x""rm /etc/hosts
+ask	$x"rm" /etc/hosts
+ask	$x\rm /etc/hosts
+ask	$x'rm' /etc/hosts
+ask	$x''r"m" /etc/hosts
+ask	$1rm /etc/hosts
+ask	$10rm /etc/hosts
+ask	$!rm /etc/hosts
+ask	$@rm /etc/hosts
+ask	$x[1]rm /etc/hosts
+ask	$x:trm /etc/hosts
+ask	"$x:t"rm /etc/hosts
+ask	"$x"/bin/rm /etc/hosts
+ask	${x-rm} /etc/hosts
+ask	${x:-rm} /etc/hosts
+ask	"${x-rm}" /etc/hosts
+ask	rm$x /etc/hosts
+ask	"$x"mv /etc/hosts /tmp/x
+ask	$x"mv" /etc/hosts /tmp/x
+ask	$x\mv /etc/hosts /tmp/x
+ask	$x'mv' /etc/hosts /tmp/x
+ask	$1mv /etc/hosts /tmp/x
+ask	nohup "$x"rm /etc/hosts
+deny	"$x"rm -rf ~/x
+deny	$x"rm" -r -f ~/x
+deny	$x\rm -rf ~/x
+deny	$1rm -rf ~/x
+deny	$x'rm' -r --force ~/x
+none	echo "$x"rm
+none	git commit -m "$1rm"
+# env -S splits its argument into a command
+ask	env -S"rm /etc/hosts"
+ask	env "-Srm /etc/hosts"
+ask	env -S "rm /etc/hosts"
+ask	env -S 'rm /etc/hosts'
+ask	env -Srm\ /etc/hosts
+ask	env -vS"rm /etc/hosts"
+ask	env -vSrm\ /etc/hosts
+ask	env -vS "rm /etc/hosts"
+ask	env -iS'A=b rm /etc/hosts'
+ask	env '-SA=b\_rm\_/etc/hosts'
+ask	env --split-string="rm /etc/hosts"
+ask	env --split-string 'rm /etc/hosts'
+ask	/usr/bin/env -Srm\ /etc/hosts
+ask	env -S"mv /etc/hosts /tmp/x"
+ask	env "-Smv /etc/hosts /tmp/x"
+ask	env -vSmv\ /etc/hosts\ /tmp/x
+deny	env -S"rm -rf ~/x"
+deny	env "-Srm -r -f /x"
+deny	env -vSrm\ -rf\ /x
+deny	env -S 'rm -r' -f /x
+deny	env --split-string='rm -rf /x'
+# Names glued to other options, and behind an escape
+ask	script -qcrm /dev/null
+ask	watch $'ls\nrm /etc/hosts'
+ask	watch '"$x"rm /etc/hosts'
+ask	watch '>&-rm /etc/hosts'
+ask	watch 'r"m" /etc/hosts'
+# A pipe behind a compound command reads what is printed in it
+ask	if true\nthen\necho rm /etc/hosts\nfi | xargs env
+ask	for i in a\ndo\necho rm /etc/hosts\ndone | xargs env
+ask	while true\ndo\necho mv /etc/hosts /tmp/x\nbreak\ndone | xargs env
+ask	until false\ndo\nprintf "rm /etc/hosts"\nbreak\ndone |& xargs env
+ask	for i in a\ndo\nif true\nthen\necho rm /etc/hosts\nfi\ndone 2>&1 | xargs env
+none	if true\nthen\necho rm\nfi
+none	for i in a\ndo\ngrep rm f\ndone | sort
+# printf -v assigns
+ask	printf -v x rm; $x /etc/hosts
+ask	printf -v x "rm /etc/hosts"\n$x
+ask	printf -v 'functions[echo]' '"$@"'; echo rm /etc/hosts
+none	printf '%s' "rm asks"
+# Longer words, variable names, options and file names that contain the letters
+none	npm run confirm && npm run alarm
+none	make format platform terminal
+none	echo $form "$platform" ${alarm} ${x:-form}; ls
+none	cat "$dir/alarm" "$x-platform" ${x}-platform
+none	find . -perm 644 -name '*.form'
+none	openssl x509 -inform DER -outform PEM -in a
+none	terraform apply --confirm --platform=arm
+none	docker run --rm -it img sh
+none	docker run "--rm" img $(pwd)
+none	ls $(git rev-parse --show-toplevel)/rm.md
+none	echo "$(date)" alarm confirm rmdir mvn
+none	python3 -m platform > out.rm
+none	cat x.mv pre-rm $(ls)
+none	rmdir sub && mvn -q test
+none	sed -n 's/form/norm/p' f
+none	git log --grep='\bmv\b'
