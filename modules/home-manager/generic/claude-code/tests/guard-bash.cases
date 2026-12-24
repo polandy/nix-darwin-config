@@ -413,3 +413,99 @@ deny	echo a\\nb; rm -r 2>&1 \\n  -f sub
 deny	rm -r "${x:-"a"}" -f sub
 deny	rm -r $'a' -f sub
 ask	echo "${x:-"a"}"; rm -r "2>&1;" -f sub
+# zsh ends a block at "}", also without a ";" before it (third review)
+ask	{ ls; echo a } always { rm /etc/hosts }
+ask	{ ls; echo a} always { rm /etc/hosts }
+ask	{ ls; echo a}always{ rm /etc/hosts }
+ask	{ ls; echo "a" } always { rm /etc/hosts }
+ask	{ ls; echo a; } always { rm /etc/hosts; }
+ask	{\necho start } always { rm -r ~/x }
+ask	{ ls; git add a } always { rm -r ~/dev }
+ask	{\nls\ngit commit -m a } always { rm -r ~/x }
+ask	{ ls; grep a b } always { rm /etc/hosts }
+ask	{ ls; gh pr view 1 } always { rm /etc/hosts }
+ask	{ ls; printf a } always { mv /etc/hosts /tmp/x; echo rm }
+ask	{ ls; echo a } always { mv /etc/hosts /tmp/rm }
+ask	{ cd /; echo rm } always { rm x }
+ask	if [[ ! -n a ]] { ls; echo a } else { rm /etc/hosts }
+ask	if [[ ! -n a ]] { ls; echo a } elif [[ -n a ]] { rm /etc/hosts }
+ask	if [[ -n a ]] { ls; echo a } rm /etc/hosts
+ask	if false { ls\necho a } elif true { rm /etc/hosts }
+ask	while true { ls; echo a } always { rm x }
+ask	until true { ls; echo a } rm /etc/hosts
+ask	repeat 1 { ls; echo a } rm x
+ask	for i in a; { ls; echo a } rm x
+ask	{ ls; echo a } rm /etc/hosts
+ask	{ ls; echo ${x} } always { rm /etc/hosts }
+ask	{ ls; echo ${x}} always { rm /etc/hosts }
+ask	{ ls; echo a >f } always { rm /etc/hosts }
+deny	{ ls; echo a } always { rm -r 2>&1 -f ~/x }
+deny	{ ls; echo a } always { rm -r 2>&1 --force ~/x }
+deny	{ ls; echo a } always { rm -r &>/dev/null -f ~/x }
+deny	{ ls; echo a } always { ls; if true; then rm -r 2>&1 -f ~/x; fi }
+deny	if [[ -n a ]] { ls; echo a } rm -r 2>&1 -f ~/x
+deny	{ ls; echo a }; { ls; echo b } rm -r 2>&1 -f ~/x
+deny	{ ls; echo a } always { rm -rf ~/x }
+deny	rm -r 2>&1 {a,b} -f
+ask	{ ls; echo a } always { rm -r 2>&1 $x ~/x }
+none	echo "a } rm"
+none	git commit -m 'close the } before rm'
+none	echo a \} rm
+none	echo ${x}y rm
+# Other short forms and command starts of zsh and bash
+ask	if [[ -n a ]] rm /etc/hosts
+ask	if true; then echo a; else rm /etc/hosts; fi
+ask	for i in a; rm /etc/hosts
+ask	for i (a) rm /etc/hosts
+ask	foreach i (a); rm /etc/hosts; end
+ask	for ((i = 0; i < 1; i++)) rm /etc/hosts
+ask	while rm /etc/hosts; do break; done
+ask	until rm /etc/hosts; do break; done
+ask	repeat 1 rm /etc/hosts
+ask	repeat 1; do rm /etc/hosts; done
+ask	select i in a; rm /etc/hosts
+ask	case a in a) rm /etc/hosts;; esac
+ask	case a in (a) echo b;| *) rm /etc/hosts;; esac
+ask	case a { a) echo b;& b) rm /etc/hosts }
+ask	() { rm /etc/hosts }
+ask	() { "$@" } rm /etc/hosts
+ask	function { rm /etc/hosts }
+ask	function { "$@" } rm /etc/hosts
+ask	{rm /etc/hosts}
+ask	{ echo a\n} rm /etc/hosts
+ask	coproc rm /etc/hosts
+ask	nocorrect rm /etc/hosts
+ask	- rm /etc/hosts
+ask	=rm /etc/hosts
+ask	echo =(rm /etc/hosts)
+ask	echo a > >(rm /etc/hosts)
+ask	echo *(e:'rm /etc/hosts':)
+ask	>f rm /etc/hosts
+ask	2>&1 rm /etc/hosts
+ask	&>f rm /etc/hosts
+ask	echo a |& rm /etc/hosts
+ask	echo a &! rm /etc/hosts
+ask	echo a &| rm /etc/hosts
+ask	echo a >&2|rm /etc/hosts
+ask	echo a >|f|rm /etc/hosts
+ask	echo a >>|f;rm /etc/hosts
+ask	echo a &>f&rm /etc/hosts
+ask	alias -g X='; rm /etc/hosts'\necho a X
+ask	alias -g X=';'\necho a X rm /etc/hosts
+# A command under another name, wherever the definition stands
+ask	{ function echo { "$@"; }; }; echo rm /etc/hosts
+ask	if true; then function echo { "$@"; }; fi; echo rm /etc/hosts
+ask	noglob function echo { "$@"; }; echo rm /etc/hosts
+ask	time { function grep { "$@"; }; }; grep rm /etc/hosts
+ask	if true; then alias echo=command; fi\necho rm /etc/hosts
+ask	builtin alias echo=command\necho rm /etc/hosts
+ask	A=b \alias echo=command\necho rm /etc/hosts
+ask	>f alias echo=command\necho rm /etc/hosts
+ask	hash echo=/usr/bin/env; echo rm /etc/hosts
+ask	hash -p /usr/bin/env echo; echo rm /etc/hosts
+ask	aliases[echo]=command\necho rm /etc/hosts
+ask	functions[echo]='"$@"'; echo rm /etc/hosts
+ask	BASH_CMDS[echo]=/usr/bin/env; echo rm /etc/hosts
+none	grep -rn function . | grep rm
+none	rg alias src && git commit -m "rm alias"
+none	git grep hash && echo rm

@@ -187,11 +187,19 @@ stop() { # the parser cannot go on: ask, unless the rest shows an rm with both f
   end_word
   rest=${rest//"$nl"/}
   rest=${rest//>&/}
+  rest=${rest//&>/}
   rest=${rest//$quoting/}
   read -ra more <<<"${rest%%[;&|$'\n']*}" || true
   words+=("${more[@]}")
   if ((${#words[@]})); then check_words; fi
   check_forced "$rest"
+  if [[ $c == "}" ]]; then
+    # The end of a block: what follows is not an argument, but commands of its own.
+    rest=${rest// \} /;}
+    while read -ra words; do
+      if ((${#words[@]})); then check_words; fi
+    done <<<"${rest//[;&|]/$'\n'}"
+  fi
   ask
 }
 
@@ -222,6 +230,17 @@ only_text() { # only_text <separator after it>: in this command, rm and mv are d
     docker) [[ "${words[1]-} ${words[2]-}" =~ ^(rm\ |(compose|container|image|network|volume)\ rm$) ]] ;;
     *) false ;;
   esac
+}
+
+renames() { # defines a function, an alias or another program for a name, also behind `then`, `{` or `noglob`
+  local word
+  case ${words[0]} in
+    echo | printf | grep | rg | git | gh | docker) return 1 ;; # all other words are arguments
+  esac
+  for word in "${words[@]}"; do
+    if [[ $word =~ $renaming ]]; then return 0; fi
+  done
+  return 1
 }
 
 harmless() { # creates no links and no .claude, changes no variables
@@ -256,7 +275,7 @@ end_command() { # end_command <separator after it>
   else
     others=1
     # From here on, a name may stand for another command.
-    if [[ ${words[0]} =~ ^(function|alias)$ ]]; then doubt=1; fi
+    if renames; then doubt=1; fi
     for entry in "${words[@]}"; do
       if mentions "$entry"; then only_text "$1" || doubt=1; fi
     done
@@ -274,6 +293,7 @@ add() { # add <text>
 # Split into commands and words the way bash and zsh do. "No decision" is only right for a command read to its end:
 # stop at every construct that is not fully understood, since a lost quote turns commands into text.
 plain_expansion='^\{[A-Za-z_][A-Za-z0-9_]*(:?[-+=?][A-Za-z0-9_./,:@%+-]*)?\}'
+renaming='^(function|alias|hash)$|^(functions|[gs]?aliases|commands|BASH_ALIASES|BASH_CMDS)\['
 words=() literal=() quoted=()
 word="" started=0 is_literal=1 is_quoted=0 in_double=0
 i=0
@@ -286,6 +306,9 @@ while ((i < ${#raw})); do
     # Quotes and expansions nested in it follow rules of their own.
     [[ ${raw:i} =~ $plain_expansion ]] || stop
     changed=1 # ${x:=y} assigns
+    add "$c${BASH_REMATCH[0]}" && is_literal=0
+    i=$((i + ${#BASH_REMATCH[0]}))
+    continue
   fi
   if [[ $c == "\\" ]]; then
     [[ -n $next ]] || stop
@@ -336,7 +359,8 @@ while ((i < ${#raw})); do
       # A comment, although the word has started.
       [[ ${raw:i:1} != "#" ]] || stop
       ;;
-    "(" | ")") stop ;;
+    # zsh ends a block at "}" even without a separator before it, and a command can follow at once.
+    "(" | ")" | "}") stop ;;
     "'")
       rest=${raw:i}
       part=${rest%%\'*}
