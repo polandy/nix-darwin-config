@@ -235,6 +235,8 @@ ssh -o BatchMode=yes worker@<ammi-ip> 'id -Gn; command -v claude hc git; ls /Use
 ssh -o BatchMode=yes worker@<ammi-ip> claude auth status         # logged in, as a worker gets it
 ```
 
+Homebrew's completion directory belongs to `andy`, so zsh's `compinit` would stop in this account with a question about "insecure directories". There it leaves such directories out silently (`compinit -i`); `andy` still gets the question. For that, `/etc/zshrc` no longer runs `compinit` on ammi: Home Manager's `~/.zshrc` does, in both accounts. An account without one (root) has no zsh completion.
+
 Off for now: `sudo rm /etc/worker-host/allowed-clients` closes the login, `sudo pkill -u worker` ends what runs.
 
 Gone for good: `my.workerHost.fanind.enable = false` in `hosts/ammi/default.nix`, `just switch`, then what a switch never deletes:

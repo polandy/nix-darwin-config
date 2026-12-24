@@ -154,6 +154,14 @@ jobs:
           account=$(conf 110-worker)
           port=$(nix eval '.#darwinConfigurations.ammi.config.my.workerHost.fanind.tunnelPort')
           bash modules/macos/worker-host/tests/sshd.sh "$base" "$keys" "$account" worker "$port"
+      - name: Check zsh completion in fanind's account
+        if: matrix.name == 'ammi'
+        run: |
+          users=.#darwinConfigurations.ammi.config.home-manager.users
+          etc=$(nix build --no-link --print-out-paths '.#darwinConfigurations.ammi.config.environment.etc.zshrc.source')
+          worker=$(nix eval --raw "$users.worker.programs.zsh.completionInit")
+          primary=$(nix eval --raw "$users.andy.programs.zsh.completionInit")
+          bash modules/macos/worker-host/tests/zsh.sh "$etc" "$worker" "$primary"
       - name: Build herdr-core
         if: matrix.name == 'ammi'
         # Evaluation never fetches the pinned release; building checks its hash and the installed version.
