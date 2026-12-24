@@ -152,7 +152,8 @@ jobs:
           base=$(conf 100-nix-darwin)
           keys=$(conf 101-authorized-keys)
           account=$(conf 110-worker)
-          bash modules/macos/worker-host/tests/sshd.sh "$base" "$keys" "$account" worker
+          port=$(nix eval '.#darwinConfigurations.ammi.config.my.workerHost.fanind.tunnelPort')
+          bash modules/macos/worker-host/tests/sshd.sh "$base" "$keys" "$account" worker "$port"
       - name: Build herdr-core
         if: matrix.name == 'ammi'
         # Evaluation never fetches the pinned release; building checks its hash and the installed version.
