@@ -236,3 +236,87 @@ deny	rm -fr sub
 deny	rm -Rf ~/dev/worktrees/repo/sub
 deny	rm --recursive --force sub
 deny	ls && rm -rf sub
+# Both flags, whatever stands between them and however rm is spelled
+deny	rm -r 2>&1 -f sub
+deny	rm -f 2>&1 -r sub
+deny	rm -r 2>&1 -f ~/dev/worktrees/other
+deny	rm -r "a&b" -f sub
+deny	rm -r "-f" sub
+deny	rm -r -\f sub
+deny	rm -r 2>&1 --force sub
+deny	rm $X; rm -r 2>&1 -f sub
+deny	rm -r $(cat list) -f sub
+deny	rm -r "$(cat list)" -f sub
+deny	(rm -r 2>&1 -f sub)
+deny	rm>/dev/null -r -f sub
+deny	RM -rf sub
+deny	timeout 5 rm -rf sub
+deny	/bin/rm -r 2>&1 -f sub
+none	git rm -r -f sub
+none	git commit -m "rm -r and -f"
+ask	rm -r sub & ls -f
+# .claude and .git, in any spelling
+ask	mv settings.json .claude/
+ask	mv newdir .claude
+ask	mv x .claude/./settings.json
+ask	mv x .claude//settings.json
+ask	mv x .CLAUDE/settings.json
+ask	mv x .cla""ude/f
+ask	mv x '.claude'/f
+ask	mv .claude x
+ask	mv x ~/dev/worktrees/other/.claude/f
+ask	mv x conflink/f
+ask	rm conflink/f
+ask	rm .claude/settings.json
+ask	rm -r .claude
+ask	rm -r .claude/
+ask	rm .git
+ask	rm -r .git/hooks
+ask	mv f .git/hooks/pre-commit
+ask	mv f .GIT/config
+ask	ls && rm .claude/f
+allow	rm .gitignore .claude.md
+allow	mv f .github/f
+# A directory with a .claude somewhere in it
+ask	mv conf other
+ask	rm -r conf
+ask	mv f conf sub/
+ask	rm -r deep
+ask	mkdir -p new/.claude && mv new other
+allow	mv f conf/
+allow	rm conf/f
+# Blocked paths, taken apart by quotes
+deny	mv .en""v x
+deny	mv x .e'n'v
+deny	mv x .ss\h/f
+deny	mv x .claude/settings"".json
+deny	mv x 2>&1 .claude/settings.json
+deny	mv "a&b" .claude/settings.json
+deny	rm f; cp x .claude/settings"".json
+# The working directory and its parents
+ask	rm -r .
+ask	rm -r ./
+ask	rm -r sub/..
+ask	rm -r ../repo
+ask	rm -r ~/dev/worktrees/repo
+ask	rm -r uplink
+ask	mv . ../other
+ask	mv sub/f .
+# In any case
+ask	RM /etc/hosts
+ask	RM f
+ask	/bin/RM /etc/hosts
+ask	MV f /tmp
+ask	ls | xargs Rm
+# Searches that start a program
+ask	rg --pre rm x .
+ask	rg --pre=rm x .
+ask	rg --hostname-bin rm x .
+ask	git grep --open-files-in-pager=rm x
+ask	git grep --open-files-in-pager rm x
+ask	git grep -O rm x
+ask	git grep -Orm x
+ask	git grep -nOrm x
+ask	rg --pre ./x y && rm f
+none	rg -n rm .
+none	git grep -n rm

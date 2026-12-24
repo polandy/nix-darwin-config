@@ -50,8 +50,10 @@ git="git([[:space:]]+(-[Cc]|--[a-z-]+)[[:space:]]+${value}|[[:space:]]+-${value}
 check "history rewrite" "${git}(push[^;&|]*[[:space:]][\"']?(--force|-[46dnquv]*f|\+)|reset[[:space:]]+--hard|clean[[:space:]]+-[a-z]*f)"
 # A project's settings can turn this hook off; the Edit deny rules cover only the file tools and commands Claude Code can parse.
 settings='\.claude/settings(\.local)?\.json'
-check "write to Claude Code settings" ">[|]?[[:space:]]*[\"']?[^[:space:];&|]*${settings}|${start}(cp|mv|ln|install|rsync|tee)[[:space:]][^;&|]*${settings}"
-check "secret access" "(\.ssh/|\.aws/|\.gnupg/|\.config/sops/|(^|[[:space:]/\"'=])\.env([[:space:]]|$|\.|[\"'])|\.pem([[:space:]]|$|[\"'])|id_(rsa|ecdsa|ed25519|dsa)([[:space:]]|$|[\"']))"
+settings_write=">[|]?[[:space:]]*[\"']?[^[:space:];&|]*${settings}|${start}(cp|mv|ln|install|rsync|tee)[[:space:]][^;&|]*${settings}"
+check "write to Claude Code settings" "$settings_write"
+secret="(\.ssh/|\.aws/|\.gnupg/|\.config/sops/|(^|[[:space:]/\"'=])\.env([[:space:]]|$|\.|[\"'])|\.pem([[:space:]]|$|[\"'])|id_(rsa|ecdsa|ed25519|dsa)([[:space:]]|$|[\"']))"
+check "secret access" "$secret"
 
 # From here on: rm and mv. No ask rule covers them on a worker host, so what is not proven asks.
 export LC_ALL=C
@@ -64,54 +66,126 @@ ask() { decide ask "guard-bash hook: rm, mv or find -delete, not provably limite
 
 # The word rm or mv (not --rm, rm.md or rm/x), or find's -delete.
 mention='(^|[^A-Za-z0-9_.-])(rm|mv)([^A-Za-z0-9_./-]|$)|(^|[^A-Za-z0-9_-])-delete([^A-Za-z0-9_-]|$)'
-mentions() { [[ $1 =~ $mention ]]; }
+# git grep -O<pager>, also in a group of short flags.
+pager='(^|[[:space:]])-[A-Za-z0-9]*O(rm|mv)([^A-Za-z0-9_./-]|$)'
+# Without case: on a case-insensitive file system RM runs rm.
+mentions() { [[ ${1,,} =~ $mention || $1 =~ $pager ]]; }
 
 quoting=$'["\'\\\\]'
 bare=${raw//"$nl"/}
 bare=${bare//$quoting/}
 if ! mentions "$raw" && ! mentions "$bare"; then exit 0; fi
 
+# The parser's time grows with the square of the length.
+max_length=10000
+((${#raw} <= max_length)) || ask
+
 cwd=$(jq -r '.cwd | strings' <<<"$input")
-[[ $cwd == /* && -n ${HOME:-} ]] || ask
+[[ $cwd == /* && -d $cwd && -n ${HOME:-} ]] || ask
+cwd_real=$(realpath -e -- "$cwd") || ask
 root=$(realpath -e -- "$HOME/dev/worktrees") || ask
 
+doubt=0   # something is not proven: ask at the end, unless a later command is blocked
 moved=0   # a cd came before: relative paths are unknown
 changed=0 # a command came before that may change where a path leads
 others=0  # there is something besides rm and mv
 sep=next  # what precedes the command: pipe or next
 
-inside() { # inside <path>: strictly below the worktrees directory, both the entry itself and what it links to
-  local path=$1 full parent
+protected() { # protected <path>: has a .claude or .git component
+  [[ /${1,,}/ == */.claude/* || /${1,,}/ == */.git/* ]]
+}
+
+holds_cwd() { # holds_cwd <path>: is the working directory or a parent of it, however it is spelled
+  local dir=$cwd_real
+  while [[ -n $dir ]]; do
+    if [[ $1 -ef $dir ]]; then return 0; fi
+    dir=${dir%/*}
+  done
+  return 1
+}
+
+inside() { # inside <path>: strictly below the worktrees directory, both the entry itself and what it links to; sets full
+  local path=$1 entry out resolved
   [[ -n $path && $path != *[[:cntrl:]]* ]] || return 1
   if [[ $path != /* ]]; then
     ((moved == 0)) || return 1
     path=$cwd/$path
   fi
-  full=$(realpath -m -- "$path") || return 1
-  parent=$(dirname -- "$path") && parent=$(realpath -m -- "$parent") || return 1
-  [[ $full == "$root"/?* && $parent/$(basename -- "$path") == "$root"/?* ]]
+  entry=$path
+  while [[ $entry == */ ]]; do entry=${entry%/}; done
+  [[ -n $entry ]] || return 1
+  out=$(realpath -m -- "$path" "${entry%/*}/") || return 1
+  mapfile -t resolved <<<"$out"
+  ((${#resolved[@]} == 2)) || return 1
+  full=${resolved[0]}
+  entry=${resolved[1]}/${entry##*/}
+  [[ $full == "$root"/?* && $entry == "$root"/?* ]] || return 1
+  if protected "$path" || protected "$full" || protected "$entry" || holds_cwd "$full"; then return 1; fi
 }
 
-prove_paths() { # the current command is a plain rm or mv
-  local k word options=1 paths=0
+without_claude() { # without_claude <path>: no directory with a .claude in it; a search that fails or takes too long does not count
+  local found
+  [[ -d $1 ]] || return 0
+  found=$(timeout 5 find "$1" -iname .claude -print -quit) || return 1
+  [[ -z $found ]]
+}
+
+proven() { # the current command is a plain rm or mv, limited to paths below the worktrees directory
+  local k word full options=1 paths=()
   for ((k = 1; k < ${#words[@]}; k++)); do
     word=${words[k]}
     if ((quoted[k] == 0)) && [[ $word == "2>/dev/null" || $word == "2>&1" || $word == ">/dev/null" ]]; then continue; fi
-    ((literal[k])) || ask
+    ((literal[k])) || return 1
     if ((options)) && [[ $word == -* ]]; then
       # BSD tools stop at the first path, GNU tools go on: an option behind a path is ambiguous.
-      ((paths == 0 && quoted[k] == 0)) || ask
+      ((${#paths[@]} == 0 && quoted[k] == 0)) || return 1
       if [[ $word == -- ]]; then
         options=0
       else
-        [[ "${words[0]} $word" =~ ^(rm\ -[dfiIPrRvW]+|mv\ -[finv]+)$ ]] || ask
+        [[ "${words[0]} $word" =~ ^(rm\ -[dfiIPrRvW]+|mv\ -[finv]+)$ ]] || return 1
       fi
       continue
     fi
-    inside "$word" || ask
-    paths=$((paths + 1))
+    inside "$word" || return 1
+    paths+=("$full")
   done
-  if [[ ${words[0]} == mv ]]; then ((paths > 1)) || ask; else ((paths > 0)) || ask; fi
+  if [[ ${words[0]} == mv ]]; then
+    ((${#paths[@]} > 1)) || return 1
+    unset 'paths[-1]' # the destination stays where it is
+  fi
+  ((${#paths[@]})) || return 1
+  for full in "${paths[@]}"; do without_claude "$full" || return 1; done
+}
+
+check_words() { # the blocks above once more, on the words of the current command instead of the raw text
+  local word name rm=0 recursive=0 force=0 text
+  # Quoted separators do not end a command.
+  text=("${words[@]//[;&|$'\n']/_}")
+  if [[ "${text[*]}" =~ $settings_write ]]; then block "write to Claude Code settings"; fi
+  if [[ "${text[*]}" =~ $secret ]]; then block "secret access"; fi
+  for word in "${words[@]}"; do
+    if ((rm)); then
+      if [[ $word == -- ]]; then break; fi
+      if [[ $word =~ ^(-[A-Za-z]*[rR]|--r) ]]; then recursive=1; fi
+      if [[ $word =~ ^(-[A-Za-z]*f|--f) ]]; then force=1; fi
+    else
+      name=${word%%[<>]*}
+      name=${name##*[/\(\`]}
+      if [[ ${name,,} == rm ]]; then rm=1; fi
+    fi
+  done
+  if ((recursive && force)) && ! only_text next; then block "recursive forced delete"; fi
+}
+
+stop() { # the parser cannot go on: ask, unless the rest of this command shows both flags of a forced delete
+  local rest=${raw:i} more
+  end_word
+  rest=${rest//>&/}
+  rest=${rest//$quoting/}
+  read -ra more <<<"${rest%%[;&|$'\n']*}" || true
+  words+=("${more[@]}")
+  if ((${#words[@]})); then check_words; fi
+  ask
 }
 
 git_subcommand() {
@@ -120,21 +194,35 @@ git_subcommand() {
   printf '%s' "${words[k]-}"
 }
 
+runs_program() { # rg and git grep can start a program that an option names
+  local word
+  for word in "${words[@]:1}"; do
+    case ${words[0]} in
+      rg) if [[ $word == --pre* || $word == --hostname-bin* ]]; then return 0; fi ;;
+      git) if [[ $word == --op* || $word =~ ^-[A-Za-z0-9]*O ]]; then return 0; fi ;;
+    esac
+  done
+  return 1
+}
+
 only_text() { # only_text <separator after it>: in this command, rm and mv are data or its own subcommand
   case ${words[0]} in
     echo | printf) [[ $1 != pipe ]] ;;
-    grep | rg) true ;;
-    git) [[ $(git_subcommand) =~ ^(add|commit|diff|grep|log|mv|rm|show|status)$ ]] ;;
+    grep) true ;;
+    rg) ! runs_program ;;
+    git) [[ $(git_subcommand) =~ ^(add|commit|diff|grep|log|mv|rm|show|status)$ ]] && ! runs_program ;;
     gh) [[ ${words[1]-} =~ ^(pr|issue)$ ]] ;;
     docker) [[ "${words[1]-} ${words[2]-}" =~ ^(rm\ |(compose|container|image|network|volume)\ rm$) ]] ;;
     *) false ;;
   esac
 }
 
-harmless() { # creates no links, changes no variables
+harmless() { # creates no links and no .claude, changes no variables
   case ${words[0]} in
     cd) moved=1 ;;
-    "[" | cat | echo | grep | ls | mkdir | pwd | rg | test | true) true ;;
+    "[" | cat | echo | grep | ls | pwd | test | true) true ;;
+    mkdir) [[ "${words[*],,}" != *.claude* ]] ;;
+    rg) ! runs_program ;;
     git) [[ $(git_subcommand) =~ ^(add|commit|diff|log|show|status)$ ]] ;;
     *) false ;;
   esac
@@ -153,16 +241,15 @@ end_command() { # end_command <separator after it>
   local entry
   end_word
   ((${#words[@]})) || return 0
+  check_words
   if [[ ${words[0]} =~ ^(rm|mv)$ ]] && ((quoted[0] == 0)); then
-    [[ $sep != pipe && $1 != pipe ]] || ask
-    ((changed == 0)) || ask
-    prove_paths
+    if [[ $sep == pipe || $1 == pipe ]] || ((doubt || changed)) || ! proven; then doubt=1; fi
     # A moved link leads elsewhere, and so does a path below it.
     [[ ${words[0]} == rm ]] || changed=1
   else
     others=1
     for entry in "${words[@]}"; do
-      if mentions "$entry"; then only_text "$1" || ask; fi
+      if mentions "$entry"; then only_text "$1" || doubt=1; fi
     done
     harmless || changed=1
   fi
@@ -183,7 +270,7 @@ while ((i < ${#raw})); do
   c=${raw:i:1} next=${raw:i+1:1}
   i=$((i + 1))
   # Substitutions, also in double quotes.
-  if [[ $c == '`' || $c$next == "\$(" ]]; then ask; fi
+  if [[ $c == '`' || $c$next == "\$(" ]]; then stop; fi
   # ${x:=y} and $[x=y] assign.
   if [[ $c$next == "\${" || $c$next == "\$[" ]]; then changed=1; fi
   if ((in_double)); then
@@ -216,22 +303,23 @@ while ((i < ${#raw})); do
       elif [[ $next == ">" ]]; then
         add "$c" && is_literal=0
       else
-        ask
+        doubt=1
+        end_command next
       fi
       ;;
     ">" | "<")
-      [[ $c$next != "<<" ]] || ask
+      [[ $c$next != "<<" ]] || stop
       add "$c" && is_literal=0
       if [[ $next == ["&|"] ]]; then
         add "$next"
         i=$((i + 1))
       fi
       ;;
-    "(" | ")") ask ;;
+    "(" | ")") stop ;;
     "'")
       rest=${raw:i}
       part=${rest%%\'*}
-      [[ $part != "$rest" ]] || ask
+      [[ $part != "$rest" ]] || stop
       add "$part" && is_quoted=1
       i=$((i + ${#part} + 1))
       ;;
@@ -252,7 +340,7 @@ while ((i < ${#raw})); do
       fi
       ;;
     "#")
-      ((started)) || ask
+      ((started)) || stop
       add "$c" && is_literal=0
       ;;
     "=")
@@ -261,15 +349,16 @@ while ((i < ${#raw})); do
       add "$c"
       ;;
     "$")
-      [[ $next != ["'\""] ]] || ask
+      [[ $next != ["'\""] ]] || stop
       add "$c" && is_literal=0
       ;;
     [A-Za-z0-9_./,:@%+-]) add "$c" ;;
     *) add "$c" && is_literal=0 ;;
   esac
 done
-((in_double == 0)) || ask
+((in_double == 0)) || stop
 end_command next
 
+((doubt == 0)) || ask
 ((others)) || decide allow "guard-bash hook: every path is below ~/dev/worktrees"
 exit 0

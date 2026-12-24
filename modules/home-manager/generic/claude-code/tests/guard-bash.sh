@@ -8,9 +8,11 @@ fails=0 n=0
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 home=$T/home repo=$T/home/dev/worktrees/repo
-mkdir -p "$repo/sub" "$repo/a b" "$home/dev/worktrees/other" "$home/dev/worktrees-old" "$home/dev/other"
+mkdir -p "$repo/sub" "$repo/a b" "$home/dev/worktrees/other" "$home/dev/worktrees-old" "$home/dev/other" "$repo/conf/.claude" "$repo/deep/a/.Claude"
 ln -s ../../other "$repo/outlink"
 ln -s sub "$repo/inlink"
+ln -s conf/.claude "$repo/conflink"
+ln -s . "$repo/uplink"
 ln -s worktrees/repo/sub "$home/dev/inlink-from-outside"
 
 run() { # run <PATH> <input>: sets got
@@ -49,6 +51,23 @@ run "$PATH" "$(input 'rm repo/f' "$home/dev/worktrees")"
 expect "relative path, cwd is the worktrees directory" allow
 run "$PATH" "$(input 'rm f' "$repo/outlink")"
 expect "relative path, cwd is a link to the outside" ask
+run "$PATH" "$(input 'rm -r f' "$home/dev/worktrees/gone")"
+expect "cwd does not exist" ask
+if [[ -e $home/DEV ]]; then
+  run "$PATH" "$(input 'rm -r ../REPO')"
+  expect "working directory in another case" ask
+fi
+
+# Too long to parse: asks at once.
+long=$(printf '%200000s' "" | tr ' ' x)
+SECONDS=0
+run "$PATH" "$(input "git commit -m \"rm $long\"")"
+expect "very long text" ask
+((SECONDS < 5)) || expect "very long text: ${SECONDS} s" "less than 5 s"
+long=$(printf '%9000s' "" | tr ' ' x)
+run "$PATH" "$(input "git commit -m \"rm $long\"")"
+expect "long text below the limit" none
+
 run "$PATH" "$(input 'rm f' "")"
 expect "empty cwd" ask
 run "$PATH" '{"tool_input": {"command": "rm f"}}'
@@ -61,14 +80,16 @@ run "$PATH" ''
 expect "no input" deny
 
 # A PATH without one of the tools the hook calls.
-for tool in jq realpath; do
+for tool in find jq realpath; do
   mkdir "$T/no-$tool"
-  for other in basename cat dirname grep jq realpath; do
+  for other in cat find grep jq realpath timeout; do
     [[ $other == "$tool" ]] || ln -s "$(type -P "$other")" "$T/no-$tool/$other"
   done
 done
 run "$T/no-jq" "$(input 'rm f')"
 expect "no jq" deny
+run "$T/no-find" "$(input 'rm -r sub')"
+expect "no find" ask
 run "$T/no-realpath" "$(input 'rm f')"
 expect "no realpath" ask
 printf '#!/bin/sh\nexit 1\n' >"$T/no-realpath/realpath"

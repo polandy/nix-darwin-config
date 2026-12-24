@@ -4,7 +4,7 @@
 let
   guardBash = pkgs.writeShellApplication {
     name = "claude-guard-bash";
-    runtimeInputs = [ pkgs.coreutils pkgs.jq pkgs.gnugrep ];
+    runtimeInputs = [ pkgs.coreutils pkgs.findutils pkgs.jq pkgs.gnugrep ];
     text = builtins.readFile ./guard-bash.sh;
   };
 in
