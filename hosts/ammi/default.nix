@@ -68,6 +68,8 @@
     enable = true;
     maxWorkers = 5;
     containers.enable = true;
+    # More than the module's 6: ammi has 12 cores (8 performance, 4 efficiency).
+    containers.cpus = 10;
     fanind = {
       enable = true;
       # Unique per worker host, fanind checks it; the default 7421 belongs to another host.

@@ -135,14 +135,14 @@ What it sets up for `andy`:
 | Setting | Value | Why |
 |---------|-------|-----|
 | Working sessions (`maxWorkers`) | 5 | See the memory plan below. Not enforced; `worker-check` shows the number of open sessions and warns above `warnSessions` (twice as many) |
-| Docker VM (`containers`) | 6 CPUs, 8 GB, 80 GB disk | Shared by all workers ([Docker](#docker)) |
+| Docker VM (`containers`) | 10 CPUs, 8 GB, 80 GB disk | Shared by all workers ([Docker](#docker)) |
 | `GOMAXPROCS` | 4 | Parallel compile and test processes of Go |
 | `GOMEMLIMIT` | 2048MiB | Per Go process, soft: the garbage collector works harder near it |
 | `NODE_OPTIONS` | `--max-old-space-size=3072` | Per Node process; Node aborts above it. bun ignores it |
 | `VITEST_MAX_WORKERS` | 4 | Parallel vitest workers |
 | `nice` | 10 | Claude Code and everything it starts give way to the rest of the Mac; not what runs in the Docker VM |
 
-Memory plan for the 32 GB: Docker VM 8 GB, macOS about 4 GB, and 20 GB for 5 working sessions at about **4 GB** each. This is **calculated, not measured** with 5 workers under load. The CPUs are overcommitted (12 in all, 4 per worker, 6 for the VM), which makes the work slower, not wrong. What the figures come from:
+Memory plan for the 32 GB: Docker VM 8 GB, macOS about 4 GB, and 20 GB for 5 working sessions at about **4 GB** each. This is **calculated, not measured** with 5 workers under load. The CPUs are overcommitted (12 in all, 8 performance and 4 efficiency; 4 per worker, 10 for the VM), which makes the work slower, not wrong. `nice` does not reach into the VM, so while it is busy the workers' own processes give way to it. What the figures come from:
 
 - The VM takes its full 8 GB once used ([Memory](#memory-of-the-vm)).
 - Measured on the Linux worker host: a Claude session 0.3 GB, fanin's `go vet` and race build with these limits 0.9 GB, the type checks of JIT-Pack and glissando 1.7 and 1.5 GB, glissando's eslint 2.1 GB. So run one heavy step at a time per worker.
@@ -259,7 +259,7 @@ The boot daemon `org.nixos.colima` runs as `andy` without a login. It starts the
 
 | Option (`my.workerHost.containers`) | Default | Notes |
 |---|---|---|
-| `cpus`, `memoryGb` | 6, 8 | Applied by restarting the VM |
+| `cpus`, `memoryGb` | 6, 8 | Applied by restarting the VM. ammi sets `cpus` to 10 (`hosts/ammi/default.nix`) |
 | `diskGb` | 80 | Sparse. Can grow, never shrink; a smaller value is ignored and `worker-check` reports it |
 | `mounts` | `dev`, `.worktrees` | Below the home directory, writable |
 | `pruneAfterDays` | 7 | See [Disk](#disk) |
@@ -268,7 +268,7 @@ After a change, `just switch` restarts the VM with the new settings, and so does
 
 ### Memory of the VM
 
-Measured on 2026-12-23 with JIT-Pack's suites:
+Measured on 2026-12-23 with JIT-Pack's suites, in a VM with 6 CPUs:
 
 | VM | Load | Used inside the VM | Taken from the Mac |
 |---|---|---|---|
@@ -276,7 +276,7 @@ Measured on 2026-12-23 with JIT-Pack's suites:
 | 12 GB | Idle again, Linux caches dropped | 0.5 GB | 12.0 GB: nothing is given back |
 | 8 GB | e2e suite, visual suite and an image build at once | at most 7.0 GB | 8.2 GB |
 
-So the VM costs its configured size as soon as it has been used, because Linux fills it with file cache, and frees it only when it stops. 8 GB is enough for two suites and a build, with little to spare; a third belongs in the queue.
+So the VM costs its configured size as soon as it has been used, because Linux fills it with file cache, and frees it only when it stops. 8 GB is enough for two suites and a build, with little to spare; a third belongs in the queue. With 10 CPUs tools may start more processes at once; the memory this takes is not measured.
 
 `ps` and Activity Monitor's "Real Memory" show about twice the size for `com.apple.Virtualization.VirtualMachine` (22 GB for the 12 GB VM). The right figure is the footprint: `footprint -p <pid>`.
 
