@@ -7,7 +7,8 @@ clients=/etc/worker-host/allowed-clients
 fails=0
 [ ! -e /etc/worker-host ] || { echo "/etc/worker-host exists: not a throwaway machine" >&2; exit 2; }
 
-work=$(mktemp -d)
+# Below /tmp: _sshd cannot reach the user's own temporary directory.
+work=$(mktemp -d /tmp/sshd-test.XXXXXX)
 trap 'sudo pkill -f "$work/sshd_config" || true; kill "${http:-}" 2>/dev/null || true; sudo rm -rf /etc/worker-host "$work"' EXIT
 
 ok() { echo "ok   $1"; }
@@ -17,6 +18,8 @@ refused() { # refused <name> <pattern in the output> <command>... ; the pattern 
   local name=$1 pattern=$2; shift 2
   if "$@" >"$work/out" 2>&1 </dev/null; then bad "$name: allowed"; elif grep -q -- "$pattern" "$work/out"; then ok "$name"; else bad "$name: $(cat "$work/out")"; fi
 }
+
+logged() { if grep -q -- "$2" "$work/log"; then ok "$1"; else bad "$1: not in sshd's log"; fi; } # logged <name> <pattern>
 
 ssh-keygen -q -t ed25519 -N "" -f "$work/hostkey"
 ssh-keygen -q -t ed25519 -N "" -f "$work/id"
@@ -30,7 +33,7 @@ sed "s|^\(.*PUBLIC_KEY=\).*|\1'$(cat "$work/id.pub")'|" "$script" >"$work/author
 grep -q "$(cut -d' ' -f2 "$work/id.pub")" "$work/authorized-keys" || { echo "the test key is not in the script" >&2; exit 2; }
 sed -e "s|$script|$work/authorized-keys|" -e "s/\([[:space:]]\)$account\$/\1$USER/" "$dropin" >"$work/conf.d/110-account.conf"
 for dir in conf.d without.d; do
-  printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $work/hostkey" "PidFile none" "Include $work/$dir/*" "MaxSessions 7" "Subsystem sftp /usr/libexec/sftp-server" >"$work/sshd_config.$dir"
+  printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $work/hostkey" "PidFile none" "Include $work/$dir/*" "MaxSessions 7" "PerSourcePenalties no" "Subsystem sftp /usr/libexec/sftp-server" >"$work/sshd_config.$dir"
 done
 mv "$work/sshd_config.conf.d" "$work/sshd_config"
 # _sshd reads the script.
@@ -50,8 +53,10 @@ target=$USER@127.0.0.1
 allow() { sudo mkdir -p "${clients%/*}"; echo "$1" | sudo tee "$clients" >/dev/null; sudo chmod 644 "$clients"; }
 
 refused "no address file: login" "Permission denied" "${to[@]}" "$target" true
+logged "... because the lookup gave no key" "no address in $clients"
 allow 192.0.2.1
 refused "another address: login" "Permission denied" "${to[@]}" "$target" true
+logged "... because of the address" "not from a permitted host"
 allow 127.0.0.1
 works "command from the listed address" "${to[@]}" "$target" true
 works "reverse tunnel on 127.0.0.1:7421" "${to[@]}" -R 127.0.0.1:7421:127.0.0.1:22423 "$target" curl -fsS http://127.0.0.1:7421/
