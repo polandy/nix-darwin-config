@@ -196,6 +196,30 @@ if [ -n "${EXPORTER_URL:-}" ]; then
   fi
 fi
 
+# fanind's account, seen from outside: its home is closed to this shell.
+if [ -n "${FANIND_USER:-}" ]; then
+  member() { "$DSEDITGROUP" -o checkmember -m "$FANIND_USER" "$1" 2>/dev/null || true; }
+  ssh_group=com.apple.access_ssh # exists while Remote Login is limited to chosen accounts
+  uid=$(id -u "$FANIND_USER" 2>/dev/null || true)
+  if [ -z "$uid" ]; then
+    fail "account $FANIND_USER missing" "just switch"
+  elif [ "$uid" != "$FANIND_UID" ]; then
+    fail "account $FANIND_USER has uid $uid, not $FANIND_UID" "my.workerHost.fanind.uid in hosts/ammi/default.nix"
+  elif [[ $(member admin) != no* ]]; then
+    fail "account $FANIND_USER is an administrator, or macOS does not say" "sudo dseditgroup -o edit -d $FANIND_USER -t user admin"
+  elif "$DSEDITGROUP" -o read "$ssh_group" >/dev/null 2>&1 && [[ $(member "$ssh_group") != yes* ]]; then
+    fail "Remote Login does not admit $FANIND_USER" "sudo dseditgroup -o edit -a $FANIND_USER -t user $ssh_group"
+  else
+    pass "account $FANIND_USER: no administrator, admitted by Remote Login"
+  fi
+
+  if [ -n "$("$FANIND_KEYS" 2>/dev/null || true)" ]; then
+    pass "fanind's SSH key is bound to the addresses in $FANIND_CLIENTS"
+  else
+    fail "fanind's SSH key does not work: no valid address in $FANIND_CLIENTS" "docs/user/ammi.md, Workers from fanind"
+  fi
+fi
+
 # Sessions, without the processes claude starts under its own name; idle ones are normal.
 sessions=$("$PS" -axo pid=,ppid=,comm= | awk '
   { name = $3; sub(/.*\//, "", name) }

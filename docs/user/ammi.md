@@ -10,7 +10,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 | `modules/macos/ollama` | Currently off. Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
 | `modules/home-manager/generic/local-coding.nix` | Currently off with Ollama. opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
-| `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM, `worker-check` ([Worker host](#worker-host), [Docker](#docker)) |
+| `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM, `worker-check` ([Worker host](#worker-host), [Docker](#docker)), and an account for fanind's workers ([Workers from fanind](#workers-from-fanind)) |
 | `modules/macos/node-exporter` | Host metrics for Prometheus on port 9100, with a pf allowlist ([Host metrics](#host-metrics)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
@@ -192,9 +192,59 @@ worker-check                  # on ammi
 ssh ammi worker-check         # as the orchestrator reaches it
 ```
 
-It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing: it does not start a core, which would keep the caller's environment, so after a reboot, until the nuc or an `hc` command has started one, it reports that none runs. It prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), node_exporter and its pf allowlist ([Host metrics](#host-metrics)), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count.
+It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing: it does not start a core, which would keep the caller's environment, so after a reboot, until the nuc or an `hc` command has started one, it reports that none runs. It prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), node_exporter and its pf allowlist ([Host metrics](#host-metrics)), fanind's account and key ([Workers from fanind](#workers-from-fanind)), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count.
 
 Off: `my.workerHost.enable = false` in `hosts/ammi/default.nix`, then `just switch`.
+
+### Workers from fanind
+
+[fanind](https://github.com/polandy/fanin) runs on another host and starts Claude workers here over SSH, in the account `worker` (`my.workerHost.fanind`): no administrator, no sudo, no access to `andy`'s home. Its key runs commands and opens one reverse tunnel to `127.0.0.1:7421`, only from the addresses in a file on ammi; without that file it does not work. No terminal, no other forwarding. The account has the toolchains, limits and Claude Code settings of `andy`, but no key, no `gh` login and **no Docker**: the Docker VM is `andy`'s and mounts `andy`'s `~/dev` writable, so its socket would open that directory.
+
+Every local account can reach the tunnel's port while it is open; fanind's run token guards what is behind it. The [memory plan](#limits) counts the sessions of both accounts together.
+
+Once, in this order:
+
+1. The switch that creates the account needs System Settings → General → Sharing → Remote Login → ⓘ → **Allow full disk access for remote users** when it runs over SSH; otherwise it stops with a message. `dscl . -list /Users UniqueID | grep -w 550` must print nothing before it.
+2. `just switch`, then a password nobody knows, and the login over SSH:
+
+   ```bash
+   sudo passwd worker                                                        # long and random; it is never used
+   sudo dseditgroup -o edit -a worker -t user com.apple.access_ssh           # Remote Login is limited to chosen accounts
+   ```
+
+3. The control host's address, one IPv4 address or CIDR per line; it takes effect at the next login:
+
+   ```bash
+   sudo mkdir -p /etc/worker-host
+   echo '<control-host-ip>   # fanind' | sudo tee /etc/worker-host/allowed-clients
+   sudo chmod 644 /etc/worker-host/allowed-clients
+   ```
+
+4. In the account: `sudo -iu worker`, then `mise install` and `claude auth login`. Log out, and see in a new `sudo -iu worker` whether `claude auth status` still says logged in.
+5. The `fanin` binary for macOS on arm64, same version as fanind, as `/Users/worker/.local/bin/fanin`, executable (`fanin_path` in fanind's `hosts.yaml`).
+6. On the control host: fanin's `docs/user/install.md`, "Remote worker hosts".
+
+Check:
+
+```bash
+worker-check                                                     # on ammi: account, Remote Login, key
+sudo sshd -T -C user=andy,host=x,addr=192.0.2.1 | grep -i allowusers   # on ammi: still andy
+
+# on the control host, as fanind's user
+ssh -o BatchMode=yes worker@<ammi-ip> 'id -Gn; command -v claude hc git; ls /Users/andy'   # no "admin" in the groups; ls: Permission denied
+ssh -o BatchMode=yes worker@<ammi-ip> claude auth status         # logged in, as a worker gets it
+```
+
+Off for now: `sudo rm /etc/worker-host/allowed-clients` closes the login, `sudo pkill -u worker` ends what runs.
+
+Gone for good: `my.workerHost.fanind.enable = false` in `hosts/ammi/default.nix`, `just switch`, then what a switch never deletes:
+
+```bash
+sudo pkill -u worker
+sudo dseditgroup -o edit -d worker -t user com.apple.access_ssh
+sudo sysadminctl -deleteUser worker        # with its home
+sudo rm -r /etc/worker-host
+```
 
 ## Docker
 

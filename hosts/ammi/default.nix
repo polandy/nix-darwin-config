@@ -1,4 +1,4 @@
-{ home-manager, pkgs, ... }:
+{ config, home-manager, lib, pkgs, ... }:
 
 # Mac mini (M2 Pro, 32 GB), run headless as a worker host; the local LLM (Ollama) is off for now.
 {
@@ -68,6 +68,10 @@
     enable = true;
     maxWorkers = 5;
     containers.enable = true;
+    fanind = {
+      enable = true;
+      publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwJDJP8LY5gUAh9QW438i8Gwfbk4D0CHTmKdY2Pl/+g fanind-worker-hosts";
+    };
   };
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.
@@ -76,4 +80,11 @@
   environment.systemPackages = [ (pkgs.callPackage ../../pkgs/herdr-core.nix { }) ];
 
   home-manager.users.andy = import ./home.nix;
+  # Unsigned: the account has no key of its own.
+  home-manager.users.worker = lib.mkIf config.my.workerHost.fanind.enable {
+    programs.git.settings.user = {
+      name = "polandy";
+      email = "code@pollari.ch";
+    };
+  };
 }

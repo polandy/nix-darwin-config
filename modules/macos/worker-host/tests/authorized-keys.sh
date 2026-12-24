@@ -27,9 +27,8 @@ EOF
 expect() { # expect <name> <rc> <stdout> <pattern in stderr, "" = silent>
   cases=$((cases + 1))
   local bad="" rc=0
-  # /bin/bash as sshd starts it: 3.2 on macOS.
   env -i PATH="$T/bin:$PATH" F="$T" CLIENTS_FILE="$T/etc/allowed-clients" KEY_OPTIONS=restrict PUBLIC_KEY="ssh-ed25519 AAAA fanind" \
-    "${BASH_UNDER_TEST:-bash}" -euo pipefail <(cat "$here/../../pf-allowlist/clients.sh" "$here/../authorized-keys.sh") >"$T/out" 2>"$T/err" || rc=$?
+    bash -euo pipefail <(cat "$here/../../pf-allowlist/clients.sh" "$here/../authorized-keys.sh") >"$T/out" 2>"$T/err" || rc=$?
   [ "$rc" = "$2" ] || bad="rc=$rc (want $2)"
   [ "$(cat "$T/out")" = "$3" ] || bad="$bad; stdout: $(cat "$T/out")"
   if [ -n "$4" ]; then grep -q -- "$4" "$T/err" || bad="$bad; no '$4'"; elif [ -s "$T/err" ]; then bad="$bad; not silent"; fi
