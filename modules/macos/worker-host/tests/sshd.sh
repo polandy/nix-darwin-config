@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Usage: tests/sshd.sh <100-nix-darwin.conf> <101-authorized-keys.conf> <drop-in of the fanind account> <account> — on macOS with sudo, never on a real worker host: a second sshd with these files, where the calling user stands in for the account.
+# Usage: tests/sshd.sh <100-nix-darwin.conf> <101-authorized-keys.conf> <drop-in of the fanind account> <account> <its tunnelPort> — on macOS with sudo, never on a real worker host: a second sshd with these files, where the calling user stands in for the account.
 set -euo pipefail
-base=$1 keys=$2 dropin=$3 account=$4
+base=$1 keys=$2 dropin=$3 account=$4 tunnel=$5
 port=22422
 clients=/etc/worker-host/allowed-clients
 fails=0
@@ -59,9 +59,9 @@ refused "another address: login" "Permission denied" "${to[@]}" "$target" true
 logged "... because of the address" "not from a permitted host"
 allow 127.0.0.9/24 # host bits set: the lookup clears them
 works "command from the listed address" "${to[@]}" "$target" true
-works "reverse tunnel on 127.0.0.1:7421" "${to[@]}" -R 127.0.0.1:7421:127.0.0.1:22423 "$target" curl -fsS http://127.0.0.1:7421/
-refused "reverse tunnel on another port" "remote port forwarding failed" "${to[@]}" -R 127.0.0.1:7422:127.0.0.1:22423 "$target" true
-refused "reverse tunnel on every interface" "remote port forwarding failed" "${to[@]}" -R 0.0.0.0:7421:127.0.0.1:22423 "$target" true
+works "reverse tunnel on 127.0.0.1:$tunnel" "${to[@]}" -R "127.0.0.1:$tunnel:127.0.0.1:22423" "$target" curl -fsS "http://127.0.0.1:$tunnel/"
+refused "reverse tunnel on another port" "remote port forwarding failed" "${to[@]}" -R "127.0.0.1:$((tunnel + 1)):127.0.0.1:22423" "$target" true
+refused "reverse tunnel on every interface" "remote port forwarding failed" "${to[@]}" -R "0.0.0.0:$tunnel:127.0.0.1:22423" "$target" true
 refused "reverse tunnel on a socket" "remote port forwarding failed" "${to[@]}" -R "$work/sock:127.0.0.1:22423" "$target" true
 refused "connection to a port here (-L, -W)" "administratively prohibited" "${to[@]}" -W 127.0.0.1:22423 "$target"
 refused "terminal" "PTY allocation request failed" "${to[@]}" -tt "$target" "test -t 0"
