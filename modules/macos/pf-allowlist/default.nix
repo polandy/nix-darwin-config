@@ -14,7 +14,7 @@ let
       CLIENTS_FILE = toString entry.clientsFile;
       LOADED_FILE = entry.loadedFile;
     };
-    text = builtins.readFile ./pf-load.sh;
+    text = builtins.readFile ./clients.sh + builtins.readFile ./pf-load.sh;
   };
 in
 {
