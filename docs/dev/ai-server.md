@@ -102,6 +102,27 @@ Limits: the hook is regex-based defense in depth, not a sandbox. What hides its 
 
 `mutableSettings = true` merges these keys into the existing `~/.claude/settings.json` instead of replacing it with a read-only symlink. The declared permission arrays replace the existing ones, so an entry removed here is gone from the live file after the next switch.
 
-`modules/home-manager/generic/claude-global.nix`, which every host imports, enables `programs.claude-code` (no package, `mutableSettings`) and provides the global `~/.claude/CLAUDE.md` (worktree rules). It also sets `attribution` (`commit` and `pr` to `""`, `sessionUrl` to `false`), so Claude Code adds no `Co-Authored-By` or `Claude-Session` trailer to commits and no footer to PR descriptions, as `CLAUDE.md` requires; the object form, because older Claude Code versions reject `attribution = false` and skip the whole settings file. With `mutableSettings` only these keys are merged, so the dev machines keep their own permissions. On the first switch an existing unmanaged file is moved to `CLAUDE.md.backup` on macOS (`home-manager.backupFileExtension`); standalone `home-manager switch` on Linux has no backup extension and stops instead, so move the file aside first.
+`modules/home-manager/generic/claude-global.nix`, which every host imports, enables `programs.claude-code` (no package, `mutableSettings`) and provides the global `~/.claude/CLAUDE.md` (worktree rules). It also sets `attribution` (`commit` and `pr` to `""`, `sessionUrl` to `false`), so Claude Code adds no `Co-Authored-By` or `Claude-Session` trailer to commits and no footer to PR descriptions, as `CLAUDE.md` requires; the object form, because older Claude Code versions reject `attribution = false` and skip the whole settings file. With `mutableSettings` only these keys are merged, so the dev machines keep their own permissions, apart from the [read denials](#read-denials). On the first switch an existing unmanaged file is moved to `CLAUDE.md.backup` on macOS (`home-manager.backupFileExtension`); standalone `home-manager switch` on Linux has no backup extension and stops instead, so move the file aside first.
+
+### Read denials
+
+`modules/home-manager/generic/claude-read-denials.nix`, on every host: `Read` deny rules for `~/.ssh`, `~/.config/sops`, `~/.config/gh`, the browser profiles (Firefox, Chromium, Chrome, Brave, Safari; Linux and macOS places) and the credentials in `~/.config/fanin`. There only files named `*.env*`, `*token*` or `*secret*` and `mcp.json` (run tokens) are denied: the YAML files hold no secrets by design, and an orchestrator reads `projects/*.yaml`. A `token_file` with another name is not covered. `~/.ssh` is denied as a whole: a rule cannot take `config` and `known_hosts` out of a blocked directory.
+
+Until this module, the dev machines (such as `coolermaster`) got no permission rules from here at all, because only `attribution` was declared for them. Declaring the list in `programs.claude-code.settings` would replace the one a host has of its own. So an activation step after Home Manager's own adds only the missing rules to `permissions.deny`; everything else in `~/.claude/settings.json` stays (hooks, model, `autoMode`, own rules). A rule removed here later stays in the file on these hosts until you delete it by hand. Test: `tests/read-denials.sh`, in CI with the steps built for `coolermaster`.
+
+What the rules do, from [Claude Code's docs](https://code.claude.com/docs/en/permissions) and a headless run of 2.1.352 with harmless files:
+
+| Access | Denied? |
+|--------|---------|
+| `Read`, and `Edit`/`Write` on the same path | Yes |
+| `Grep`, `Glob` | Yes, the files are left out of the results; best effort according to the docs |
+| `cat`, `head`, `tail`, `sed` and redirects that name the file, in Bash | Yes, when Claude Code can parse the command |
+| `grep -r` over a parent directory, in Bash | **No**, it printed the denied files |
+| A script or program that opens the file itself (Python, Node, `gh`, `ssh`) | **No** |
+| `claude -p` and every permission mode, `bypassPermissions` too | Same as above: deny rules always apply |
+
+So this is no wall. It stops a read by mistake or habit, not a command that wants the file; separate accounts or Claude Code's sandbox do that. With the sandbox on, the `Read` rules also apply to its commands, so `gh` finds no login in it.
+
+### Where the hardening applies
 
 The module is imported **only on `amst` and `ammi`** (the latter through `modules/macos/worker-host`). On the dev machines it would replace the current permissions and block `curl`/`wget`. Only import it there deliberately.

@@ -62,15 +62,14 @@ in
           "Read(**/.env)"
           "Read(**/.env.*)"
           "Read(**/*.pem)"
-          "Read(~/.ssh/**)"
           "Read(~/.aws/**)"
           "Read(~/.gnupg/**)"
-          "Read(~/.config/sops/**)"
           "Edit(~/.claude/settings.json)"
           # Project settings take precedence and can set disableAllHooks.
           "Edit(//**/.claude/settings.json)"
           "Edit(//**/.claude/settings.local.json)"
-        ];
+          # From ../claude-read-denials.nix.
+        ] ++ config.my.claudeCode.readDenials;
       };
 
       hooks.PreToolUse = [{

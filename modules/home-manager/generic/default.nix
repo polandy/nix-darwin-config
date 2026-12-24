@@ -2,6 +2,7 @@
   imports = [
     ./base.nix
     ./claude-global.nix
+    ./claude-read-denials.nix
     ./cli-tools.nix
     ./fish.nix
     ./git.nix
