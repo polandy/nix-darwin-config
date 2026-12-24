@@ -60,5 +60,8 @@ expect "only invalid entries: no key" 1 "" "skipped invalid entry '\*'"
 setup; printf '*\n192.0.2.2\n' >"$T/etc/allowed-clients"
 expect "invalid entries are skipped" 0 'from="192.0.2.2",restrict,port-forwarding,permitlisten="127.0.0.1:7421" ssh-ed25519 AAAA fanind' "skipped invalid entry '\*'"
 
+setup; printf '192.0.2.77/24\n198.51.100.7/30\n203.0.113.9/32\n' >"$T/etc/allowed-clients"
+expect "host bits are cleared, sshd refuses them" 0 'from="192.0.2.0/24,198.51.100.4/30,203.0.113.9/32",restrict,port-forwarding,permitlisten="127.0.0.1:7421" ssh-ed25519 AAAA fanind' ""
+
 echo "$cases cases, $fails failed"
 [ "$fails" = 0 ]
