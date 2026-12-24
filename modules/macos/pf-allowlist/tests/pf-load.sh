@@ -37,7 +37,7 @@ EOF
 run() {
   env -i PATH="$T/bin:$PATH" F="$T" PFCTL="$T/bin/pfctl" ANCHOR=com.apple/ollama TABLE=ollama_clients PORT=11434 \
     CLIENTS_FILE="$T/etc/allowed-clients" LOADED_FILE="$T/loaded" \
-    bash -euo pipefail "${SCRIPT:-$here/../pf-load.sh}" >"$T/out" 2>&1
+    bash -euo pipefail <(cat "$here/../clients.sh" "${SCRIPT:-$here/../pf-load.sh}") >"$T/out" 2>&1
   echo $? >"$T/rc"
 }
 
@@ -82,6 +82,10 @@ done
 
 setup; printf 'any\n2001:db8::1\n192.0.2.1 }\n192.0.2.2\n' >"$T/etc/allowed-clients"; run
 expect "invalid entries are skipped" 0 "192.0.2.2" 1 "skipped invalid entry 'any'"
+end
+
+setup; printf '192.0.2.256\n192.0.2.1/33\n192.0.2.010\n192.0.2.255/32\n' >"$T/etc/allowed-clients"; run
+expect "out of range or leading zero: skipped" 0 "192.0.2.255/32" 1 "skipped invalid entry '192.0.2.256'"
 end
 
 setup; touch "$T/load_fails"; run
