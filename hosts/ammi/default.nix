@@ -81,7 +81,7 @@
 
   home-manager.users.andy = import ./home.nix;
   # Unsigned: the account has no key of its own.
-  home-manager.users.worker = lib.mkIf config.my.workerHost.fanind.enable {
+  home-manager.users.${config.my.workerHost.fanind.user} = lib.mkIf (config.my.workerHost.enable && config.my.workerHost.fanind.enable) {
     programs.git.settings.user = {
       name = "polandy";
       email = "code@pollari.ch";

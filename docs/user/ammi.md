@@ -220,7 +220,7 @@ Once, in this order:
    sudo chmod 644 /etc/worker-host/allowed-clients
    ```
 
-4. In the account: `sudo -iu worker`, then `mise install` and `claude auth login`. Log out, and see in a new `sudo -iu worker` whether `claude auth status` still says logged in.
+4. In the account: `sudo -iu worker`, then `mise install` and `claude auth login`. Log out, and see in a new `sudo -iu worker` whether `claude auth status` still says logged in. If not, stop here and leave ammi out of fanind's `hosts.yaml`: its workers could not start. `claude setup-token` makes a token that needs no keychain, but nothing in this configuration hands one to the account yet.
 5. The `fanin` binary for macOS on arm64, same version as fanind, as `/Users/worker/.local/bin/fanin`, executable (`fanin_path` in fanind's `hosts.yaml`).
 6. On the control host: fanin's `docs/user/install.md`, "Remote worker hosts".
 

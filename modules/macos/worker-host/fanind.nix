@@ -29,7 +29,7 @@ in
     uid = lib.mkOption {
       type = lib.types.ints.between 501 899;
       default = 550;
-      description = "Its uid; the switch stops when another account has it.";
+      description = "Its uid; must be free before the switch that creates the account.";
     };
     publicKey = lib.mkOption {
       type = lib.types.str;
