@@ -154,11 +154,26 @@ jobs:
           account=$(conf 110-worker)
           port=$(nix eval '.#darwinConfigurations.ammi.config.my.workerHost.fanind.tunnelPort')
           bash modules/macos/worker-host/tests/sshd.sh "$base" "$keys" "$account" worker "$port"
+      - name: Check zsh completion in fanind's account
+        if: matrix.name == 'ammi'
+        run: |
+          users=.#darwinConfigurations.ammi.config.home-manager.users
+          etc=$(nix build --no-link --print-out-paths '.#darwinConfigurations.ammi.config.environment.etc.zshrc.source')
+          worker=$(nix eval --raw "$users.worker.programs.zsh.completionInit")
+          primary=$(nix eval --raw "$users.andy.programs.zsh.completionInit")
+          bash modules/macos/worker-host/tests/zsh.sh "$etc" "$worker" "$primary"
       - name: Build herdr-core
         if: matrix.name == 'ammi'
         # Evaluation never fetches the pinned release; building checks its hash and the installed version.
         run: |
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.pname or "") == "herdr-core") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+      - name: Check Claude Code read denials
+        if: matrix.name == 'andy@coolermaster'
+        # The built activation steps on a scratch file: they must keep the host's own settings.
+        run: |
+          steps=$(nix build --no-link --print-out-paths --impure --expr 'let f = builtins.getFlake (toString ./.); c = f.homeConfigurations."andy@coolermaster".config; a = c.home.activation; in f.inputs.nixpkgs.legacyPackages.x86_64-linux.writeText "claude-code-settings-steps" (a.claudeCodeSettings.data + a.claudeCodeReadDenials.data)')
+          denials=$(nix eval --json '.#homeConfigurations."andy@coolermaster".config.my.claudeCode.readDenials')
+          bash modules/home-manager/generic/claude-code/tests/read-denials.sh "$steps" /home/andy/.claude/settings.json "$denials"
       - name: Check fanind unit
         if: matrix.attr == 'systemConfigs.coolermaster'
         run: bash modules/system-manager/tests/fanind-unit.sh "$(nix build --no-link --print-out-paths '.#${{ matrix.attr }}')"

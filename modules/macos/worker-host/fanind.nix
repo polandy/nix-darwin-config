@@ -66,6 +66,11 @@ in
       isHidden = true;
     };
 
+    # Homebrew's completions belong to the primary user, so compinit stops there with a question ("insecure directories").
+    # Home Manager's zshrc runs compinit in both accounts; here it leaves such directories out without asking.
+    programs.zsh.enableGlobalCompInit = false;
+    home-manager.users.${fanind.user}.programs.zsh.completionInit = "autoload -U compinit && compinit -i";
+
     environment.etc."ssh/sshd_config.d/110-${fanind.user}.conf".text = ''
       Match User ${fanind.user}
         AllowUsers ${fanind.user}
