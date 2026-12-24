@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/worker-host/tests/check.sh — runs worker-check (check.sh) against a fake login shell, claude, gh, git, ssh, ssh-keygen, mise, hc, docker, colima, curl, socketfilterfw and ps.
+# Usage: modules/macos/worker-host/tests/check.sh — runs worker-check (check.sh) against a fake login shell, claude, gh, git, ssh, ssh-keygen, mise, hc, docker, colima, curl, socketfilterfw, id, dseditgroup and ps.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
@@ -77,6 +77,19 @@ exec env -i /bin/bash -c ". \"\$0\"; exec \"\$@\"" "$F/core.env" "$@"'
   fake curl '[ "${*: -1}" = http://127.0.0.1:9100/metrics ] || exit 64; [ -e "$F/exporter_down" ] && exit 7; cat "$F/metrics"'
   # shellcheck disable=SC2016
   fake socketfilterfw 'cat "$F/firewall"'
+  # shellcheck disable=SC2016
+  fake id '[ "$*" = -u ] && exec '"$(type -P id)"' -u; [ "$*" = "-u worker" ] && cat "$F/uid"'
+  # Like Apple's: the answer on stdout, exit 67 for "no"; reading a group that does not exist fails.
+  # shellcheck disable=SC2016
+  fake dseditgroup 'case "$*" in
+  "-o checkmember -m worker "*) grep -qx "$5" "$F/groups" && { echo "yes worker is a member of $5"; exit 0; }; [ -e "$F/directory_down" ] && exit 70; echo "no worker is NOT a member of $5"; exit 67 ;;
+  "-o read com.apple.access_ssh") [ ! -e "$F/ssh_open" ] ;;
+  *) exit 64 ;;
+esac'
+  # shellcheck disable=SC2016
+  fake fanind-keys '[ ! -e "$F/no_address" ] && echo key'
+  echo 550 >"$T/uid"
+  echo com.apple.access_ssh >"$T/groups"
   echo 'node_exporter_build_info{version="1"} 1' >"$T/metrics"
   echo "Firewall is disabled. (State = 0)" >"$T/firewall"
   echo 1 >"$T/exporter-pf.loaded"
@@ -97,6 +110,7 @@ run() {
     WORKER_CLAUDE="$T/worker/claude" CLAUDE="$T/bin/claude" \
     DOCKER_SIZE="$SIZE" DOCKER_JOB=system/colima DOCKER_LOG=/colima.log MAX_WORKERS=2 WARN_SESSIONS=3 \
     EXPORTER_URL="${EXPORTER-http://127.0.0.1:9100}" EXPORTER_PF_LOADED="$T/exporter-pf.loaded" EXPORTER_CLIENTS=/etc/node-exporter/allowed-clients FIREWALL="$T/bin/socketfilterfw" \
+    FANIND_USER="${FANIND-worker}" FANIND_UID=550 FANIND_KEYS="$T/bin/fanind-keys" FANIND_CLIENTS=/etc/worker-host/allowed-clients DSEDITGROUP="$T/bin/dseditgroup" \
     SSH="$T/bin/ssh" SSH_KEYGEN="$T/bin/ssh-keygen" PS="$T/bin/ps" \
     bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1
   echo $? >"$T/rc"
@@ -121,7 +135,7 @@ expect() { # expect <name> <rc> <pattern in the output>... ; every FAIL or warn 
 }
 
 setup; run
-expect "healthy" 0 "PATH of a non-interactive shell" "limits set" "toolchains installed" "claude is logged in" "gh is logged in" "commits can be signed" "GitHub accepts the SSH key" "hc starts.*with the limits" "Docker answers, VM with $SIZE" "compose and buildx" "Docker answers through hc" "sessions open: 1 (planned: 2 working)" "node_exporter answers" "pf allowlist loaded: 1 client"
+expect "healthy" 0 "PATH of a non-interactive shell" "limits set" "toolchains installed" "claude is logged in" "gh is logged in" "commits can be signed" "GitHub accepts the SSH key" "hc starts.*with the limits" "Docker answers, VM with $SIZE" "compose and buildx" "Docker answers through hc" "sessions open: 1 (planned: 2 working)" "node_exporter answers" "pf allowlist loaded: 1 client" "account worker: no administrator" "fanind's SSH key is bound"
 
 setup; rm "$T/login/go" "$T/login/node"; run
 expect "tools missing on the non-interactive PATH" 1 "FAIL.*not on the PATH.*: go node" "just switch"
@@ -263,6 +277,30 @@ expect "application firewall on" 0 "warn.*application firewall"
 
 setup; touch "$T/exporter_down"; rm "$T/exporter-pf.loaded"; EXPORTER="" run
 expect "host without node_exporter" 0 "sessions open: 1"
+
+setup; rm "$T/uid"; run
+expect "fanind's account missing" 1 "FAIL.*account worker missing" "just switch"
+
+setup; echo 502 >"$T/uid"; run
+expect "fanind's account has another uid" 1 "FAIL.*account worker has uid 502, not 550"
+
+setup; echo admin >>"$T/groups"; run
+expect "fanind's account is an administrator" 1 "FAIL.*worker.*administrator" "dseditgroup -o edit -d worker -t user admin"
+
+setup; touch "$T/directory_down"; run
+expect "membership unknown is no pass" 1 "FAIL.*worker.*administrator"
+
+setup; : >"$T/groups"; run
+expect "Remote Login does not admit fanind's account" 1 "FAIL.*Remote Login.*worker" "dseditgroup -o edit -a worker -t user com.apple.access_ssh"
+
+setup; : >"$T/groups"; touch "$T/ssh_open"; run
+expect "Remote Login open to all accounts" 0 "account worker: no administrator"
+
+setup; touch "$T/no_address"; run
+expect "fanind's key without an address" 1 "FAIL.*fanind's SSH key.*/etc/worker-host/allowed-clients" "docs/user/ammi.md"
+
+setup; rm "$T/uid"; touch "$T/no_address"; FANIND="" run
+expect "host without fanind's account" 0 "sessions open: 1"
 
 setup; run --bogus
 expect "unknown argument" 2 "usage: worker-check"

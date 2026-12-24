@@ -73,6 +73,8 @@ jobs:
         run: bash modules/macos/pf-allowlist/tests/pf-load.sh
       - name: Test worker-check
         run: bash modules/macos/worker-host/tests/check.sh
+      - name: Test the key lookup for fanind's account
+        run: bash modules/macos/worker-host/tests/authorized-keys.sh
       - name: Test colima-run and colima-prune
         run: bash modules/macos/worker-host/tests/colima.sh
       - name: Test guard-bash
@@ -142,6 +144,14 @@ jobs:
           wrapper=$(nix build --no-link --print-out-paths '.#darwinConfigurations.ammi.config.home-manager.users.andy.home.file.".local/share/worker-host/bin/claude".source')
           niceness=$(nix eval '.#darwinConfigurations.ammi.config.my.workerHost.niceness')
           nix shell --inputs-from . nixpkgs#go nixpkgs#nodejs --command bash modules/macos/worker-host/tests/limits.sh "$env" "$wrapper" "$niceness"
+      - name: Check sshd for fanind's account
+        if: matrix.name == 'ammi'
+        # Apple's sshd with the built files, on a second port.
+        run: |
+          etc='.#darwinConfigurations.ammi.config.environment.etc."ssh/sshd_config.d'
+          files=$(nix build --no-link --print-out-paths "$etc/100-nix-darwin.conf\".source" "$etc/101-authorized-keys.conf\".source" "$etc/110-worker.conf\".source")
+          mapfile -t files <<<"$files"
+          bash modules/macos/worker-host/tests/sshd.sh "${files[@]}" worker
       - name: Build herdr-core
         if: matrix.name == 'ammi'
         # Evaluation never fetches the pinned release; building checks its hash and the installed version.
