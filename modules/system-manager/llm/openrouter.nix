@@ -52,7 +52,6 @@ let
     			header_up Host openrouter.ai
     			header_up Authorization "Bearer {file.{$CREDENTIALS_DIRECTORY}/key}"
     			header_up -X-Forwarded-*
-    			flush_interval -1
     		}
     	}
     	respond 403
@@ -62,9 +61,8 @@ in
 {
   config = lib.mkIf cfg.enable {
     # One service for all connections; it restarts without replacing the socket.
-    systemd.sockets.${unit} = lib.recursiveUpdate (sandboxSocket openrouterSocket 64) {
+    systemd.sockets.${unit} = sandboxSocket openrouterSocket null // {
       description = "OpenRouter socket for the opencode sandbox (chat API only)";
-      socketConfig.Accept = false;
     };
 
     # tests/oc-openrouter.py runs this ExecStart (wired in sandbox.nix, together with inner).
@@ -79,6 +77,8 @@ in
         SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
       };
       serviceConfig = {
+        # Caddy reports ready, so a restart with a bad key fails instead of returning early.
+        Type = "notify";
         ExecStart = "${start}/bin/${unit} ${caddyfile}";
         # SetCredential is the default when the file is missing.
         LoadCredential = "key:${cfg.sandbox.keyFile}";

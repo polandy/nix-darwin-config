@@ -23,7 +23,7 @@ system-manager module: `hosts/coolermaster/system.nix` imports it and turns it o
   `/run/oc-openrouter/api.sock` (0660, group aiagent, no TCP port on the host). It passes only
   `POST /api/v1/chat/completions` on to `https://openrouter.ai` and answers everything else with 403.
   - The key is a systemd credential from `llm.sandbox.keyFile` (root, 0600). Without the file, or
-    with anything but one line in it, the unit fails and names the file in its journal;
+    with anything but one line in it, the start fails (`Type=notify`, so `systemctl restart` reports it) and the journal names the file;
     `oc-sandbox` then refuses cloud models and points there, local models and `--script` still work.
   - `oc-sandbox` binds the socket for cloud models only; `inner` bridges it to
     `127.0.0.1:<llm.ports.openrouter>` inside the sandbox and sets

@@ -1,5 +1,8 @@
 { cfg, pkgs }:
 
+let
+  inherit (pkgs) lib;
+in
 {
   # Served by openrouter.nix, bound into the sandbox by oc-sandbox.
   openrouterSocket = "/run/oc-openrouter/api.sock";
@@ -12,9 +15,9 @@
       SocketGroup = cfg.agentUser;
       SocketMode = "0660";
       DirectoryMode = "0755";
-      Accept = true;
-      MaxConnections = maxConnections;
-    };
+      # null: one service for all connections.
+      Accept = maxConnections != null;
+    } // lib.optionalAttrs (maxConnections != null) { MaxConnections = maxConnections; };
   };
   # Per-connection bridge from a sandbox socket to a localhost TCP port.
   socketBridge = target: {

@@ -100,6 +100,11 @@ sudo systemctl restart oc-openrouter      # the proxy reads the key only at star
 systemctl is-active oc-openrouter         # active; otherwise: journalctl -u oc-openrouter -n 5 --no-pager
 ```
 
+With a bad key the restart itself fails. After fixing the key, also restart sandboxes that were already
+running; if systemd refuses the restart because of too many attempts, wait 10 seconds.
+An editor with persistent undo may keep the replaced key in its undo file, so delete the old key at
+OpenRouter after replacing it.
+
 Check after a switch or a new key (as andy), then look at <https://openrouter.ai/activity> for the provider,
 ZDR and quantization:
 
@@ -114,7 +119,13 @@ echo 'Reply only: PONG' | sudo -u aiagent /usr/local/bin/oc-sandbox skipper-cd -
 
 Once, for hosts set up before the proxy existed. In this order, with no sandbox running:
 
-1. Put the current key into `/etc/oc-openrouter/key` with the block above, without the restart.
+1. Copy the current key to its new place (prints nothing):
+
+   ```bash
+   sudo install -d -m 0700 -o root -g root /etc/oc-openrouter
+   sudo install -m 0600 -o root -g root /home/aiagent/.openrouter-apikey /etc/oc-openrouter/key
+   ```
+
 2. `just switch`, then `sudo oc-net reset`: the running egress proxy takes over the new allowlist.
    `sudo oc-net status` lists no host.
 3. Run the check above; both runs answer PONG.
@@ -123,14 +134,14 @@ Once, for hosts set up before the proxy existed. In this order, with no sandbox 
 5. Delete the old key at OpenRouter.
 6. Remove the old copy: `sudo rm /home/aiagent/.openrouter-apikey`.
 
-Way back: revert the change in this repo, then put a valid key into the old place, switch and reset
-the allowlist. After step 5 that has to be the new key.
+Way back: revert the change in this repo, then copy the key back, switch, reset the allowlist and
+remove the new key file.
 
 ```bash
-sudo -u aiagent sh -c 'umask 077; touch ~/.openrouter-apikey'
-sudoedit /home/aiagent/.openrouter-apikey   # one line
+sudo install -m 0600 -o aiagent -g aiagent /etc/oc-openrouter/key /home/aiagent/.openrouter-apikey
 just switch
 sudo oc-net reset
+sudo rm /etc/oc-openrouter/key
 ```
 
 ### GitHub token
