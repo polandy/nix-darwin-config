@@ -3,11 +3,13 @@
 let
   cfg = config.llm;
   opencode = import ./opencode.nix { inherit cfg lib pkgs; };
+  inherit (import ./sockets.nix { inherit cfg pkgs; }) openrouterSocket;
 
   # Reviewed ai-sandbox scripts: only @placeholders@ are filled; host tools stay called by name.
   vars = {
     inherit (cfg) agentUser agentHome agentDir ownerUser binDir socketDir sandboxNetDir;
-    inherit (cfg.sandbox) keyFile;
+    inherit openrouterSocket;
+    openrouterPort = toString cfg.ports.openrouter;
     proxyPort = toString cfg.ports.proxy;
     ollamaPort = toString cfg.ports.ollama;
     defaultModel = cfg.models.cloud.id;
@@ -38,7 +40,11 @@ let
   '';
   shell = name: tool name (shellCheck name);
 
-  inner = shell "inner";
+  inner = tool "inner" ''
+    ${shellCheck "inner"}
+    PATH=${lib.makeBinPath [ pkgs.bash pkgs.coreutils pkgs.curl pkgs.socat ]}:$PATH \
+      ${pkgs.python3}/bin/python3 ${./tests/oc-openrouter.py} ${config.systemd.services.oc-openrouter.serviceConfig.ExecStart} "$target"
+  '';
   oc-config = tool "oc-config" ''
     ${shellCheck "oc-config"}
     PATH=${pkgs.jq}/bin:$PATH ${pkgs.bash}/bin/bash ${./tests/oc-config.sh} "$target" ${lib.escapeShellArg vars.publicRepos}
@@ -52,9 +58,16 @@ let
 
   # Linked into binDir: sudoers (host-local) and the sandbox call them by name.
   linked = {
-    oc-sandbox = shell "oc-sandbox";
+    oc-sandbox = tool "oc-sandbox" ''
+      ${shellCheck "oc-sandbox"}
+      PATH=${lib.makeBinPath [ pkgs.bash pkgs.jq pkgs.python3 ]}:$PATH bash ${./tests/oc-sandbox-key.sh} "$target" ${cfg.sandbox.keyFile}
+    '';
     oc = shell "oc";
-    oc-net = shell "oc-net";
+    oc-net = tool "oc-net" ''
+      ${shellCheck "oc-net"}
+      PATH=${lib.makeBinPath [ pkgs.bash pkgs.curl pkgs.tinyproxy ]}:$PATH bash ${./tests/oc-net.sh} "$target" \
+        ${pkgs.writeText "base.filter" config.environment.etc."${lib.removePrefix "/etc/" cfg.sandboxNetDir}/base.filter".text}
+    '';
     oc-preview = shell "oc-preview";
     oc-outbox = shell "oc-outbox";
     inherit oc-shot;

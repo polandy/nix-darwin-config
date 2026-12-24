@@ -1,5 +1,5 @@
 # opencode permission rules for the sandbox (imported by opencode.nix); model in docs/dev/llm-module.md.
-# opencode 2.2.7 takes the last matching rule; `*` matches anything, a trailing ` *` also nothing.
+# opencode (checked with 2.5.0) takes the last matching rule; `*` matches anything, a trailing ` *` also nothing.
 { lib }:
 
 let
@@ -17,7 +17,7 @@ rec {
     ++ rules "read" "allow" [ "*.env.example" ]
     # Edit tool only; shell writes reach these too and are caught in PR review.
     ++ rules "edit" "deny" (lib.concatMap (f: [ f "*/${f}" ]) [ "opencode.json" "opencode.jsonc" ".opencode/**" ".git/**" ".github/workflows/**" ".claude/**" ".envrc" ])
-    # Outside /work only these; never /run (key, prompt), /proc (environments) or $HOME.
+    # Outside /work only these; never /run (sockets, prompt), /proc (environments) or $HOME.
     ++ rules "external_directory" "deny" [ "*" ]
     ++ rules "external_directory" "allow" [ "/tmp/*" "/usr/*" "/nix/store/*" "/etc/*" ]
     ++ each [ "webfetch" "websearch" "browser" "skill" "doom_loop" "execute" ] "deny" [ "*" ]
@@ -26,7 +26,7 @@ rec {
       # Any global options before the subcommand (`-C`, `-c`, `-p`, `--no-pager`, ...), plus prefixed forms.
       ++ lib.concatMap (sub: lib.concatMap (g: [ g "*/${g}" "env ${g}" "command ${g}" "exec ${g}" ]) [ "git ${sub} *" "git -* ${sub} *" ]) [ "push" "remote" "config" ]
       ++ lib.concatMap (t: [ "${t} *" "*/${t} *" "env ${t} *" "command ${t} *" "exec ${t} *" ]) [ "curl" "wget" "nc" "ncat" "netcat" "socat" "ssh" "scp" "sftp" "rsync" "telnet" "ftp" ]
-      # OPENROUTER_API_KEY is in the environment of every shell command.
+      # Defense in depth: the environment holds only a placeholder for the OpenRouter key.
       ++ [ "env" "env -0" "*/bin/env" "printenv*" "export" "export -p" "declare -p*" "declare -x*" "typeset *" "set" "compgen *" ]
       ++ [ "*OPENROUTER*" "*os.environ*" "* /proc/*" "*</proc/*" "*/run/oc*" ]
       ++ map (p: "rm -*r* ${p}") [ "/" "." ".." "./" "~" "~/" "$HOME" "/work" "/work/" "/work/." "/work/.git" "/work/.git/*" ".git" ".git/*" "./.git" "./.git/*" "-- ." "-- /work" "../*" ]

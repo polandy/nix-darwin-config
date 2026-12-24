@@ -1,6 +1,8 @@
 { cfg, pkgs }:
 
 {
+  # Served by openrouter.nix, bound into the sandbox by oc-sandbox.
+  openrouterSocket = "/run/oc-openrouter/api.sock";
   # Socket for the sandbox, root-owned, only the agent user's group may connect.
   sandboxSocket = path: maxConnections: {
     listenStreams = [ path ];

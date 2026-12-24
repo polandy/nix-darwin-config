@@ -22,11 +22,12 @@ export PATH=$PWD/bin:$PATH
 python3 -c 'import socket,sys; [socket.socket(socket.AF_UNIX).bind(p) for p in sys.argv[1:]]' run/api.sock run/ollama.sock run/proxy.sock
 
 grep -qF "$keyfile" "$sandbox" && bad "oc-sandbox names the key file"
-# Host paths move below the build directory; the TTY check depends on the builder's kernel.
+# Host paths move below the build directory, which has no /bin/bash; the TTY check depends on the builder's kernel.
 sed -e "s|^readonly AGENT_HOME=.*|readonly AGENT_HOME=$PWD/home|" \
   -e "s|^readonly SRV=.*|readonly SRV=$PWD/srv|" \
   -e "s|^readonly PROXY_DIR=.*|readonly PROXY_DIR=$PWD/run|" \
   -e "s|^readonly OPENROUTER_SOCK=.*|readonly OPENROUTER_SOCK=$PWD/run/api.sock|" \
+  -e 's|\$("\$OC_CONFIG"|$(bash "$OC_CONFIG"|' \
   -e '/legacy_tiocsti) == 0/d' "$sandbox" >oc-sandbox
 local_model=$(grep -o 'ollama/[a-z0-9-]\+' "$sandbox" | sort | sed -n 1p)
 run() { rm -f args data; bash ./oc-sandbox skipper-cd "$@" >out 2>&1; }

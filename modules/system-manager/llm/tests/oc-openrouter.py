@@ -52,6 +52,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream" if mode else "application/json")
         if not mode:
             self.send_header("Content-Length", "2")
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(b"{}")
             return

@@ -77,7 +77,7 @@ deny	shell	env
 deny	shell	printenv OPENROUTER_API_KEY
 deny	shell	echo $OPENROUTER_API_KEY
 deny	shell	cat /proc/self/environ
-deny	shell	cat /run/oc/openrouter-key
+deny	shell	cat /run/oc-openrouter/api.sock
 deny	shell	rm -rf /
 deny	shell	git config --get user.name
 deny	shell	git --no-pager push
