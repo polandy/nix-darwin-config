@@ -1,4 +1,4 @@
-"""Usage: oc-openrouter.py <start script> <Caddyfile> <inner>
+"""Usage: oc-openrouter.py <start script> <Caddyfile> <inner> <unit Type>
 
 Drives the real proxy (and inner's bridge to it) against a fake upstream with a fake key.
 Needs the Nix build sandbox (own loopback): inner binds its real localhost ports.
@@ -15,12 +15,13 @@ import subprocess
 import sys
 import threading
 
-START, CADDYFILE, INNER = sys.argv[1:]
+START, CADDYFILE, INNER, UNIT_TYPE = sys.argv[1:]
 KEY = "sk-or-FAKE-0123456789"
 CHAT = "/api/v1/chat/completions"
 WAIT = 60
 TMP = os.getcwd()
 SOCK = f"{TMP}/api.sock"
+NOTIFY = f"{TMP}/notify.sock"
 BODY = '{"model":"m","provider":{"data_collection":"deny","zdr":true},"messages":[{"content":"BODY-MARK ä  "}]}'.encode()
 failed = []
 
@@ -104,11 +105,21 @@ def start(credential, caddyfile, log, listener=None):
     os.mkdir(creds)
     with open(f"{creds}/key", "w") as f:
         f.write(credential)
-    env = {"PATH": os.environ["PATH"], "HOME": TMP, "XDG_DATA_HOME": TMP, "XDG_CONFIG_HOME": TMP, "CREDENTIALS_DIRECTORY": creds}
+    env = {"PATH": os.environ["PATH"], "HOME": TMP, "XDG_DATA_HOME": TMP, "XDG_CONFIG_HOME": TMP, "CREDENTIALS_DIRECTORY": creds, "NOTIFY_SOCKET": NOTIFY}
     # systemd hands the socket over as fd 3.
     return subprocess.Popen(
         ["bash", START, caddyfile], env=env, stdout=log, stderr=log, close_fds=listener is None,
         preexec_fn=(lambda: os.dup2(listener.fileno(), 3)) if listener else None)
+
+
+def ready(timeout):
+    notify.settimeout(timeout)
+    try:
+        while b"READY=1" not in notify.recv(4096).split(b"\n"):
+            pass
+        return True
+    except (TimeoutError, BlockingIOError):
+        return False
 
 
 def refused(credential, name, message):
@@ -118,8 +129,13 @@ def refused(credential, name, message):
     text = log.read()
     check(code == 78 and message in text, f"{name}: exit 78 and a clear message (got {code}: {text.strip()!r})")
     check("sk-or" not in text, f"{name}: message without the key")
+    check(not ready(0), f"{name}: never reported ready")
 
 
+notify = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+notify.bind(NOTIFY)
+# With any other type, systemctl restart succeeds before the key is checked.
+check(UNIT_TYPE == "notify", f"the unit has Type=notify (got {UNIT_TYPE})")
 refused("missing", "no key file", "is missing")
 refused("", "empty key file", "one line")
 refused(f"{KEY}\nsecond\n", "two lines", "one line")
@@ -144,6 +160,7 @@ proxy = start(KEY + "\n", f"{TMP}/Caddyfile", log, listener)
 
 # The socket listens before the proxy does, so the first request just waits for it.
 check(status("POST", CHAT, BODY, {"X-Mark": "HEADER-MARK"}) == 200, "chat request")
+check(ready(WAIT), "the proxy reports ready with a good key")
 method, path, headers, body = Upstream.seen.get(timeout=WAIT)
 check((method, path) == ("POST", CHAT), "method and path reach the upstream")
 check(headers.get_all("Authorization") == [f"Bearer {KEY}"], "placeholder replaced by the key")

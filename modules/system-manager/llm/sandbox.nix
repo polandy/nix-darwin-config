@@ -43,7 +43,8 @@ let
   inner = tool "inner" ''
     ${shellCheck "inner"}
     PATH=${lib.makeBinPath [ pkgs.bash pkgs.coreutils pkgs.curl pkgs.socat ]}:$PATH \
-      ${pkgs.python3}/bin/python3 ${./tests/oc-openrouter.py} ${config.systemd.services.oc-openrouter.serviceConfig.ExecStart} "$target"
+      ${pkgs.python3}/bin/python3 ${./tests/oc-openrouter.py} ${config.systemd.services.oc-openrouter.serviceConfig.ExecStart} "$target" \
+      ${config.systemd.services.oc-openrouter.serviceConfig.Type or "simple"}
   '';
   oc-config = tool "oc-config" ''
     ${shellCheck "oc-config"}
