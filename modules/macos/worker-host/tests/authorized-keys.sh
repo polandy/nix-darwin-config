@@ -27,7 +27,7 @@ EOF
 expect() { # expect <name> <rc> <stdout> <pattern in stderr, "" = silent>
   cases=$((cases + 1))
   local bad="" rc=0
-  env -i PATH="$T/bin:$PATH" F="$T" CLIENTS_FILE="$T/etc/allowed-clients" KEY_OPTIONS=restrict PUBLIC_KEY="ssh-ed25519 AAAA fanind" \
+  env -i PATH="$T/bin:$PATH" F="$T" CLIENTS_FILE="$T/etc/allowed-clients" TUNNEL=127.0.0.1:7421 PUBLIC_KEY="ssh-ed25519 AAAA fanind" \
     bash -euo pipefail <(cat "$here/../../pf-allowlist/clients.sh" "$here/../authorized-keys.sh") >"$T/out" 2>"$T/err" || rc=$?
   [ "$rc" = "$2" ] || bad="rc=$rc (want $2)"
   [ "$(cat "$T/out")" = "$3" ] || bad="$bad; stdout: $(cat "$T/out")"
@@ -41,7 +41,7 @@ expect() { # expect <name> <rc> <stdout> <pattern in stderr, "" = silent>
 }
 
 setup
-expect "key bound to the addresses" 0 'from="192.0.2.1,198.51.100.0/24",restrict ssh-ed25519 AAAA fanind' ""
+expect "key bound to the addresses" 0 'from="192.0.2.1,198.51.100.0/24",restrict,port-forwarding,permitlisten="127.0.0.1:7421" ssh-ed25519 AAAA fanind' ""
 
 setup; rm "$T/etc/allowed-clients"
 expect "file missing: no key" 1 "" "allowed-clients missing"
@@ -58,7 +58,7 @@ setup; printf '*\n2001:db8::1\n192.0.2.1",command="x\n!192.0.2.3\n' >"$T/etc/all
 expect "only invalid entries: no key" 1 "" "skipped invalid entry '\*'"
 
 setup; printf '*\n192.0.2.2\n' >"$T/etc/allowed-clients"
-expect "invalid entries are skipped" 0 'from="192.0.2.2",restrict ssh-ed25519 AAAA fanind' "skipped invalid entry '\*'"
+expect "invalid entries are skipped" 0 'from="192.0.2.2",restrict,port-forwarding,permitlisten="127.0.0.1:7421" ssh-ed25519 AAAA fanind' "skipped invalid entry '\*'"
 
 echo "$cases cases, $fails failed"
 [ "$fails" = 0 ]

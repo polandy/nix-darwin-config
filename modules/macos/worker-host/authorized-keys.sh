@@ -7,4 +7,4 @@ if [ "${#clients[@]}" = 0 ]; then
 fi
 
 from=$(IFS=,; echo "${clients[*]}")
-printf 'from="%s",%s %s\n' "$from" "$KEY_OPTIONS" "$PUBLIC_KEY"
+printf 'from="%s",restrict,port-forwarding,permitlisten="%s" %s\n' "$from" "$TUNNEL" "$PUBLIC_KEY"

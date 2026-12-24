@@ -11,7 +11,7 @@ let
     runtimeInputs = [ pkgs.coreutils ];
     runtimeEnv = {
       CLIENTS_FILE = fanind.allowedClientsFile;
-      KEY_OPTIONS = ''restrict,port-forwarding,permitlisten="${tunnel}"'';
+      TUNNEL = tunnel;
       PUBLIC_KEY = fanind.publicKey;
     };
     text = builtins.readFile ../pf-allowlist/clients.sh + builtins.readFile ./authorized-keys.sh;
