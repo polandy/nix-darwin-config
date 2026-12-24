@@ -8,7 +8,10 @@ let
 
   # Stable paths: a running hc core keeps its PATH across switches.
   wrapperDir = ".local/share/worker-host/bin";
-  pathDirs = [ "${home}/${wrapperDir}" "${home}/.local/share/mise/shims" ];
+  # For the shell to expand: each account has its own.
+  pathDirs = [ "$HOME/${wrapperDir}" "$HOME/.local/share/mise/shims" ];
+  quotedPathDirs = lib.concatMapStringsSep " " (dir: ''"${dir}"'') pathDirs;
+  accounts = [ user ] ++ lib.optional cfg.fanind.enable cfg.fanind.user;
 
   exporter = lib.attrByPath [ "my" "nodeExporter" ] { enable = false; } config;
 
@@ -48,7 +51,7 @@ let
   };
 in
 {
-  imports = [ ./containers.nix ];
+  imports = [ ./containers.nix ./fanind.nix ];
 
   options.my.workerHost = {
     enable = lib.mkEnableOption "what coding workers (Claude Code) need, with limits per process";
@@ -125,7 +128,7 @@ in
       systemPackages = [ check pkgs.bash pkgs.gnumake pkgs.gnugrep pkgs.gawk pkgs.shellcheck pkgs.gitleaks ];
     };
 
-    home-manager.users.${user} = { lib, ... }: {
+    home-manager.users = lib.genAttrs accounts (_: { config, lib, ... }: {
       imports = [ ../../home-manager/generic/claude-code ];
       # An unattended worker hangs at a prompt.
       my.claudeCode.askBeforeChanges = false;
@@ -140,18 +143,18 @@ in
         settings = {
           idiomatic_version_file_enable_tools = [ "go" "node" "bun" ];
           # A mise.toml with [env], tasks or templates is refused until trusted; nobody answers for an unattended worker.
-          trusted_config_paths = map (dir: "${home}/${dir}") [ "dev" ".worktrees" ];
+          trusted_config_paths = map (dir: "${config.home.homeDirectory}/${dir}") [ "dev" ".worktrees" ];
         };
       };
 
       # `brew shellenv` puts Homebrew first again; mise's activation comes later and still wins.
       programs.fish.shellInit = lib.mkAfter ''
-        fish_add_path --path --prepend --move ${lib.escapeShellArgs pathDirs}
+        fish_add_path --path --prepend --move ${quotedPathDirs}
       '';
       programs.zsh.initContent = lib.mkOrder 560 ''
         typeset -U path
-        path=(${lib.escapeShellArgs pathDirs} $path)
+        path=(${quotedPathDirs} $path)
       '';
-    };
+    });
   };
 }

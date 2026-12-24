@@ -22,6 +22,9 @@ env -i HOME=/Users/andy USER=andy /bin/bash -c '. "$1"; echo "$PATH"; echo "$GOM
 { read -r path; read -r procs memory vitest; read -r node_options; } <"$work/env"
 
 expect "PATH starts with" /Users/andy/.local/share/worker-host/bin:/Users/andy/.local/share/mise/shims "$(cut -d: -f1,2 <<<"$path")"
+# shellcheck disable=SC2016 # expands in the inner shell
+expect "another account gets its own directories" /Users/worker/.local/share/worker-host/bin:/Users/worker/.local/share/mise/shims \
+  "$(env -i HOME=/Users/worker USER=worker /bin/bash -c '. "$1"; echo "$PATH"' _ "$set_environment" | cut -d: -f1,2)"
 case ":$path:" in
   *:/run/current-system/sw/bin:*:/opt/homebrew/bin:*:/usr/bin:*) echo "ok   PATH: nix, Homebrew, macOS" ;;
   *) echo "FAIL PATH order: $path"; fails=$((fails + 1)) ;;

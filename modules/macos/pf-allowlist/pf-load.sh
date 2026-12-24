@@ -1,30 +1,6 @@
-# `<name>-pf-load`: loads the pf anchor of one port from its host-local allowlist; a missing, unsafe or empty file leaves loopback only.
+# `<name>-pf-load`: loads the pf anchor of one port from its host-local allowlist; a missing, unsafe or empty file leaves loopback only. Runs after clients.sh.
 
 log() { echo "$(date) $*" >&2; }
-# Runs every 5 minutes: allowlist warnings only when the result changes, so the log stays small.
-warnings=()
-warn() { warnings+=("$*"); }
-ipv4='^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$'
-
-root_only() { [ "$(stat -c '%u' "$1")" = 0 ] && [ $((0$(stat -c '%a' "$1") & 022)) = 0 ]; }
-
-clients=()
-if [ ! -f "$CLIENTS_FILE" ]; then
-  warn "$CLIENTS_FILE missing"
-elif ! root_only "$CLIENTS_FILE" || ! root_only "$(dirname "$CLIENTS_FILE")"; then
-  warn "$CLIENTS_FILE ignored: it and its directory must be owned by root and writable only by root"
-else
-  while read -r line || [ -n "$line" ]; do
-    line=${line%%#*}
-    line=${line//[[:space:]]/}
-    [ -z "$line" ] && continue
-    if [[ $line =~ $ipv4 ]]; then
-      clients+=("$line")
-    else
-      warn "$CLIENTS_FILE: skipped invalid entry '$line'"
-    fi
-  done <"$CLIENTS_FILE"
-fi
 
 table=""
 if [ ${#clients[@]} -gt 0 ]; then
@@ -49,6 +25,7 @@ if ! "$PFCTL" -s info 2>/dev/null | grep -q '^Status: Enabled'; then
   }
 fi
 if [ "$(cat "$LOADED_FILE" 2>/dev/null)" != "${#clients[@]}" ]; then
+  # Only when the result changes: this runs every 5 minutes, so the log stays small.
   for w in "${warnings[@]}"; do log "$w"; done
   log "loaded $ANCHOR with ${#clients[@]} client entries${clients[*]:+: ${clients[*]}}"
 fi
