@@ -37,12 +37,15 @@ check "piping into a shell" "\|${prefix}(ba|z|fi|da)?sh${end}"
 # Interpreters only when they read the script from stdin: `| python3 -m json.tool` is fine.
 check "piping into an interpreter" "\|${prefix}(python[0-9.]*|perl|ruby|node|osascript)[\"']?[[:space:]]*(-[[:space:]]*)?($|[;&|)])"
 
-# rm with both a recursive and a force flag, in any spelling or order.
-rm_args=$(printf '%s\n' "$cmd" | grep -Eo -- "${start}rm[[:space:]][^;&|)]*" || true)
-if printf '%s\n' "$rm_args" | grep -Eq -- '[[:space:]](-[a-zA-Z]*[rR]|--recursive)' &&
-  printf '%s\n' "$rm_args" | grep -Eq -- '[[:space:]](-[a-zA-Z]*f|--force)'; then
-  block "recursive forced delete"
-fi
+check_forced() { # check_forced <text>: rm with both a recursive and a force flag, in any spelling or order
+  local rm_args
+  rm_args=$(printf '%s\n' "$1" | grep -Eo -- "${start}rm[[:space:]][^;&|)]*" || true)
+  if printf '%s\n' "$rm_args" | grep -Eq -- '[[:space:]](-[a-zA-Z]*[rR]|--recursive)' &&
+    printf '%s\n' "$rm_args" | grep -Eq -- '[[:space:]](-[a-zA-Z]*f|--force)'; then
+    block "recursive forced delete"
+  fi
+}
+check_forced "$cmd"
 # Global options before the subcommand; a value may be a separate, quoted word.
 value="(\"[^\"]*\"|'[^']*'|[^[:space:]\"'])+"
 git="git([[:space:]]+(-[Cc]|--[a-z-]+)[[:space:]]+${value}|[[:space:]]+-${value})*[[:space:]]+"
@@ -73,6 +76,8 @@ mentions() { [[ ${1,,} =~ $mention || $1 =~ $pager ]]; }
 
 quoting=$'["\'\\\\]'
 bare=${raw//"$nl"/}
+# $'...' and $"..." are quotes, too.
+bare=${bare//\$[\'\"]/}
 bare=${bare//$quoting/}
 if ! mentions "$raw" && ! mentions "$bare"; then exit 0; fi
 
@@ -177,14 +182,16 @@ check_words() { # the blocks above once more, on the words of the current comman
   if ((recursive && force)) && ! only_text next; then block "recursive forced delete"; fi
 }
 
-stop() { # the parser cannot go on: ask, unless the rest of this command shows both flags of a forced delete
+stop() { # the parser cannot go on: ask, unless the rest shows an rm with both flags
   local rest=${raw:i} more
   end_word
+  rest=${rest//"$nl"/}
   rest=${rest//>&/}
   rest=${rest//$quoting/}
   read -ra more <<<"${rest%%[;&|$'\n']*}" || true
   words+=("${more[@]}")
   if ((${#words[@]})); then check_words; fi
+  check_forced "$rest"
   ask
 }
 
@@ -248,6 +255,8 @@ end_command() { # end_command <separator after it>
     [[ ${words[0]} == rm ]] || changed=1
   else
     others=1
+    # From here on, a name may stand for another command.
+    if [[ ${words[0]} =~ ^(function|alias)$ ]]; then doubt=1; fi
     for entry in "${words[@]}"; do
       if mentions "$entry"; then only_text "$1" || doubt=1; fi
     done
@@ -262,17 +271,27 @@ add() { # add <text>
   started=1
 }
 
-# Split into commands and words the way bash and zsh do; ask at anything that needs more than that.
+# Split into commands and words the way bash and zsh do. "No decision" is only right for a command read to its end:
+# stop at every construct that is not fully understood, since a lost quote turns commands into text.
+plain_expansion='^\{[A-Za-z_][A-Za-z0-9_]*(:?[-+=?][A-Za-z0-9_./,:@%+-]*)?\}'
 words=() literal=() quoted=()
 word="" started=0 is_literal=1 is_quoted=0 in_double=0
 i=0
 while ((i < ${#raw})); do
   c=${raw:i:1} next=${raw:i+1:1}
   i=$((i + 1))
-  # Substitutions, also in double quotes.
-  if [[ $c == '`' || $c$next == "\$(" ]]; then stop; fi
-  # ${x:=y} and $[x=y] assign.
-  if [[ $c$next == "\${" || $c$next == "\$[" ]]; then changed=1; fi
+  # Substitutions and arithmetic, also in double quotes.
+  if [[ $c == '`' || $c$next == "\$(" || $c$next == "\$[" ]]; then stop; fi
+  if [[ $c$next == "\${" ]]; then
+    # Quotes and expansions nested in it follow rules of their own.
+    [[ ${raw:i} =~ $plain_expansion ]] || stop
+    changed=1 # ${x:=y} assigns
+  fi
+  if [[ $c == "\\" ]]; then
+    [[ -n $next ]] || stop
+    # Without a blank before it, a continuation line can join two characters to an operator such as $( or <<.
+    [[ $next != $'\n' ]] || ((i == 1)) || [[ ${raw:i-2:1} == [[:blank:]] ]] || stop
+  fi
   if ((in_double)); then
     case $c in
       '"') in_double=0 ;;
@@ -314,6 +333,8 @@ while ((i < ${#raw})); do
         add "$next"
         i=$((i + 1))
       fi
+      # A comment, although the word has started.
+      [[ ${raw:i:1} != "#" ]] || stop
       ;;
     "(" | ")") stop ;;
     "'")

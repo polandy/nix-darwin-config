@@ -320,3 +320,96 @@ ask	git grep -nOrm x
 ask	rg --pre ./x y && rm f
 none	rg -n rm .
 none	git grep -n rm
+# Quotes nested in "${...}" (second review)
+ask	echo "${a:-"don't"}"; rm /etc/hosts; echo "${b:-"can't"}"
+ask	echo "${a:-"don't"}"; mv /etc/hosts /tmp/x; echo "${b:-"can't"}"
+deny	echo "${a:-"don't"}"; rm -r 2>&1 -f ~/x; echo "${b:-"can't"}"
+ask	echo "${x:-"'"}"; rm /etc/hosts # '
+ask	git commit -m "${x:-"'"}"; rm -r ~/dev # '
+ask	echo "${x#'"'}"; rm /etc/hosts # '
+# Only a plain ${name} or ${name:-word} is read; every other expansion asks
+none	git commit -m "${x} drops rm"
+none	git commit -m "${x:-a.b} drops rm"
+none	echo ${x} rm
+ask	echo "${x:-${y:-"'"}}"; rm /etc/hosts # '
+ask	echo "${x:-${y}}" rm
+ask	echo ${x#"'"} rm
+ask	echo ${x:-\'} rm
+ask	echo "${x:-\"}" rm
+ask	echo "${(q)x}" rm
+ask	echo "${x" rm
+ask	echo "${x:-`ls`}" rm
+# $'...' and $"..."
+ask	echo $'a\'b' rm
+ask	echo $'\''; rm /etc/hosts # '
+ask	echo a$'\''; rm /etc/hosts # '
+ask	echo $"a" rm
+ask	echo $"${x:-"'"}"; rm /etc/hosts # '
+ask	r$'m' /etc/hosts
+ask	r$"m" /etc/hosts
+ask	r$''m /etc/hosts
+none	echo "$'a rm"
+# Heredocs and here-strings
+ask	cat <<'EOF'\nit's rm\nEOF
+ask	cat <<EOF; rm /etc/hosts\n'\nEOF
+ask	cat <<-EOF\nrm\nEOF
+ask	cat <<<rm
+ask	echo a <<<"'" rm
+ask	git commit -F - <<'EOF'\ndrop rm\nEOF
+none	echo "a << b" rm
+# Backticks
+ask	echo `echo "'"`; rm /etc/hosts # '
+ask	echo "`echo "'"`"; rm /etc/hosts # '
+ask	echo "`echo \"'\"`"; rm /etc/hosts # '
+none	git commit -m 'drop `rm`'
+none	git commit -m "drop \`rm\`"
+# Arithmetic
+ask	echo $((1 + 1)) rm
+ask	echo "$((1 + 1))" rm
+ask	echo "$(("1"))"; rm /etc/hosts
+ask	echo $[1 + 1] rm
+ask	echo "$[1 + 1]" rm
+ask	echo "$["1"]" rm
+ask	((x = 1 << 2)); rm f
+# Comments
+ask	echo a # don't\nrm /etc/hosts # don't
+ask	# don't\nrm /etc/hosts # don't
+ask	echo a;# don't\nrm /etc/hosts # don't
+ask	echo a ># '\nrm /etc/hosts # '
+ask	echo a >&# '\nrm /etc/hosts # '
+none	echo a#b rm
+none	echo "# rm"
+# Line continuations: read between words, not inside one
+none	echo a \\n  rm
+none	git commit -m "a \\nrm"
+ask	echo a\\nb rm
+ask	echo "$\\n(rm /etc/hosts)"
+ask	echo $\\n(rm /etc/hosts)
+ask	echo $\\n'\''; rm /etc/hosts # '
+ask	echo "$\\n{x:-"'"}"; rm /etc/hosts # '
+ask	cat <\\n<EOF\n'\nEOF\nrm /etc/hosts # '
+ask	r\\nm /etc/hosts
+# Unbalanced quotes, and nothing behind a backslash
+ask	echo rm "a
+ask	echo rm 'a
+ask	echo "a" rm 'b"
+ask	rm f\
+ask	echo rm \
+# A command under another name
+ask	function echo { "$@"; }; echo rm /etc/hosts
+ask	alias echo=command\necho rm /etc/hosts
+# Both flags behind such a construct
+deny	echo "${x:-"a"}"; rm -r 2>&1 -f sub
+deny	echo $'a'; rm -r 2>&1 -f sub
+deny	echo $"a"; rm -r 2>&1 -f sub
+deny	echo "$(ls)"; rm -r 2>&1 -f sub
+deny	echo "$(rm -r 2>&1 -f sub)"
+deny	echo `rm -r 2>&1 -f sub`
+deny	echo $((1)); rm -r 2>&1 -f sub
+deny	echo $[1]; rm -r 2>&1 -f sub
+deny	cat <<EOF\na\nEOF\nrm -r 2>&1 -f sub
+deny	ls # a\nrm -r 2>&1 -f sub
+deny	echo a\\nb; rm -r 2>&1 \\n  -f sub
+deny	rm -r "${x:-"a"}" -f sub
+deny	rm -r $'a' -f sub
+ask	echo "${x:-"a"}"; rm -r "2>&1;" -f sub
