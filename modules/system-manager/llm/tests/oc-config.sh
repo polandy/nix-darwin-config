@@ -37,6 +37,7 @@ for p in "$first" unknown-repo; do
   cfg=$(run "$p" openrouter/test-model)
   jq -e '.model == "openrouter/test-model"' <<<"$cfg" >/dev/null || { echo "FAIL $p: model not set"; fail=1; }
   jq -e '.provider.openrouter == null' <<<"$cfg" >/dev/null || { echo "FAIL $p: openrouter under legacy key"; fail=1; }
+  jq -e '.providers.openrouter.settings.baseURL | test("^http://127[.]0[.]0[.]1:[0-9]+/api/v1$")' <<<"$cfg" >/dev/null || { echo "FAIL $p: openrouter baseURL"; fail=1; }
   jq -e '.providers.openrouter.body.provider.quantizations == ["fp4","nvfp4","fp8"]' <<<"$cfg" >/dev/null \
     || { echo "FAIL $p: quantizations"; fail=1; }
   jq -e '.providers.openrouter.body.provider.max_price == {prompt: 0.2, completion: 0.8}' <<<"$cfg" >/dev/null \

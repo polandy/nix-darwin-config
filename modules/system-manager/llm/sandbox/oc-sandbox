@@ -2,7 +2,7 @@
 # oc-sandbox <repo> [-c|--continue] [-s|--session <id>] [--model <id>] [--herdr <socket> <pane-id>]
 # oc-sandbox <repo> --run [--model <id>] [-s|--session <id>] [--title <text>]  < prompt
 # oc-sandbox <repo> --script  < bash-script
-# --script runs agent code (build, test, git diff) without key or sockets, never unprotected as aiagent.
+# --script runs agent code (build, test, git diff) without network sockets, never unprotected as aiagent.
 set -euo pipefail
 
 readonly AGENT=@agentUser@
@@ -11,7 +11,7 @@ readonly SRV=@agentDir@
 readonly OPENCODE=@opencode@ OPENCODE_MOUNT=@opencodeMount@
 readonly REPOS=@repoProfiles@
 readonly INNER=@inner@ OC_CONFIG=@ocConfig@
-readonly KEYFILE=@keyFile@
+readonly OPENROUTER_SOCK=@openrouterSocket@
 readonly PROXY_DIR=@socketDir@
 readonly DEFAULT_MODEL=@defaultModel@
 
@@ -90,8 +90,9 @@ if (( ! net )); then
 elif (( local_model )); then
   [[ -S $PROXY_DIR/ollama.sock ]] || die "$PROXY_DIR/ollama.sock missing (oc-ollama.socket)"
 else
-  [[ -r $KEYFILE ]] || die "key missing: $KEYFILE"
-  [[ -S $PROXY_DIR/proxy.sock ]] || echo "oc-sandbox: warning: $PROXY_DIR/proxy.sock missing, no network" >&2
+  [[ -S $OPENROUTER_SOCK ]] && systemctl is-active -q oc-openrouter.service \
+    || die "OpenRouter proxy not running (key file?): journalctl -u oc-openrouter"
+  [[ -S $PROXY_DIR/proxy.sock ]] || echo "oc-sandbox: warning: $PROXY_DIR/proxy.sock missing, no oc-net grants" >&2
 fi
 # No --new-session (breaks TUI resize): legacy_tiocsti=0 and sudo's use_pty stop TTY injection instead.
 [[ $(</proc/sys/dev/tty/legacy_tiocsti) == 0 ]] || die "dev.tty.legacy_tiocsti is not 0"
@@ -117,13 +118,14 @@ for f in passwd group hosts nsswitch.conf ld.so.cache localtime ssl ca-certifica
   [[ -e /etc/$f ]] && args+=(--ro-bind "/etc/$f" "/etc/$f")
 done
 [[ -d /nix/store ]] && args+=(--ro-bind /nix/store /nix/store)
-# Only the socket the model needs: local never gets egress, cloud never Ollama.
+# Only the sockets the model needs: local never gets egress or OpenRouter, cloud never Ollama.
 if (( ! net )); then
   :
 elif (( local_model )); then
   args+=(--dir "$PROXY_DIR" --ro-bind "$PROXY_DIR/ollama.sock" "$PROXY_DIR/ollama.sock")
-elif [[ -S $PROXY_DIR/proxy.sock ]]; then
-  args+=(--dir "$PROXY_DIR" --ro-bind "$PROXY_DIR/proxy.sock" "$PROXY_DIR/proxy.sock")
+else
+  args+=(--ro-bind "$OPENROUTER_SOCK" "$OPENROUTER_SOCK")
+  [[ ! -S $PROXY_DIR/proxy.sock ]] || args+=(--ro-bind "$PROXY_DIR/proxy.sock" "$PROXY_DIR/proxy.sock")
 fi
 
 args+=(
@@ -136,7 +138,6 @@ args+=(
   --chdir /work
 )
 fds=()
-(( local_model || ! net )) || { args+=(--ro-bind-data 3 /run/oc/openrouter-key); fds+=(3); }
 # Lay this run's opencode.json (model, data policy) over the global one (the v2 TUI has no -m).
 if (( ! script )); then
   config=$("$OC_CONFIG" "$profile" "${model:-$DEFAULT_MODEL}") || die "oc-config failed"
@@ -194,10 +195,9 @@ else
   oc_args=(--standalone "${oc_args[@]}")
 fi
 
-# Open fds 3 (key), 4 (config), 5 (prompt) only where they are needed.
+# Open fds 4 (config), 5 (prompt) only where they are needed.
 for fd in "${fds[@]}"; do
   case $fd in
-    3) exec 3<"$KEYFILE" ;;
     4) exec 4< <(printf '%s\n' "$config") ;;
     5) exec 5< <(printf '%s' "$prompt") ;;
   esac

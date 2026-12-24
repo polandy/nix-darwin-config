@@ -1,9 +1,10 @@
 #!/bin/sh
 # Runs inside the bwrap sandbox: bridges the host sockets to localhost ports, then starts opencode.
 set -eu
-if [ -r /run/oc/openrouter-key ]; then
-  OPENROUTER_API_KEY=$(cat /run/oc/openrouter-key)
-  export OPENROUTER_API_KEY
+# The proxy behind the socket replaces the placeholder with the key.
+if [ -S @openrouterSocket@ ]; then
+  export OPENROUTER_API_KEY=placeholder
+  socat TCP-LISTEN:@openrouterPort@,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:@openrouterSocket@ &
 fi
 if [ -S @socketDir@/proxy.sock ]; then
   socat TCP-LISTEN:@proxyPort@,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:@socketDir@/proxy.sock &

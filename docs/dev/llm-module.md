@@ -15,8 +15,27 @@ system-manager module: `hosts/coolermaster/system.nix` imports it and turns it o
   own rules. Helper scripts (`oc`, `oc-net`, `oc-shot`, `oc-preview`, `oc-outbox`) cover herdr,
   temporary network grants, screenshots and handing results out as files.
 - **Network guard.** The sandbox reaches the outside only through an egress proxy with an
-  allowlist, enforced by nftables for the agent user. With a local model it gets no key and no
-  egress at all, so private data stays on the host.
+  allowlist, enforced by nftables for the agent user. The allowlist is empty until `oc-net` opens a
+  grant (`tests/oc-net.sh`). With a local model there is no egress and no OpenRouter at all, so
+  private data stays on the host.
+- **OpenRouter proxy (`openrouter.nix`).** The sandbox talks to OpenRouter through a local proxy
+  that adds the key. `oc-openrouter.service` is a Caddy behind the unix socket
+  `/run/oc-openrouter/api.sock` (0660, group aiagent, no TCP port on the host). It passes only
+  `POST /api/v1/chat/completions` on to `https://openrouter.ai` and answers everything else with 403.
+  - The key is a systemd credential from `llm.sandbox.keyFile` (root, 0600). Without the file, or
+    with anything but one line in it, the start fails (`Type=notify`, so `systemctl restart` reports it) and the journal names the file;
+    `oc-sandbox` then refuses cloud models and points there, local models and `--script` still work.
+  - `oc-sandbox` binds the socket for cloud models only; `inner` bridges it to
+    `127.0.0.1:<llm.ports.openrouter>` inside the sandbox and sets
+    `OPENROUTER_API_KEY=placeholder`, because opencode wants a value. opencode finds the port
+    through `providers.openrouter.settings.baseURL`; the legacy `provider.openrouter.options.baseURL`
+    does not work in opencode 2.5.0.
+  - The request body passes unchanged, so the data policy below still comes from `opencode.json`.
+    Responses are streamed unbuffered; when the client goes away, the upstream request ends too.
+  - No access log; error lines are written without the request, so no header or body gets into the journal.
+  - systemd owns the socket, so running sandboxes keep their connection when the proxy restarts.
+  - `tests/oc-openrouter.py` runs the unit's own command and `inner` at build time against a fake
+    upstream with a fake key; `tests/oc-sandbox-key.sh` checks what `oc-sandbox` hands to bwrap.
 - **Model classes.** Models are defined once (`llm.models`); the policy groups four of them into
   classes: `cloud` (the default for workers), `cloud-fallback` (chosen only by the owner or the
   orchestrator when `cloud` is down or keeps failing; there is no automatic model fallback),
@@ -50,10 +69,10 @@ system-manager module: `hosts/coolermaster/system.nix` imports it and turns it o
   endpoints found ... quantization". `gpt-sol` and `minimax-flash` are no policy classes; pick
   them with `--model`.
   `tests/oc-config.sh` checks the choice at build time. The OpenRouter block must use the v2 key
-  `providers`: opencode 2.2.7 silently drops `body` under the legacy `provider` key.
+  `providers`: opencode (checked with 2.5.0) silently drops `body` under the legacy `provider` key.
 - **Permissions (auto mode).** bwrap is the security boundary: user aiagent, only the clone as
   `/work` writable (plus `/tmp` and the per-repo opencode state), no network but the model's
-  endpoint, no secrets but the read-only key. So opencode's rules (`permissions.nix`) allow normal
+  endpoint, no secrets. So opencode's rules (`permissions.nix`) allow normal
   work without prompts: read, edit and any shell command; outside `/work` only `/tmp`, `/usr`,
   `/nix/store` and `/etc`. Only unknown future actions still ask.
   - Denied, never asked, even if bwrap had a hole: git push/remote/config (with any global
@@ -64,12 +83,10 @@ system-manager module: `hosts/coolermaster/system.nix` imports it and turns it o
     in a sandbox clone, whose `.git/hooks` the agent controls), web fetch/search,
     the v2 Code Mode tool `execute` (its runtime has `fetch`; the sandbox has no MCP servers, so
     nothing is lost), and `doom_loop` (an unattended run has nobody to answer the prompt, so a repeating call stops).
-  - The key, best effort: `/run`, `/proc`, `env`, `printenv`, anything naming `OPENROUTER`,
-    `os.environ`. inner exports the key into opencode's environment, which every
-    shell command inherits, and `perl`, `awk` or `bash -c` can still print it; moving the key
-    out of the environment is still open (the GitHub broker below keeps only its own token out). `*OPENROUTER*` also blocks grepping for the
-    name; accepted. The `.env` deny covers the read tool only (`cat .env` is a shell command).
-  - opencode 2.2.7 concatenates the rules of all config files and takes the last match, with `*`
+  - Environment and sockets, as defense in depth: `/run`, `/proc`, `env`, `printenv`, anything
+    naming `OPENROUTER`, `os.environ`. The environment holds only a placeholder for the key.
+    `*OPENROUTER*` also blocks grepping for the name; accepted. The `.env` deny covers the read tool only (`cat .env` is a shell command).
+  - opencode (checked with 2.5.0) concatenates the rules of all config files and takes the last match, with `*`
     as a wildcard over the whole command text. The shell denies are pattern matches, not a parser:
     wrappers (`bash -c`, `timeout`, `xargs`) get past them, so they are defense in depth on top of
     bwrap. A `git -C` command with the word `push`, `remote` or `config` in its message is denied too.

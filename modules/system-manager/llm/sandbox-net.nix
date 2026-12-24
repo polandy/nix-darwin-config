@@ -77,7 +77,7 @@ in
       "${etcPath cfg.sandboxNetDir}/base.filter" = {
         replaceExisting = true;
         text = ''
-          openrouter.ai
+          # empty: OpenRouter goes through its own socket (openrouter.nix)
         '';
       };
     };

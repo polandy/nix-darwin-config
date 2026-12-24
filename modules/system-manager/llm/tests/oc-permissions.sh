@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: oc-permissions.sh <cases> <opencode.json> [<repo.json>]
-# Mirrors opencode 2.2.7: last match wins (none: ask); a trailing ` *` also matches nothing.
+# Mirrors opencode (checked with 2.5.0): last match wins (none: ask); a trailing ` *` also matches nothing.
 set -euo pipefail
 cases=$1; shift
 rules=$(jq -s '[.[].permissions // [] | .[]]' "$@")

@@ -1,7 +1,7 @@
 # coolermaster: host-local files
 
 Some of coolermaster's state lives only on the host and is not managed by Nix: LAN addresses (this
-repo is public), the opencode sandbox's agent user, its key and its sudoers rules. Create them by
+repo is public), the opencode sandbox's agent user, the OpenRouter key and the sudoers rules. Create them by
 hand on a fresh install, before the first `just switch`.
 fanind's binary, config and tokens are listed in [fanind.md](fanind.md).
 
@@ -53,7 +53,7 @@ header of `sandbox/oc-sandbox`). The host needs:
 | What | Why |
 |---|---|
 | user `aiagent` (own group, no login, locked, home 0700) | the sandbox runs as this user; nft rules match its uid |
-| `/home/aiagent/.openrouter-apikey` (aiagent, 0600, one line) | `llm.sandbox.keyFile`; read at runtime, never in the store; limits and renewal in [OpenRouter key](#openrouter-key) |
+| `/etc/oc-openrouter/key` (root, 0600, one line) | `llm.sandbox.keyFile`: the OpenRouter proxy adds this key to the sandbox's requests; without it cloud models do not start, the rest of the sandbox works. Setup, limits and renewal in [OpenRouter key](#openrouter-key) |
 | `/etc/sudoers.d/aiagent` (root, 0440) | andy may start the sandbox as aiagent and open grants with `oc-net` |
 | `/srv/aiagent` (aiagent, 0750, ACL `u:andy:rx`) | clones the agent works in (`llm.sandbox.repos`) |
 | `/etc/oc-pr/github-token` (root, 0600, one line) | `llm.sandbox.github.tokenFile`: the GitHub broker's token (`oc-pr`, see [GitHub token](#github-token)); without it `oc-pr` fails, the rest of the sandbox works |
@@ -66,9 +66,7 @@ rules come from `oc-nft.service`.
 sudo useradd -m -s /usr/bin/nologin -U aiagent
 sudo passwd -l aiagent
 sudo chmod 700 /home/aiagent
-# place the key yourself, e.g. with an editor as root, then:
-sudo chown aiagent:aiagent /home/aiagent/.openrouter-apikey
-sudo chmod 600 /home/aiagent/.openrouter-apikey
+# the OpenRouter key: see "OpenRouter key" below
 
 printf '%s\n' 'andy ALL=(aiagent) NOPASSWD: /usr/local/bin/oc-sandbox' \
   'andy ALL=(root) NOPASSWD: /usr/local/bin/oc-net' > aiagent.sudoers
@@ -81,7 +79,8 @@ sudo setfacl -m u:andy:rx /srv/aiagent
 
 ### OpenRouter key
 
-Set by hand at <https://openrouter.ai/settings>:
+The sandbox talks to OpenRouter through a local proxy that adds the key
+([llm-module.md](../dev/llm-module.md)). Set by hand at <https://openrouter.ai/settings>:
 
 - Keys → the sandbox key: credit limit 15 USD, reset weekly, expiry in 90 days. The budget is
   sized for at most 3 parallel workers; more runs fail on the in-flight reservation (`402`).
@@ -91,15 +90,22 @@ Set by hand at <https://openrouter.ai/settings>:
   that collect data. The account setting is the upper bound: with "ZDR endpoints only" on, the
   public repos get ZDR too. Turn it off only if the public repos should use the wider choice.
 
-Replace the key without putting it into shell history or argv:
+Create the file, or replace the key in it, without putting the key into shell history or argv:
 
 ```bash
-sudoedit /home/aiagent/.openrouter-apikey   # one line
-sudo chown aiagent:aiagent /home/aiagent/.openrouter-apikey
-sudo chmod 600 /home/aiagent/.openrouter-apikey
+sudo install -d -m 0700 -o root -g root /etc/oc-openrouter
+sudo test -e /etc/oc-openrouter/key || sudo install -m 0600 -o root -g root /dev/null /etc/oc-openrouter/key
+sudoedit /etc/oc-openrouter/key           # paste the key, one line
+sudo systemctl restart oc-openrouter      # the proxy reads the key only at start; not before the first switch
+systemctl is-active oc-openrouter         # active; otherwise: journalctl -u oc-openrouter -n 5 --no-pager
 ```
 
-Check after a switch (as andy), then look at <https://openrouter.ai/activity> for the provider,
+With a bad key the restart itself fails. After fixing the key, also restart sandboxes that were already
+running; if systemd refuses the restart because of too many attempts, wait 10 seconds.
+An editor with persistent undo may keep the replaced key in its undo file, so delete the old key at
+OpenRouter after replacing it.
+
+Check after a switch or a new key (as andy), then look at <https://openrouter.ai/activity> for the provider,
 ZDR and quantization:
 
 ```bash
@@ -107,6 +113,35 @@ jq '.classes | keys' /etc/llm-policy.json   # contains cloud-fallback
 echo 'Reply only: PONG' | sudo -u aiagent /usr/local/bin/oc-sandbox skipper-cd --run
 echo 'Reply only: PONG' | sudo -u aiagent /usr/local/bin/oc-sandbox skipper-cd --run \
   --model openrouter/z-ai/glm-5.3-flash   # cloud-fallback
+```
+
+#### Move from `/home/aiagent/.openrouter-apikey`
+
+Once, for hosts set up before the proxy existed. In this order, with no sandbox running:
+
+1. Copy the current key to its new place (prints nothing):
+
+   ```bash
+   sudo install -d -m 0700 -o root -g root /etc/oc-openrouter
+   sudo install -m 0600 -o root -g root /home/aiagent/.openrouter-apikey /etc/oc-openrouter/key
+   ```
+
+2. `just switch`, then `sudo oc-net reset`: the running egress proxy takes over the new allowlist.
+   `sudo oc-net status` lists no host.
+3. Run the check above; both runs answer PONG.
+4. Create a new key at OpenRouter with the limits above, put it into the file, restart the proxy
+   and run the check again.
+5. Delete the old key at OpenRouter.
+6. Remove the old copy: `sudo rm /home/aiagent/.openrouter-apikey`.
+
+Way back: revert the change in this repo, then copy the key back, switch, reset the allowlist and
+remove the new key file.
+
+```bash
+sudo install -m 0600 -o aiagent -g aiagent /etc/oc-openrouter/key /home/aiagent/.openrouter-apikey
+just switch
+sudo oc-net reset
+sudo rm /etc/oc-openrouter/key
 ```
 
 ### GitHub token

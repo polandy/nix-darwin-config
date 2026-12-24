@@ -46,8 +46,9 @@ let
         })
         localModels;
     };
-    # v2 key: opencode 2.2.7 drops "body" under the legacy "provider" key.
+    # v2 key: opencode 2.5.0 drops "body" and the base URL under the legacy "provider" key.
     providers.openrouter = {
+      settings.baseURL = "http://127.0.0.1:${toString cfg.ports.openrouter}/api/v1";
       body.provider = routing // dataPolicy.${data};
       models = lib.mapAttrs'
         (_: m: lib.nameValuePair (lib.removePrefix "openrouter/" m.id) ((modelBody data m) // {

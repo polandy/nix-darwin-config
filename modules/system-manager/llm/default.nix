@@ -9,6 +9,7 @@ in
     ./ollama.nix
     ./firewall.nix
     ./filter.nix
+    ./openrouter.nix
     ./sandbox.nix
     ./sandbox-net.nix
     ./pr-broker.nix
@@ -81,7 +82,7 @@ in
     socketDir = mkOption {
       type = types.str;
       default = "/run/oc-proxy";
-      description = "Sockets the sandbox reaches the host through (egress proxy, Ollama filter).";
+      description = "Sockets the sandbox reaches the host through (egress proxy, Ollama filter, GitHub broker).";
     };
 
     sandboxNetDir = mkOption {
@@ -93,10 +94,10 @@ in
     sandbox = {
       keyFile = mkOption {
         type = types.str;
-        example = "/home/aiagent/.openrouter-apikey";
+        default = "/etc/oc-openrouter/key";
         description = ''
-          Host-local file with the OpenRouter key, readable only by the agent user.
-          Only its path is configured; the key never enters the Nix store.
+          Host-local file (root, 0600) with the OpenRouter key; systemd hands it to the proxy
+          (openrouter.nix) as a credential. Created by hand; never in the store or the sandbox.
         '';
       };
 
@@ -163,6 +164,11 @@ in
         type = types.port;
         default = 3128;
         description = "tinyproxy, the sandbox's egress proxy on localhost.";
+      };
+      openrouter = mkOption {
+        type = types.port;
+        default = 11436;
+        description = "OpenRouter proxy, on the sandbox's own localhost only; the host has just the socket.";
       };
     };
 
