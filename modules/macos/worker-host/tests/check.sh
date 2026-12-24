@@ -18,14 +18,14 @@ vm() { # vm <status> <memory in bytes>
 
 setup() {
   T=$(mktemp -d)
-  mkdir -p "$T/bin" "$T/login" "$T/worker" "$T/home/dev/worktrees" "$T/home/.claude" "$T/home/.ssh"
-  for tool in worker/claude login/git login/go login/node; do
+  mkdir -p "$T/bin" "$T/login" "$T/home/worker" "$T/home/dev/worktrees" "$T/home/.claude" "$T/home/.ssh" "$T/home/.local/bin"
+  for tool in home/worker/claude home/.local/bin/fanin login/git login/go login/node; do
     printf '#!/bin/sh\n' >"$T/$tool"
     chmod +x "$T/$tool"
   done
   ln -s "$(command -v printenv)" "$T/login/printenv"
   echo 'export GOMAXPROCS=4 GOMEMLIMIT=2GiB' >"$T/login.env"
-  { cat "$T/login.env"; echo "export PATH='$T/worker:$T/bin:$PATH' F='$T' HOME='$T/home'"; } >"$T/core.env"
+  { cat "$T/login.env"; echo "export PATH='$T/home/worker:$T/bin:$PATH' F='$T' HOME='$T/home'"; } >"$T/core.env"
   # One for the login shell, one for the hc core; paths baked in, like the login shell's.
   for dir in login bin; do
     cat >"$T/$dir/docker" <<EOF
@@ -45,7 +45,7 @@ EOF
   fake login-shell "[ \"\$1\" = -c ] || exit 64
 [ -n \"\${LEAK:-}\" ] && { echo leaked; exit; }
 . '$T/login.env'
-PATH='$T/worker:$T/login'
+PATH='$T/home/worker:$T/login'
 eval \"\$2\""
   # shellcheck disable=SC2016 # expands in the fake
   fake claude '[ "$*" = "auth status --json" ] || exit 64
@@ -78,7 +78,8 @@ exec env -i /bin/bash -c ". \"\$0\"; exec \"\$@\"" "$F/core.env" "$@"'
   # shellcheck disable=SC2016
   fake socketfilterfw 'cat "$F/firewall"'
   # shellcheck disable=SC2016
-  fake id '[ "$*" = -u ] && exec '"$(type -P id)"' -u; [ "$*" = "-u worker" ] && cat "$F/uid"'
+  fake id '[ "$*" = -u ] && exec '"$(type -P id)"' -u; [ "$*" = -un ] && exec cat "$F/account"; [ "$*" = "-u worker" ] && cat "$F/uid"'
+  echo andy >"$T/account"
   # Like Apple's: the answer on stdout, exit 67 for "no"; reading a group that does not exist fails.
   # shellcheck disable=SC2016
   fake dseditgroup 'case "$*" in
@@ -108,7 +109,7 @@ esac'
 run() {
   env -i PATH="$T/bin:$PATH" F="$T" HOME="$T/home" USER=andy LEAK=1 "${CALLER_ENV[@]}" \
     LOGIN_SHELL="$T/bin/login-shell" TOOLS="claude git go node" EXPECT_ENV="GOMAXPROCS=4 GOMEMLIMIT=2GiB" \
-    WORKER_CLAUDE="$T/worker/claude" CLAUDE="$T/bin/claude" \
+    WORKER_CLAUDE=worker/claude CLAUDE="$T/bin/claude" \
     DOCKER_SIZE="$SIZE" DOCKER_JOB=system/colima DOCKER_LOG=/colima.log MAX_WORKERS=2 WARN_SESSIONS=3 \
     EXPORTER_URL="${EXPORTER-http://127.0.0.1:9100}" EXPORTER_PF_LOADED="$T/exporter-pf.loaded" EXPORTER_CLIENTS=/etc/node-exporter/allowed-clients FIREWALL="$T/bin/socketfilterfw" \
     FANIND_USER="${FANIND-worker}" FANIND_UID=550 FANIND_KEYS="$T/bin/fanind-keys" FANIND_CLIENTS=/etc/worker-host/allowed-clients DSEDITGROUP="$T/bin/dseditgroup" \
@@ -117,12 +118,18 @@ run() {
   echo $? >"$T/rc"
 }
 
+as_worker() { # fanind's account: a git identity, but no key, gh login or Docker
+  echo worker >"$T/account"
+  rm "$T/git.commit.gpgsign" "$T/git.user.signingkey" "$T/home/.ssh/id.pub"
+  touch "$T/gh_401" "$T/ssh_denied" "$T/docker_down.login" "$T/docker_down.bin"
+}
+
 expect() { # expect <name> <rc> <pattern in the output>... ; every FAIL or warn line needs a "->" line with the missing step
   cases=$((cases + 1))
   local name=$1 want=$2 rc bad="" pattern
   shift 2
   rc=$(cat "$T/rc")
-  [ "$rc" = "$want" ] || bad="rc=$rc (want $want)"
+  [ "$rc" = "$want" ] || bad="$bad; rc=$rc (want $want)"
   for pattern in "$@"; do
     grep -q -- "$pattern" "$T/out" || bad="$bad; no '$pattern'"
   done
@@ -141,7 +148,7 @@ expect "healthy" 0 "PATH of a non-interactive shell" "limits set" "toolchains in
 setup; rm "$T/login/go" "$T/login/node"; run
 expect "tools missing on the non-interactive PATH" 1 "FAIL.*not on the PATH.*: go node" "just switch"
 
-setup; mkdir "$T/brew"; cp "$T/worker/claude" "$T/brew/"; sed "s|^PATH=.*|PATH='$T/brew:$T/login'|" "$T/bin/login-shell" >"$T/shell"; cat "$T/shell" >"$T/bin/login-shell"; run
+setup; mkdir "$T/brew"; cp "$T/home/worker/claude" "$T/brew/"; sed "s|^PATH=.*|PATH='$T/brew:$T/login'|" "$T/bin/login-shell" >"$T/shell"; cat "$T/shell" >"$T/bin/login-shell"; run
 expect "another claude first on the PATH" 1 "FAIL.*claude is $T/brew/claude"
 
 setup; echo 'export GOMAXPROCS=4' >"$T/login.env"; run
@@ -305,6 +312,34 @@ expect "fanind's key without an address" 1 "FAIL.*fanind's SSH key.*/etc/worker-
 
 setup; rm "$T/uid"; touch "$T/no_address"; FANIND="" run
 expect "host without fanind's account" 0 "sessions open: 1"
+
+setup; as_worker; run
+grep -qE 'gh is|GitHub|be signed|Docker answers' "$T/out" && { echo "FAIL fanind's account is checked for what it does not need"; fails=$((fails + 1)); }
+expect "healthy in fanind's account" 0 "account worker, for fanind's workers" "PATH of a non-interactive shell" "claude is logged in" "hc starts $T/home/worker/claude" "git identity set" "no Docker" "fanin binary" "account worker: no administrator" "fanind's SSH key is bound"
+
+setup; as_worker; rm "$T/docker_down.login"; run
+expect "Docker reachable from fanind's account" 1 "FAIL.*Docker answers in this account" "docker context ls"
+
+setup; as_worker; rm "$T/docker_down.bin"; run
+expect "Docker reachable from fanind's account through hc" 1 "FAIL.*Docker answers in this account"
+
+setup; as_worker; SIZE="" run
+expect "fanind's account on a host without containers" 0 "no Docker"
+
+setup; as_worker; rm "$T/git.user.email"; run
+expect "no git identity in fanind's account" 1 "FAIL.*git identity"
+
+setup; as_worker; echo true >"$T/git.commit.gpgsign"; run
+expect "signing on in fanind's account, which has no key" 1 "FAIL.*signing is on"
+
+setup; as_worker; rm "$T/home/.local/bin/fanin"; run
+expect "no fanin binary in fanind's account" 1 "FAIL.*fanin.*missing" "docs/user/ammi.md"
+
+setup; as_worker; echo "0 /run/current-system/sw/bin/hc serve" >"$T/core"; touch "$T/claude_out"; run
+expect "no hc core in fanind's account" 1 "FAIL.*no hc core runs" "sudo -iu worker"
+
+setup; echo worker >"$T/account"; FANIND="" run
+expect "an account named worker without fanind is a plain one" 0 "commits can be signed"
 
 setup; run --bogus
 expect "unknown argument" 2 "usage: worker-check"

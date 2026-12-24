@@ -24,6 +24,16 @@ in_login_shell() {
   env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$LOGIN_SHELL" -c "$1" 2>/dev/null || true
 }
 
+# In fanind's account: it delivers with fanind's credentials, so a missing gh login, key or Docker is no fault here.
+as_fanind=""
+login="an SSH login outside herdr"
+if [ -n "${FANIND_USER:-}" ] && [ "$(id -un)" = "$FANIND_USER" ]; then
+  as_fanind=1
+  login="sudo -iu $FANIND_USER"
+  pass "checked as account $FANIND_USER, for fanind's workers"
+fi
+worker_claude="$HOME/$WORKER_CLAUDE"
+
 read -ra wanted <<<"$TOOLS"
 missing=()
 for tool in "${wanted[@]}"; do
@@ -32,8 +42,8 @@ done
 found=$(in_login_shell "command -v claude")
 if [ "${#missing[@]}" -gt 0 ]; then
   fail "not on the PATH of a non-interactive shell: ${missing[*]}" "just switch; then cd ~ && mise install"
-elif [ "$found" != "$WORKER_CLAUDE" ]; then
-  fail "claude is $found, not the low-priority wrapper $WORKER_CLAUDE" "just switch"
+elif [ "$found" != "$worker_claude" ]; then
+  fail "claude is $found, not the low-priority wrapper $worker_claude" "just switch"
 else
   pass "PATH of a non-interactive shell has ${wanted[*]}"
 fi
@@ -79,7 +89,7 @@ fi
 in_hc() {
   hc exec --timeout 20 --cwd "$HOME" "$@" 2>&1 </dev/null
 }
-fresh="hc server restart --fresh, in an SSH login outside herdr"
+fresh="hc server restart --fresh, in $login"
 # Any hc command, `server status` too, starts a core when none runs, and that core keeps this shell's environment for later workers: look first.
 core_runs() {
   "$PS" -axo uid=,command= | awk -v uid="$(id -u)" '$1 == uid && $2 ~ /(^|\/)(hc|herdr-core)$/ && $3 == "serve" { found = 1 } END { exit !found }'
@@ -87,7 +97,7 @@ core_runs() {
 
 hc_answers=""
 if ! core_runs; then
-  fail "no hc core runs; logins and signing not checked" "hc ls, in an SSH login outside herdr: starts one with that login's environment"
+  fail "no hc core runs; logins and signing not checked" "hc ls, in $login: starts one with that login's environment"
 elif ! in_hc true >/dev/null; then
   fail "hc runs no program here; logins and signing not checked" "hc server status"
 else
@@ -97,8 +107,8 @@ else
   for limit in "${limits[@]}"; do
     [ "$(in_hc printenv "${limit%%=*}" || true)" = "${limit#*=}" ] || wrong+=("$limit")
   done
-  if [ "$started" != "$WORKER_CLAUDE" ]; then
-    fail "hc starts ${started:-no claude}, not $WORKER_CLAUDE" "$fresh"
+  if [ "$started" != "$worker_claude" ]; then
+    fail "hc starts ${started:-no claude}, not $worker_claude" "$fresh"
   elif [ "${#wrong[@]}" -gt 0 ]; then
     fail "hc starts programs without ${wrong[*]}" "$fresh"
   else
@@ -114,7 +124,9 @@ else
   *) fail "claude auth status gave no answer through hc (exit $status)" "hc exec --cwd ~ $CLAUDE auth status" ;;
   esac
 
-  if in_hc gh auth status >/dev/null; then
+  if [ -n "$as_fanind" ]; then
+    : # no gh login here
+  elif in_hc gh auth status >/dev/null; then
     pass "gh is logged in"
   else
     fail "gh is not logged in, or its token is invalid" "gh auth login"
@@ -123,10 +135,15 @@ else
   name=$(in_hc git config --get user.name || true)
   email=$(in_hc git config --get user.email || true)
   key=$(in_hc git config --get user.signingkey || true)
+  signs=$(in_hc git config --get commit.gpgsign || true)
   # shellcheck disable=SC2016 # expands in the inner shell
   if [ -z "$name" ] || [ -z "$email" ]; then
     fail "git identity missing (user.name, user.email)" "just switch"
-  elif [ "$(in_hc git config --get commit.gpgsign || true)" != true ]; then
+  elif [ -n "$as_fanind" ] && [ "$signs" = true ]; then
+    fail "commit signing is on, but this account has no key: commits fail" "git config --show-origin --get commit.gpgsign"
+  elif [ -n "$as_fanind" ]; then
+    pass "git identity set: $name, unsigned commits"
+  elif [ "$signs" != true ]; then
     fail "commit signing is off" "just switch"
   elif [ ! -e "$key" ]; then
     fail "signing key ${key:-(none)} missing" "ssh-keygen -t ed25519, add it to GitHub, update hosts/ammi/home.nix"
@@ -136,16 +153,31 @@ else
     pass "commits can be signed as $name"
   fi
 
-  github=$(in_hc "$SSH" -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com || true)
-  if [[ $github == *"successfully authenticated"* ]]; then
-    pass "GitHub accepts the SSH key"
-  else
-    fail "GitHub over SSH: ${github##*$'\n'}" "ssh -T git@github.com"
+  if [ -z "$as_fanind" ]; then
+    github=$(in_hc "$SSH" -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com || true)
+    if [[ $github == *"successfully authenticated"* ]]; then
+      pass "GitHub accepts the SSH key"
+    else
+      fail "GitHub over SSH: ${github##*$'\n'}" "ssh -T git@github.com"
+    fi
   fi
 fi
 
+if [ -n "$as_fanind" ]; then
+  # The VM mounts the main account's ~/dev writable: its socket would open that directory.
+  if [ -n "$(in_login_shell 'docker version >/dev/null && echo yes')" ] || { [ -n "$hc_answers" ] && in_hc docker version >/dev/null; }; then
+    fail "Docker answers in this account, which must not reach it" "docker context ls; docs/user/ammi.md, Workers from fanind"
+  else
+    pass "no Docker in this account, on purpose"
+  fi
+
+  if [ -x "$HOME/.local/bin/fanin" ]; then
+    pass "fanin binary in place"
+  else
+    fail "$HOME/.local/bin/fanin missing" "docs/user/ammi.md, Workers from fanind"
+  fi
 # Docker as a worker gets it.
-if [ -n "${DOCKER_SIZE:-}" ]; then
+elif [ -n "${DOCKER_SIZE:-}" ]; then
   restart="tail $DOCKER_LOG; sudo launchctl kickstart -k $DOCKER_JOB"
   # Colima lists the VM's size, docker shows that the daemon in it answers.
   running=$(in_login_shell 'docker version >/dev/null && colima list --json' | jq -r 'select(.name == "default" and .status == "Running")

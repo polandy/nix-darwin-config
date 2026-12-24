@@ -4,7 +4,6 @@
 let
   cfg = config.my.workerHost;
   user = config.system.primaryUser;
-  inherit (config.users.users.${user}) home;
 
   # Stable paths: a running hc core keeps its PATH across switches.
   wrapperDir = ".local/share/worker-host/bin";
@@ -35,7 +34,8 @@ let
       WARN_SESSIONS = toString cfg.warnSessions;
       TOOLS = lib.concatStringsSep " " ([ "claude" "hc" "git" "gh" "jq" "shellcheck" "gitleaks" "make" "mise" ] ++ lib.optionals cfg.containers.enable [ "docker" "colima" ] ++ cfg.commands);
       EXPECT_ENV = lib.concatStringsSep " " (lib.mapAttrsToList (name: value: "${name}=${value}") limits);
-      WORKER_CLAUDE = "${home}/${wrapperDir}/claude";
+      # Below the home directory of the account that runs the check.
+      WORKER_CLAUDE = "${wrapperDir}/claude";
       CLAUDE = "/opt/homebrew/bin/claude";
       # Apple's: the ones that know UseKeychain, and that git on macOS signs with.
       SSH = "/usr/bin/ssh";

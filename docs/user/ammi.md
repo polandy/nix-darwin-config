@@ -192,7 +192,7 @@ worker-check                  # on ammi
 ssh ammi worker-check         # as the orchestrator reaches it
 ```
 
-It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing: it does not start a core, which would keep the caller's environment, so after a reboot, until the nuc or an `hc` command has started one, it reports that none runs. It prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), node_exporter and its pf allowlist ([Host metrics](#host-metrics)), fanind's account and key ([Workers from fanind](#workers-from-fanind)), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count.
+It runs the login and signing checks through `hc exec`, with the environment a worker gets, so a key or token that only your shell has does not count. It changes nothing: it does not start a core, which would keep the caller's environment, so after a reboot, until the nuc or an `hc` command has started one, it reports that none runs. It prints `ok` or the missing step for each point: PATH, limits, toolchains, directories, `CLAUDE.md` and guard hook, the `claude` and `gh` logins, signing, GitHub over SSH, whether `hc` starts the right `claude` with the current limits, Docker (answers in a non-interactive shell and through `hc`, the VM has the configured size, compose and buildx found), node_exporter and its pf allowlist ([Host metrics](#host-metrics)), fanind's account and key ([Workers from fanind](#workers-from-fanind)), and the number of open Claude sessions. It exits 1 if a point fails; a warning does not count. In fanind's account it checks what that account needs instead: a git identity and the `fanin` binary, no `gh` login, signing or GitHub over SSH, and that Docker does **not** answer.
 
 Off: `my.workerHost.enable = false` in `hosts/ammi/default.nix`, then `just switch`.
 
@@ -228,6 +228,7 @@ Check:
 
 ```bash
 worker-check                                                     # on ammi: account, Remote Login, key
+sudo -iu worker worker-check                                     # on ammi: what the account itself needs
 sudo sshd -T -C user=andy,host=x,addr=192.0.2.1 | grep -i allowusers   # on ammi: still andy
 
 # on the control host, as fanind's user
