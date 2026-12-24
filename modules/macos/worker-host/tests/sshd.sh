@@ -57,7 +57,7 @@ logged "... because the lookup gave no key" "no address in $clients"
 allow 192.0.2.1
 refused "another address: login" "Permission denied" "${to[@]}" "$target" true
 logged "... because of the address" "not from a permitted host"
-allow 127.0.0.1
+allow 127.0.0.9/24 # host bits set: the lookup clears them
 works "command from the listed address" "${to[@]}" "$target" true
 works "reverse tunnel on 127.0.0.1:7421" "${to[@]}" -R 127.0.0.1:7421:127.0.0.1:22423 "$target" curl -fsS http://127.0.0.1:7421/
 refused "reverse tunnel on another port" "remote port forwarding failed" "${to[@]}" -R 127.0.0.1:7422:127.0.0.1:22423 "$target" true

@@ -2,9 +2,17 @@
 
 warnings=()
 warn() { warnings+=("$*"); }
-ipv4='^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$'
+octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+ipv4="^$octet\\.$octet\\.$octet\\.$octet(/(3[0-2]|[12]?[0-9]))?$"
 
 root_only() { [ "$(stat -c '%u' "$1")" = 0 ] && [ $((0$(stat -c '%a' "$1") & 022)) = 0 ]; }
+
+# Clears the host bits of the CIDR just matched: sshd refuses the whole list over one with host bits.
+network() {
+  local m=("${BASH_REMATCH[@]}") ip
+  ip=$(((m[1] << 24 | m[2] << 16 | m[3] << 8 | m[4]) & (0xffffffff << (32 - m[6]))))
+  echo "$((ip >> 24 & 255)).$((ip >> 16 & 255)).$((ip >> 8 & 255)).$((ip & 255))/${m[6]}"
+}
 
 clients=()
 if [ ! -f "$CLIENTS_FILE" ]; then
@@ -17,6 +25,7 @@ else
     line=${line//[[:space:]]/}
     [ -z "$line" ] && continue
     if [[ $line =~ $ipv4 ]]; then
+      [ -z "${BASH_REMATCH[5]}" ] || line=$(network)
       clients+=("$line")
     else
       warn "$CLIENTS_FILE: skipped invalid entry '$line'"
