@@ -18,7 +18,10 @@ vm() { # vm <status> <memory in bytes>
 
 setup() {
   T=$(mktemp -d)
-  mkdir -p "$T/bin" "$T/login" "$T/home/worker" "$T/home/dev/worktrees" "$T/home/.claude" "$T/home/.ssh" "$T/home/.local/bin"
+  mkdir -p "$T/bin" "$T/login" "$T/home/worker" "$T/home/dev/worktrees/wt" "$T/home/dev/proj/.git" "$T/home/.claude" "$T/home/.ssh" "$T/home/.local/bin"
+  # A worktree has a .git file and needs no trust of its own.
+  touch "$T/home/dev/worktrees/wt/.git"
+  echo "{\"hasCompletedOnboarding\":true,\"secret\":\"s3cret\",\"projects\":{\"$T/home/dev/proj\":{\"hasTrustDialogAccepted\":true}}}" >"$T/home/.claude.json"
   for tool in home/worker/claude home/.local/bin/fanin login/git login/go login/node; do
     printf '#!/bin/sh\n' >"$T/$tool"
     chmod +x "$T/$tool"
@@ -129,6 +132,7 @@ expect() { # expect <name> <rc> <pattern in the output>... ; every FAIL or warn 
   local name=$1 want=$2 rc bad="" pattern
   shift 2
   rc=$(cat "$T/rc")
+  ! grep -q s3cret "$T/out" || bad="prints ~/.claude.json"
   [ "$rc" = "$want" ] || bad="$bad; rc=$rc (want $want)"
   for pattern in "$@"; do
     grep -q -- "$pattern" "$T/out" || bad="$bad; no '$pattern'"
@@ -312,6 +316,24 @@ expect "fanind's key without an address" 1 "FAIL.*fanind's SSH key.*/etc/worker-
 
 setup; rm "$T/uid"; touch "$T/no_address"; FANIND="" run
 expect "host without fanind's account" 0 "sessions open: 1"
+
+setup; echo '{"projects":{}}' >"$T/home/.claude.json"; run
+expect "first-run onboarding not done" 1 "FAIL.*first-run onboarding" "FAIL.*not trusted.*: dev/proj$"
+
+setup; rm "$T/home/.claude.json"; run
+expect "Claude Code never started" 1 "FAIL.*first-run onboarding" "FAIL.*not trusted"
+
+setup; mkdir -p "$T/home/dev/other project/.git"; echo '{' >"$T/home/.claude.json"; run
+expect "unreadable .claude.json is no pass" 1 "FAIL.*first-run onboarding" "FAIL.*not trusted.*: dev/other project, dev/proj$"
+
+setup; mkdir -p "$T/home/dev/new/.git"; run
+expect "a checkout is not trusted" 1 "ok.*onboarding" "FAIL.*not trusted.*: dev/new$" "trust the folder"
+
+setup; mkdir "$T/home/dev/notes"; run
+expect "a directory without a checkout needs no trust" 0 "project checkouts under .* trusted: 1"
+
+setup; rm -r "$T/home/dev/proj"; run
+expect "no checkout yet" 0 "project checkouts under .* trusted: 0"
 
 setup; as_worker; run
 grep -qE 'gh is|GitHub|be signed|Docker answers' "$T/out" && { echo "FAIL fanind's account is checked for what it does not need"; fails=$((fails + 1)); }

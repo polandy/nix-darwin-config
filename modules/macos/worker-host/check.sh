@@ -85,6 +85,32 @@ else
   pass "global CLAUDE.md and guard hook in place"
 fi
 
+# Claude Code asks both on the screen, where nobody answers a worker. The file also holds account data: print none of it.
+state="$HOME/.claude.json"
+if [ "$(jq -r '.hasCompletedOnboarding == true' "$state" 2>/dev/null || true)" = true ]; then
+  pass "Claude Code's first-run onboarding is done"
+else
+  fail "Claude Code's first-run onboarding is not done" "claude, in $login: answer its first questions, then /exit"
+fi
+
+# Trust belongs to the repository's main checkout; its worktrees have a .git file and follow it.
+trusted=0
+untrusted=""
+for checkout in "$HOME"/dev/*/; do
+  checkout=${checkout%/}
+  [ -d "$checkout/.git" ] || continue
+  if [ "$(jq -r --arg dir "$checkout" '.projects[$dir].hasTrustDialogAccepted == true' "$state" 2>/dev/null || true)" = true ]; then
+    trusted=$((trusted + 1))
+  else
+    untrusted+="${untrusted:+, }dev/${checkout##*/}"
+  fi
+done
+if [ -n "$untrusted" ]; then
+  fail "project checkouts not trusted by Claude Code: $untrusted" "in each: claude, in $login; trust the folder, then /exit"
+else
+  pass "project checkouts under $HOME/dev trusted: $trusted"
+fi
+
 # What a worker gets: hc runs it with the core's environment, which outlives a switch. Logins, keys and agents of this shell prove nothing.
 in_hc() {
   hc exec --timeout 20 --cwd "$HOME" "$@" 2>&1 </dev/null
