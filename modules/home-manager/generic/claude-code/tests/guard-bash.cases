@@ -1,4 +1,5 @@
-# <want><TAB><command>; \n in a command is a newline.
+# <want><TAB><command>; \n in a command is a newline, @H@ the home directory. The cwd is ~/dev/worktrees/repo.
+# deny: blocked; ask: prompts; allow: skips the prompt; none: no decision, the permission rules go on.
 # Force pushes
 deny	git push --force
 deny	git push --force origin x
@@ -38,21 +39,21 @@ deny	git reset --hard HEAD~1
 deny	git -C /tmp/repo reset --hard
 deny	git clean -fd
 # Ordinary pushes and mentions
-allow	git push
-allow	git push -u origin fix/x
-allow	git push -nu origin x
-allow	git -C /tmp/repo push -u origin x
-allow	git -c push.default=current push origin x
-allow	git push origin my-f
-allow	git push origin fix-force
-allow	git push origin feat/-f-flag
-allow	git push -u origin fix/force-push--force
-allow	git push --follow-tags
-allow	git commit -m "deny --force and -f pushes"
-allow	git commit -m "deny -fu and +ref" && git push origin x
-allow	git -C /tmp/repo commit -m "push -f is denied"
-allow	git push origin x && rm -f /tmp/x
-allow	git stash push -m x
+none	git push
+none	git push -u origin fix/x
+none	git push -nu origin x
+none	git -C /tmp/repo push -u origin x
+none	git -c push.default=current push origin x
+none	git push origin my-f
+none	git push origin fix-force
+none	git push origin feat/-f-flag
+none	git push -u origin fix/force-push--force
+none	git push --follow-tags
+none	git commit -m "deny --force and -f pushes"
+none	git commit -m "deny -fu and +ref" && git push origin x
+none	git -C /tmp/repo commit -m "push -f is denied"
+ask	git push origin x && rm -f /tmp/x
+none	git stash push -m x
 # Shell writes to Claude Code settings
 deny	echo '{}' > .claude/settings.json
 deny	echo '{}' >> /tmp/repo/.claude/settings.local.json
@@ -61,7 +62,177 @@ deny	cp /tmp/x .claude/settings.json
 deny	cd /tmp && mv x repo/.claude/settings.local.json
 deny	echo '{}' | tee .claude/settings.local.json
 deny	ln -sf /tmp/x .claude/settings.json
-allow	cat .claude/settings.json
-allow	jq . .claude/settings.json > /tmp/out.json
-allow	cp /tmp/x .claude/skills/x.md
-allow	git add .claude/settings.json
+none	cat .claude/settings.json
+none	jq . .claude/settings.json > /tmp/out.json
+none	cp /tmp/x .claude/skills/x.md
+none	git add .claude/settings.json
+# rm and mv: every path strictly below ~/dev/worktrees
+allow	rm @H@/dev/worktrees/repo/f
+allow	rm ~/dev/worktrees/repo/f
+allow	rm f
+allow	rm ./sub/../f
+allow	rm f sub/g ~/dev/worktrees/other/h
+allow	rm -r sub
+allow	rm -r ~/dev/worktrees/other
+allow	rm -f f
+allow	rm -- -f
+allow	rm -v f 2>/dev/null
+allow	rm "a b/f" 'a b/g' a\ b/h
+allow	rm "@H@/dev/worktrees/repo/a b/f"
+allow	rm "~/f"
+allow	rm inlink/f
+allow	mv f sub/g
+allow	mv f sub/g ~/dev/worktrees/other/
+allow	mv -n -- f g
+allow	rm f; rm g && rm h || rm i\nrm j
+allow	rm f && mv g h
+allow	rm \\n  f
+# Something else besides rm and mv: no decision, the rest is judged as before
+none	rm -r sub && npm run build
+none	mkdir -p new && mv f new/
+none	cd sub && rm ~/dev/worktrees/repo/f
+none	git status 2>&1 && rm f
+# Outside, or across the border
+ask	rm /etc/hosts
+ask	rm @H@/f
+ask	rm ~/f
+ask	rm f /etc/hosts
+ask	rm /etc/hosts f
+ask	mv f ~/f
+ask	mv ~/f f
+ask	mv f g ~/dev/other/
+ask	rm ../../f
+ask	rm sub/../../../f
+ask	rm ~/dev/worktrees/../f
+ask	rm outlink/f
+ask	rm -r outlink/
+ask	rm outlink
+ask	mv f outlink
+ask	rm outlink/../f
+ask	rm -r ~/dev/worktrees
+ask	rm -r ~/dev/worktrees/
+ask	rm -r ~/dev/worktrees/.
+ask	rm -r ..
+ask	rm -r ~/dev/worktrees-old
+ask	rm ~/dev/worktrees-old/f
+ask	rm ~/dev/inlink-from-outside
+ask	rm "~/../../../f"
+ask	rm "/etc/a b"
+ask	rm '/etc/a b'
+ask	rm /etc/a\ b
+ask	rm -- /etc/hosts
+ask	rm -- f /etc/hosts
+ask	rm \\n  /etc/hosts
+# Not resolvable for certain
+ask	rm $X
+ask	rm "$X/f"
+ask	rm "$HOME/dev/worktrees/repo/f"
+ask	rm $(cat list)
+ask	rm "$(cat list)"
+ask	rm `cat list`
+ask	rm $'f'
+ask	rm *
+ask	rm sub/*.log
+ask	rm f?
+ask	rm [ab]
+ask	rm {f,/etc/hosts}
+ask	rm ~root/f
+ask	rm ~
+ask	rm =ls
+ask	rm ""
+ask	rm "a\nb"
+ask	rm "f
+ask	rm
+ask	mv f
+ask	rm f -v
+ask	rm --recursive sub
+ask	rm f >/etc/x
+ask	rm f & ls
+ask	(rm f)
+ask	{ rm f; }
+ask	rm f # comment
+ask	HOME=/ rm ~/dev/worktrees/f
+ask	mv -t /tmp f
+ask	mv -t sub f
+ask	mv --target-directory=/tmp f
+# An earlier command changes where a path leads
+ask	cd /etc && rm hosts
+ask	cd sub; rm f
+ask	cd /etc\nrm hosts
+ask	pushd /etc && rm hosts
+ask	ln -s /etc l && rm l/hosts
+ask	mv outlink l && rm l/f
+ask	HOME=/; rm ~/dev/worktrees/f
+ask	npm test && rm f
+ask	echo ${HOME:=/} && rm ~/dev/worktrees/f
+ask	echo "${HOME:=/}" && rm ~/dev/worktrees/f
+# Separators
+ask	ls; rm /etc/hosts
+ask	ls;rm /etc/hosts
+ask	ls\nrm /etc/hosts
+ask	ls && rm /etc/hosts
+ask	ls || rm /etc/hosts
+ask	ls | rm /etc/hosts
+ask	ls |\nrm f
+ask	ls & rm /etc/hosts
+ask	rm f; rm /etc/hosts
+ask	rm f\nmv f /tmp
+ask	rm f || mv f /tmp
+# Other ways to run them
+ask	find . -exec rm {} \;
+ask	find . -exec rm {} +
+ask	find . -execdir /bin/rm {} +
+ask	find . -name x -delete
+ask	find . "-delete"
+ask	ls | xargs rm
+ask	ls | xargs -I {} sh -c 'rm {}'
+ask	ls | xargs -0 -n1 mv -t /tmp
+ask	/bin/rm f
+ask	/bin/rm /etc/hosts
+ask	command rm /etc/hosts
+ask	\rm /etc/hosts
+ask	r''m /etc/hosts
+ask	"rm" /etc/hosts
+ask	r\\nm /etc/hosts
+ask	env rm /etc/hosts
+ask	env A=b mv f /tmp
+ask	A=b rm /etc/hosts
+ask	nohup rm /etc/hosts
+ask	timeout 5 rm /etc/hosts
+ask	if true; then rm /etc/hosts; fi
+ask	for f in a; do rm /etc/hosts; done
+ask	! rm /etc/hosts
+ask	echo $(rm /etc/hosts)
+ask	echo "$(rm /etc/hosts)"
+ask	echo "`rm /etc/hosts`"
+ask	cat <(rm /etc/hosts)
+ask	trap 'rm /etc/hosts' EXIT
+ask	alias x='rm /etc/hosts'
+ask	a=rm; $a /etc/hosts
+ask	watch "rm /etc/hosts"
+ask	git submodule foreach rm f
+ask	git -c alias.x='!rm f' x
+ask	docker run -v /:/h img rm /h/f
+ask	echo 'rm /etc/hosts' | tee x
+ask	cat <<EOF >x.sh\nrm f\nEOF
+# Mentions, and the subcommands of other programs
+none	git commit -m "ask before rm and mv"
+none	git add . && git commit -m 'drop rm' && git push origin x
+none	gh pr create --title "rm guard" --body 'rm and mv ask'
+none	grep -rn rm .
+none	echo "rm is asked"
+none	git rm f
+none	git -C sub mv f g
+none	docker rm c
+none	docker volume rm v
+none	docker run --rm img
+none	cat docs/rm.md rm-guard.txt
+none	npm run format
+none	find . -name '*.go'
+# Still blocked inside, too
+deny	rm -rf sub
+deny	rm -r -f sub
+deny	rm -fr sub
+deny	rm -Rf ~/dev/worktrees/repo/sub
+deny	rm --recursive --force sub
+deny	ls && rm -rf sub

@@ -68,6 +68,9 @@ if [ ! -e "$HOME/.claude/CLAUDE.md" ]; then
   fail "$HOME/.claude/CLAUDE.md missing" "just switch"
 elif [ ! -x "$guard" ]; then
   fail "guard hook not active in $HOME/.claude/settings.json" "just switch"
+elif [[ $("$guard" 2>/dev/null <<<'{"cwd": "/", "tool_input": {"command": "rm /x"}}' || true) != *'"permissionDecision":"ask"'* ]]; then
+  # No ask rule covers rm and mv here.
+  fail "guard hook does not ask before rm outside $HOME/dev/worktrees" "just switch"
 else
   pass "global CLAUDE.md and guard hook in place"
 fi

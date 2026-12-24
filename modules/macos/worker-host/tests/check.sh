@@ -80,7 +80,8 @@ exec env -i /bin/bash -c ". \"\$0\"; exec \"\$@\"" "$F/core.env" "$@"'
   echo true >"$T/git.commit.gpgsign"
   echo "$T/home/.ssh/id.pub" >"$T/git.user.signingkey"
   touch "$T/home/.ssh/id.pub" "$T/home/.claude/CLAUDE.md"
-  fake claude-guard-bash 'exit 0'
+  # shellcheck disable=SC2016
+  fake claude-guard-bash '[[ $(cat) == *"rm /x"* ]] && echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"ask\"}}"'
   echo "{\"hooks\":{\"PreToolUse\":[{\"hooks\":[{\"command\":\"$T/bin/claude-guard-bash\"}]}]}}" >"$T/home/.claude/settings.json"
 }
 
@@ -144,6 +145,9 @@ expect "guard hook not configured" 1 "FAIL.*guard hook"
 
 setup; rm "$T/bin/claude-guard-bash"; run
 expect "guard hook points nowhere" 1 "FAIL.*guard hook"
+
+setup; fake claude-guard-bash 'exit 0'; run
+expect "guard hook without the rm and mv rule" 1 "FAIL.*guard hook does not ask before rm" "just switch"
 
 setup; rm "$T/home/.claude/settings.json"; run
 expect "no Claude Code settings" 1 "FAIL.*guard hook"
