@@ -35,7 +35,8 @@ expect() { # expect <name> <want>
 }
 
 input() { # input <command> [cwd]
-  jq -n --arg c "$1" --arg d "${2-$repo}" '{cwd: $d, tool_input: {command: $c}}'
+  # Through stdin: Linux limits a single argument to 128 KiB.
+  printf '%s' "$1" | jq -Rs --arg d "${2-$repo}" '{cwd: $d, tool_input: {command: .}}'
 }
 
 while IFS=$'\t' read -r want cmd; do
