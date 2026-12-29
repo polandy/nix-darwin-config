@@ -1,4 +1,4 @@
-# ammi with Ollama on as documented (docs/user/ammi.md: no Docker VM, one worker), so CI checks the way back while hosts/ammi has it off (needs --impure).
+# ammi with Ollama on as documented (docs/user/ammi.md: no Docker VM, one worker), so CI checks that state whatever hosts/ammi has on (needs --impure).
 ((builtins.getFlake (toString ../../../..)).darwinConfigurations.ammi.extendModules {
   modules = [
     ({ lib, ... }: {

@@ -89,7 +89,7 @@ Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. Syst
    nix run nix-darwin -- switch --flake .#amba   # or .#ambp
    ```
    The headless AI server `amst` has its own bootstrap script, see [docs/user/ai-server-setup.md](./docs/user/ai-server-setup.md).
-   The headless Mac mini `ammi` (worker host, Ollama server) is set up as described in [docs/user/ammi.md](./docs/user/ammi.md).
+   The headless Mac mini `ammi` (Ollama server, one coding worker) is set up as described in [docs/user/ammi.md](./docs/user/ammi.md).
 
 4. **Subsequent updates:**
    ```bash
@@ -111,16 +111,16 @@ nix-config/
 │   ├── amba/               # Personal Mac (nix-darwin)
 │   ├── ambp/               # Work Mac (nix-darwin)
 │   ├── amst/               # Mac Studio, headless AI server (nix-darwin)
-│   └── ammi/               # Mac mini, headless worker host and Ollama server (nix-darwin)
+│   └── ammi/               # Mac mini, headless Ollama server, one coding worker (nix-darwin)
 └── modules/                # Shared configuration modules
     ├── macos/              # macOS-only modules (nix-darwin)
     │   ├── ai-server/      # Headless MLX + LiteLLM inference server (amst)
     │   ├── base/           # Foundational settings (users, core packages, basic homebrew)
     │   ├── headless/       # Headless server defaults: power, SSH keys, Screen Sharing, GPU limit (amst, ammi)
-    │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (ammi, currently off)
+    │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (ammi)
     │   ├── node-exporter/  # Host metrics for Prometheus (ammi)
     │   ├── pf-allowlist/   # Limits a port to the clients in a host-local file (ollama, node-exporter)
-    │   ├── worker-host/    # Coding workers: toolchains, PATH, limits, Docker VM (ammi)
+    │   ├── worker-host/    # Coding workers: toolchains, PATH, limits, Docker VM (ammi, VM currently off)
     │   ├── nxnative/       # nxnative build toolchain: Xcode, Metal toolchain, Python venv (ammi)
     │   ├── devops/         # Work-related and devops tools
     │   ├── leisure/        # Personal and hobby applications
