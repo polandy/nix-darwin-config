@@ -109,6 +109,9 @@ jobs:
       - name: Evaluate with Ollama on
         if: matrix.name == 'ammi'
         run: nix eval --impure --raw --file modules/macos/ollama/tests/ammi-on.nix system.build.toplevel.drvPath
+      - name: Evaluate with workers on
+        if: matrix.name == 'ammi'
+        run: nix eval --impure --raw --file modules/macos/worker-host/tests/ammi-workers.nix system.build.toplevel.drvPath
       - name: Check opencode permissions
         if: matrix.name == 'ammi'
         run: |
@@ -127,11 +130,11 @@ jobs:
       - name: Build worker-check
         if: matrix.name == 'ammi'
         run: |
-          nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "worker-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+          nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "worker-check") (import ./modules/macos/worker-host/tests/ammi-workers.nix).environment.systemPackages)'
       - name: Build the Colima jobs
         if: matrix.name == 'ammi'
         run: |
-          nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.colima.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.colima-prune.plist".source'
+          nix build --no-link --impure --file modules/macos/worker-host/tests/ammi-workers.nix 'environment.launchDaemons."org.nixos.colima.plist".source' 'environment.launchDaemons."org.nixos.colima-prune.plist".source'
       - name: Build the node_exporter jobs
         if: matrix.name == 'ammi'
         run: |

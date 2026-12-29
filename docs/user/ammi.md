@@ -1,16 +1,16 @@
 # ammi: headless Mac mini
 
-Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs coding workers (Claude Code) with a Docker VM.
+Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs Ollama for the nuc (Paperless, Open WebUI), and one coding worker (Claude Code) beside it.
 
-**The local LLM is off since 2026-12-23**: ammi is a pure worker host for now, and Paperless and Open WebUI on the nuc get no answer from it. The [Ollama](#ollama) section stays valid for when it comes back: [Ollama on again](#ollama-on-again).
+**The local LLM is on again since 2026-12-29**, for a while: ammi is not a worker host until then, and the Docker VM is off. The [Worker host](#worker-host) and [Docker](#docker) sections stay valid for when that changes: [Back to workers](#back-to-workers).
 
 | Module | What it does |
 |--------|--------------|
 | `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). Also used by `amst` (Power Nap off there too) |
-| `modules/macos/ollama` | Currently off. Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
-| `modules/home-manager/generic/local-coding.nix` | Currently off with Ollama. opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
+| `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
+| `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
-| `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM, `worker-check` ([Worker host](#worker-host), [Docker](#docker)), and an account for fanind's workers ([Workers from fanind](#workers-from-fanind)) |
+| `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM (currently off), `worker-check` ([Worker host](#worker-host), [Docker](#docker)), and an account for fanind's workers ([Workers from fanind](#workers-from-fanind)) |
 | `modules/macos/node-exporter` | Host metrics for Prometheus on port 9100, with a pf allowlist ([Host metrics](#host-metrics)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
@@ -100,7 +100,7 @@ ollama-check --load                                  # only while Ollama is on
 | Change GPU memory split | `my.headless.gpuWiredLimitMb` in `default.nix`, then `just switch` |
 | Add an SSH client | Add its public key to `my.headless.ssh.authorizedKeys`, then `just switch` |
 | Check the worker setup | `worker-check` ([Worker host](#worker-host)) |
-| Restart the Docker VM | `sudo launchctl kickstart -k system/org.nixos.colima` ([Docker](#docker)) |
+| Restart the Docker VM (while it is on) | `sudo launchctl kickstart -k system/org.nixos.colima` ([Docker](#docker)) |
 | Planned reboot | `sudo shutdown -r now` |
 | Update herdr-core | Bump `version` and `hash` in `pkgs/herdr-core.nix` together with the nuc, then `just switch` ([herdr-core](#herdr-core)) |
 
@@ -119,7 +119,7 @@ hc machine ls                               # ammi: "state":"connected", same ve
 
 ## Worker host
 
-`my.workerHost` (`modules/macos/worker-host`) lets ammi run coding workers, each a Claude Code session: up to **5 working at the same time, at most 2 of them with image builds or browser suites**. Idle sessions beside them are normal.
+`my.workerHost` (`modules/macos/worker-host`) lets ammi run coding workers, each a Claude Code session: beside Ollama **1 working at a time, without Docker**. As a worker host ([Back to workers](#back-to-workers)) up to 5, at most 2 of them with image builds or browser suites. Idle sessions beside them are normal.
 
 What it sets up for `andy`:
 
@@ -128,21 +128,23 @@ What it sets up for `andy`:
 - `shellcheck`, `gitleaks`, `gh`, `jq`, and a current bash, make, grep and awk (macOS ships bash 3.2 and make 3.81).
 - **PATH** in `/etc/zshenv` and fish's `config.fish`, so `ssh ammi <command>` and `hc run --on ammi <command>` find all of it, not only a login shell.
 - `~/dev` and `~/dev/worktrees`.
-- **Docker** with compose and buildx: [Docker](#docker).
+- **Docker** with compose and buildx (currently off): [Docker](#docker).
 
 ### Limits
 
 | Setting | Value | Why |
 |---------|-------|-----|
-| Working sessions (`maxWorkers`) | 5 | See the memory plan below. Not enforced; `worker-check` shows the number of open sessions and warns above `warnSessions` (twice as many) |
-| Docker VM (`containers`) | 10 CPUs, 8 GB, 80 GB disk | Shared by all workers ([Docker](#docker)) |
+| Working sessions (`maxWorkers`) | 1 (worker host: 5) | See the memory plans below. Not enforced; `worker-check` shows the number of open sessions and warns above `warnSessions` (twice as many) |
+| Docker VM (`containers`) | off (worker host: 10 CPUs, 8 GB, 80 GB disk) | Shared by all workers ([Docker](#docker)) |
 | `GOMAXPROCS` | 4 | Parallel compile and test processes of Go |
 | `GOMEMLIMIT` | 2048MiB | Per Go process, soft: the garbage collector works harder near it |
 | `NODE_OPTIONS` | `--max-old-space-size=3072` | Per Node process; Node aborts above it. bun ignores it |
 | `VITEST_MAX_WORKERS` | 4 | Parallel vitest workers |
 | `nice` | 10 | Claude Code and everything it starts give way to the rest of the Mac; not what runs in the Docker VM |
 
-Memory plan for the 32 GB: Docker VM 8 GB, macOS about 4 GB, and 20 GB for 5 working sessions at about **4 GB** each. This is **calculated, not measured** with 5 workers under load. The CPUs are overcommitted (12 in all, 8 performance and 4 efficiency; 4 per worker, 10 for the VM), which makes the work slower, not wrong. `nice` does not reach into the VM, so while it is busy the workers' own processes give way to it. What the figures come from:
+Memory plan now: at the [watcher's limit](#memory-watcher) the models take 24.7 GB of the 32 GB, which leaves about 7 GB for macOS and one worker.
+
+Memory plan as a worker host: Docker VM 8 GB, macOS about 4 GB, and 20 GB for 5 working sessions at about **4 GB** each. This is **calculated, not measured** with 5 workers under load. The CPUs are overcommitted (12 in all, 8 performance and 4 efficiency; 4 per worker, 10 for the VM), which makes the work slower, not wrong. `nice` does not reach into the VM, so while it is busy the workers' own processes give way to it. What the figures come from:
 
 - The VM takes its full 8 GB once used ([Memory](#memory-of-the-vm)).
 - Measured on the Linux worker host: a Claude session 0.3 GB, fanin's `go vet` and race build with these limits 0.9 GB, the type checks of JIT-Pack and glissando 1.7 and 1.5 GB, glissando's eslint 2.1 GB. So run one heavy step at a time per worker.
@@ -151,6 +153,8 @@ Memory plan for the 32 GB: Docker VM 8 GB, macOS about 4 GB, and 20 GB for 5 wor
 macOS has no hard memory limit per process tree that a user can set, so the plan is a rule, not a guarantee. CI checks on macOS that Go and Node take their limits and that child processes inherit the priority.
 
 ### What runs here
+
+While the Docker VM is off, the "With Docker" column does not run.
 
 "Tried" means run on ammi in the trial VM. "Expected" is read from the projects' scripts and CI, not run here.
 
@@ -175,7 +179,7 @@ JIT-Pack in detail, measured in a VM with 6 CPUs:
 
 Logins are never automated or copied from another host. In an SSH session on ammi, outside herdr:
 
-1. `cd ~/nix-darwin-config && git pull && just switch` (asks for the sudo password). It also starts the Docker VM; the first start downloads its disk image.
+1. `cd ~/nix-darwin-config && git pull && just switch` (asks for the sudo password). While the Docker VM is on, it also starts it; the first start downloads its disk image.
 2. Log in again, then `cd ~ && mise install` downloads the toolchains.
 3. `claude auth login`, then start `claude` once in each checkout under `~/dev` (`cd ~/dev/<repo> && claude`): answer the first-run questions, trust the folder, `/exit`. A worker stops at either question, and nobody is there to answer. Trust counts for the checkout and its worktrees, not for other repos beside it; repeat it for every new clone.
 4. `gh auth login`, also when `worker-check` reports an invalid token.
@@ -251,6 +255,8 @@ sudo rm -r /etc/worker-host
 
 ## Docker
 
+**Currently off** (`my.workerHost.containers.enable = false`): the switch removes both launchd jobs and the commands, stopping the VM; its disk in `~/.colima` stays. The rest of this section describes it when it is on.
+
 `my.workerHost.containers` runs Docker in a Linux VM ([Colima](https://github.com/abiosoft/colima), Apple Virtualization, virtiofs, Rosetta for amd64 images). `docker`, `docker compose`, `docker buildx` and `colima` come from nixpkgs. Workers use `docker` as on Linux; Colima sets the current Docker context, so no `DOCKER_HOST` is needed.
 
 The boot daemon `org.nixos.colima` runs as `andy` without a login. It starts the VM, asks Docker every 20 seconds and, after 4 failures in a row, stops the VM and lets launchd start it again; so `colima stop` by hand lasts only one or two minutes. At shutdown it stops the containers and the VM first (measured: 3 seconds). After a crash of the VM Docker was back in under 4 minutes; the leftovers of a power cut (simulated: every process killed, files from another boot) did not hold up the next start. `docker run --restart` policies work as usual.
@@ -310,7 +316,7 @@ A suite with the app on the Mac and the browser in a container therefore needs o
 
 - The Docker API is a unix socket in `~/.colima/default`, for `andy` only. No TCP.
 - Published ports listen on 127.0.0.1 of the Mac only, also with `-p 0.0.0.0:…`; Colima's default would be every interface. Below 1024 macOS lets a normal user listen only on all interfaces, so there Lima accepts the connection and drops it unless it comes from the Mac itself (tried with port 80).
-- Containers reach every server on the Mac's loopback, Ollama included once it runs: its allowlist does not apply to them.
+- Containers reach every server on the Mac's loopback, Ollama included: its allowlist does not apply to them.
 
 ### Disk
 
@@ -363,24 +369,18 @@ Logs: `/var/lib/prometheus-node-exporter/prometheus-node-exporter.log` and `/var
 
 ## Ollama
 
-**Currently off** (`my.ollama.enable = false`). The rest of this section describes it when it is on.
+### Back to workers
 
-### Ollama on again
+The models and the worker host's memory plan ([Limits](#limits)) do not fit together, so Ollama goes off again. Paperless and Open WebUI on the nuc then get no answer from ammi.
 
-The model and the workers' plan above do not fit together: at the watcher's limit the models take 24.7 GB, which leaves about 7 GB for macOS and **one** worker, without a Docker VM.
+1. In `hosts/ammi/default.nix`: `my.ollama.enable = false`, `my.workerHost.maxWorkers = 5`, `my.workerHost.containers.enable = true` (`containers.cpus` is still set). opencode follows Ollama.
+2. End what uses Ollama (opencode, a chat), then `just switch`. It removes the Ollama jobs and the Homebrew formula (the models in `~/.ollama/models` stay) and starts the Docker VM with its old disk.
+3. Drop the pf anchor, which otherwise stays loaded until the next reboot: `sudo pfctl -a com.apple/ollama -F all`.
+4. `worker-check`. If Docker does not answer yet, wait for the VM to start ([Troubleshooting](#troubleshooting)).
 
-1. In `hosts/ammi/default.nix`: `my.ollama.enable = true`, `my.workerHost.maxWorkers = 1`, `my.workerHost.containers.enable = false`. opencode follows Ollama.
-2. Both jobs were disabled by hand in launchd; clear that:
+To turn Ollama on once more, set the three values back and `just switch`, then `ollama-check --load` and `worker-check`. If a job was disabled by hand, clear that before the switch: `sudo launchctl enable system/org.nixos.ollama`, the same for `org.nixos.ollama-memory-watch`.
 
-   ```bash
-   sudo launchctl enable system/org.nixos.ollama
-   sudo launchctl enable system/org.nixos.ollama-memory-watch
-   ```
-
-3. `just switch`. It reinstalls the Homebrew formula, which the switch to "off" removed; the models in `~/.ollama/models` stay.
-4. `ollama-check --load`, then `worker-check`.
-
-CI keeps evaluating ammi with Ollama on.
+CI evaluates ammi in both states, whichever is on (`modules/macos/ollama/tests/ammi-on.nix`, `modules/macos/worker-host/tests/ammi-workers.nix`).
 
 ### Access
 
@@ -478,4 +478,4 @@ Add its IPv4 address (or a CIDR such as `192.0.2.0/24`) as a line to `/etc/ollam
 
 ### Rollback
 
-To switch back, change the setting in `default.nix` and `just switch`; for the Docker VM that is `containers.enable = false`. Do not use `sudo darwin-rebuild switch --rollback` for it: a generation with Ollama loads its jobs with `launchctl load -w`, which clears the manual disable and starts Ollama beside the workers. A pf anchor left by Ollama stays loaded until the next reboot, or `sudo pfctl -a com.apple/ollama -F all`.
+To switch back, change the settings in `default.nix` and `just switch` ([Back to workers](#back-to-workers)). Do not use `sudo darwin-rebuild switch --rollback` across that change: an older generation brings its whole set of jobs, so it can start Ollama beside the Docker VM.
