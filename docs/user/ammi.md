@@ -2,7 +2,7 @@
 
 Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs Ollama for the nuc (Paperless, Open WebUI), and one coding worker (Claude Code) beside it.
 
-**The local LLM is on again since 2026-12-29**, for a while, so ammi is not a worker host for now and the Docker VM is off. The [Worker host](#worker-host) and [Docker](#docker) sections stay valid for when that changes: [Back to workers](#back-to-workers).
+**The local LLM is on again since 2026-12-29**, for a while, so ammi is not a full worker host for now and the Docker VM is off. The [Worker host](#worker-host) and [Docker](#docker) sections stay valid for when that changes: [Back to workers](#back-to-workers).
 
 | Module | What it does |
 |--------|--------------|
@@ -86,7 +86,7 @@ pmset -g | grep -E ' (sleep|autorestart|womp|powernap) '   # 0, 1, 1, 0
 ls -ld ~                                             # drwx------
 sysctl iogpu.wired_limit_mb                          # 26624
 nc -z 127.0.0.1 5900 && echo screen sharing ok
-worker-check                                         # workers and Docker, see below
+worker-check                                         # workers (and Docker while on), see below
 ollama-check --load                                  # only while Ollama is on
 ```
 
