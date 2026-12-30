@@ -1,5 +1,5 @@
-# Pinned to the nuc's herdr-core version (nixos repo, system/nuc/herdr-core.nix): the nuc reaches ammi
-# as an hc machine, and `hc update` cannot replace a store path. See docs/user/ammi.md.
+# Pinned to the nuc's herdr-core version (nixos repo, system/nuc/herdr-core.nix): the nuc reaches ammi and amst
+# as hc machines, and `hc update` cannot replace a store path. See docs/user/ammi.md.
 { lib, stdenvNoCC, fetchurl }:
 
 stdenvNoCC.mkDerivation (finalAttrs: {

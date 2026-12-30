@@ -77,6 +77,8 @@ jobs:
         run: bash modules/macos/worker-host/tests/authorized-keys.sh
       - name: Test colima-run and colima-prune
         run: bash modules/macos/worker-host/tests/colima.sh
+      - name: Test amst's bootstrap script
+        run: bash hosts/amst/tests/bootstrap.sh
       - name: Test guard-bash
         run: bash modules/home-manager/generic/claude-code/tests/guard-bash.sh
 
@@ -106,6 +108,12 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
       - name: Evaluate
         run: nix eval --raw '.#${{ matrix.attr }}.drvPath'
+      - name: Evaluate the parked AI server
+        if: matrix.name == 'amst'
+        run: nix eval --impure --raw --file modules/macos/ai-server/tests/amst-on.nix system.build.toplevel.drvPath
+      - name: Test the bootstrap script in macOS' bash
+        if: matrix.name == 'amst'
+        run: /bin/bash hosts/amst/tests/bootstrap.sh
       - name: Evaluate with Ollama on
         if: matrix.name == 'ammi'
         run: nix eval --impure --raw --file modules/macos/ollama/tests/ammi-on.nix system.build.toplevel.drvPath

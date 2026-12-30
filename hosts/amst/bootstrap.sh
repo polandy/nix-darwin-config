@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Idempotent first-time setup of amst as the admin user, see docs/user/ai-server-setup.md.
+# Idempotent first-time setup of amst as the admin user, see docs/user/ai-server-setup.md. Must run in macOS' bash 3.2.
 set -euo pipefail
 
 REF=${REF:-main}
 REPO_URL=https://github.com/polandy/nix-darwin-config.git
 REPO_DIR=${REPO_DIR:-$HOME/dev/nix-darwin-config}
 HOST=amst
-NIX=/nix/var/nix/profiles/default/bin/nix
+# Set only by tests/bootstrap.sh.
+ROOT=${BOOTSTRAP_ROOT:-}
+NIX=$ROOT/nix/var/nix/profiles/default/bin/nix
+BREW=$ROOT/opt/homebrew/bin/brew
+OLLAMA=$ROOT/opt/homebrew/bin/ollama
+OLLAMA_WAIT_SECONDS=300
 
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 skip() { printf '    already done: %s\n' "$*"; }
@@ -15,16 +20,29 @@ die() {
   exit 1
 }
 
+# config_value <option> [<nix eval arguments>]
+config_value() {
+  local option=$1
+  shift
+  "$NIX" eval --raw "$REPO_DIR#darwinConfigurations.$HOST.config.$option" "$@"
+}
+
+# "<type> <key>" of each public key on stdin, without options and comments.
+public_keys() {
+  sed 's/^[[:space:]]*#.*//' | grep -oE '(ssh|ecdsa|sk)-[a-z0-9@.-]+ AAAA[A-Za-z0-9+/=]+' || true
+}
+
+# Prints the keys of the first list that the second one lacks.
+missing_keys() {
+  local key
+  while read -r key; do
+    if [ -n "$key" ] && ! grep -qxF -- "$key" <<<"$2"; then echo "$key"; fi
+  done <<<"$1"
+}
+
 [ "$(uname)" = Darwin ] || die "run this on the Mac"
 [ "$(id -u)" -ne 0 ] || die "run as your admin user, not as root (the script uses sudo itself)"
-
-step "sudo (asked once, kept alive while the script runs)"
-sudo -v
-while true; do
-  sudo -n true
-  sleep 50
-  kill -0 "$$" 2>/dev/null || exit
-done 2>/dev/null &
+user=$(id -un)
 
 step "FileVault"
 if fdesetup isactive >/dev/null 2>&1; then
@@ -34,19 +52,58 @@ if fdesetup isactive >/dev/null 2>&1; then
 fi
 skip "FileVault is off"
 
+step "Client that may use the server"
+missing_files=""
+for name in ollama node-exporter; do
+  [ -s "$ROOT/etc/$name/allowed-clients" ] || missing_files="$missing_files $name"
+done
+if [ -z "$missing_files" ]; then
+  skip "/etc/ollama/allowed-clients and /etc/node-exporter/allowed-clients (edit them to change clients)"
+else
+  if [ -z "${CLIENT_ADDRESS:-}" ]; then
+    printf '    IPv4 address or CIDR of the client (stays on this Mac): '
+    read -r CLIENT_ADDRESS || die "no client address: type it or set CLIENT_ADDRESS"
+  fi
+  octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  # No /0: the API has no authentication.
+  ipv4="^$octet\\.$octet\\.$octet\\.$octet(/(3[0-2]|[12][0-9]|[1-9]))?\$"
+  [[ $CLIENT_ADDRESS =~ $ipv4 ]] || die "'$CLIENT_ADDRESS' is not an IPv4 address or CIDR (/1 to /32)"
+fi
+
+# Nothing after the switch may use sudo: Homebrew drops the cached password.
+step "sudo (asked once, kept alive while the script runs)"
+sudo -v
+while kill -0 "$$" 2>/dev/null; do
+  sudo -n true || true
+  sleep 50
+done >/dev/null 2>&1 &
+keepalive=$!
+trap 'kill "$keepalive" 2>/dev/null || true' EXIT
+
+for name in $missing_files; do
+  sudo install -d -m 755 -o root -g wheel "$ROOT/etc/$name"
+  printf '%s\n' "$CLIENT_ADDRESS" | sudo tee "$ROOT/etc/$name/allowed-clients" >/dev/null
+  sudo chmod 644 "$ROOT/etc/$name/allowed-clients"
+  echo "    written: /etc/$name/allowed-clients"
+  if sudo launchctl print "system/org.nixos.$name-pf" >/dev/null 2>&1; then
+    sudo launchctl kickstart "system/org.nixos.$name-pf"
+  fi
+done
+
 step "Homebrew (also installs the Xcode Command Line Tools, which bring git)"
-if [ -x /opt/homebrew/bin/brew ]; then
+if [ -x "$BREW" ]; then
   skip "Homebrew"
 else
-  NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  installer=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)
+  NONINTERACTIVE=1 /bin/bash -c "$installer"
 fi
-eval "$(/opt/homebrew/bin/brew shellenv)"
 
 step "Nix (Determinate Systems installer)"
 if [ -x "$NIX" ]; then
   skip "Nix"
 else
-  curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install --no-confirm
+  installer=$(curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix)
+  sh -s -- install --no-confirm <<<"$installer"
 fi
 
 step "Repository $REPO_URL ($REF) in $REPO_DIR"
@@ -57,38 +114,54 @@ else
   git clone --branch "$REF" "$REPO_URL" "$REPO_DIR"
 fi
 
-step "nix-darwin: first switch to .#$HOST (power, SSH, Tailscale, GPU limit, MLX + LiteLLM daemons)"
+step "SSH logins after the switch"
+primary_user=$(config_value system.primaryUser)
+[ "$user" = "$primary_user" ] || die "run as $primary_user: after the switch no other account can log in over SSH"
+configured=$(config_value my.headless.ssh.authorizedKeys --apply 'builtins.concatStringsSep "\n"' | public_keys)
+[ -n "$configured" ] || die "the configuration has no SSH key for $user"
+installed_keys=$ROOT/etc/ssh/nix_authorized_keys.d/$user
+if [ -e "$installed_keys" ]; then
+  current=$(public_keys <"$installed_keys")
+elif [ -e "$HOME/.ssh/authorized_keys" ]; then
+  current=$(public_keys <"$HOME/.ssh/authorized_keys")
+else
+  current=""
+fi
+lost=$(missing_keys "$current" "$configured")
+[ -z "$lost" ] || die "the switch would lock out these keys, which can log in now:
+$lost
+       Add them to modules/macos/headless/authorized-keys.nix or remove them from this Mac, then run this script again."
+if [ -n "${SSH_CONNECTION:-}" ] && [ -z "$current" ]; then
+  die "you are logged in with a password, which stops working with the switch.
+       Install a configured key first (ssh-copy-id), log in with it, then run this script again."
+fi
+echo "    only the $(grep -c . <<<"$configured") configured keys can log in, passwords cannot"
+
+model=$(config_value my.ollama.defaultModel)
+
+step "nix-darwin: switch to .#$HOST"
 # --inputs-from: use the nix-darwin revision from flake.lock, not the registry's.
 sudo "$NIX" run --inputs-from "$REPO_DIR" nix-darwin -- switch --flake "$REPO_DIR#$HOST"
-export PATH=/run/current-system/sw/bin:$PATH
+export PATH=$ROOT/run/current-system/sw/bin:$PATH
 
-step "Tailscale login"
-if sudo tailscale status >/dev/null 2>&1; then
-  skip "Tailscale is logged in"
-else
-  echo "    Open the URL printed below and log in to your tailnet."
-  sudo tailscale up
+if [ ! -e "$installed_keys" ] || [ -n "$(missing_keys "$configured" "$(public_keys <"$installed_keys")")" ]; then
+  die "the SSH keys are not in $installed_keys. Keep this session open until a new login works."
 fi
 
-proxy_port=$("$NIX" eval --raw "$REPO_DIR#darwinConfigurations.$HOST.config.my.aiServer.proxy.port" --apply toString)
-step "Expose the LiteLLM proxy (:$proxy_port) on the tailnet with HTTPS"
-if sudo tailscale serve status 2>/dev/null | grep -q "127.0.0.1:$proxy_port"; then
-  skip "tailscale serve"
+step "Model $model (the only one this script downloads)"
+waited=0
+until "$OLLAMA" list >/dev/null 2>&1; do
+  [ "$waited" -lt "$OLLAMA_WAIT_SECONDS" ] ||
+    die "Ollama does not answer after ${OLLAMA_WAIT_SECONDS}s: see ~/Library/Logs/ollama.log and /var/log/ollama-pf.log"
+  sleep 5
+  waited=$((waited + 5))
+done
+if "$OLLAMA" show "$model" >/dev/null 2>&1; then
+  skip "$model"
 else
-  echo "    If Tailscale asks to enable HTTPS/Serve for the tailnet, open the URL and confirm."
-  sudo tailscale serve --bg "$proxy_port"
+  "$OLLAMA" pull "$model"
 fi
-
-step "Client access"
-echo "    URL:   $(sudo tailscale serve status 2>/dev/null | grep -Eo 'https://[^ ]+' | head -1)"
-echo "    Token: ~/.config/ai-server/litellm-master-key (copy it to the dev machine, see the setup guide)"
 
 step "Health check"
-if ai-server-check; then
-  echo
-  echo "Setup complete."
-else
-  echo
-  echo "Not everything is up yet. On first start the model is still downloading (100+ GB);"
-  echo "watch ~/Library/Logs/mlx-server.log and run 'ai-server-check' again later."
-fi
+ollama-check --load || die "ollama-check found problems, see above. Fix them and run 'ollama-check --load' again."
+printf '\nSetup complete. Before you log out, test a new SSH login from a client.\n'
