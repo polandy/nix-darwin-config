@@ -62,7 +62,11 @@ func dialAddr(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
-		p.refuse(w, http.StatusMethodNotAllowed, r.Host, "plain HTTP")
+		target := r.Host
+		if _, _, err := net.SplitHostPort(target); err != nil {
+			target += ":80"
+		}
+		p.refuse(w, http.StatusMethodNotAllowed, target, "plain HTTP")
 		return
 	}
 	target := strings.ToLower(r.RequestURI)
@@ -99,7 +103,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.WriteString(client, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return
 	}
-	// One address of a CDN serves many sites; the TLS name decides which.
+	// One address of a CDN serves many sites; the TLS name selects one, a Host header inside stays unseen.
 	hello, ok := readHello(buffered, host)
 	if !ok {
 		p.log.Printf("refused %q: no TLS for this name", target)

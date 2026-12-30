@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -38,6 +39,18 @@ func TestReadTarget(t *testing.T) {
 		"0.0.0.0:80", "[::]:80", "169.254.1.1:80", "224.0.0.1:80", "[fe80::1%en0]:80", "[2001:db8::7%en0]:80"} {
 		if got, err := readTarget(targetFile(t, content), me); err == nil {
 			t.Errorf("%q accepted as %v", content, got)
+		}
+	}
+}
+
+func TestIsOwn(t *testing.T) {
+	own := []net.Addr{
+		&net.IPNet{IP: net.ParseIP("192.0.2.5"), Mask: net.CIDRMask(24, 32)},
+		&net.IPNet{IP: net.ParseIP("2001:db8::5"), Mask: net.CIDRMask(64, 128)},
+	}
+	for addr, want := range map[string]bool{"192.0.2.5": true, "2001:db8::5": true, "192.0.2.7": false, "2001:db8::7": false} {
+		if got := isOwn(netip.MustParseAddr(addr), own); got != want {
+			t.Errorf("%s: %v", addr, got)
 		}
 	}
 }

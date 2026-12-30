@@ -81,9 +81,20 @@ func readTarget(file string, owner uint32) (none netip.AddrPort, err error) {
 		return none, fmt.Errorf("%s must hold exactly one <ip>:<port>", file)
 	}
 	target = netip.AddrPortFrom(target.Addr().Unmap(), target.Port())
-	// Loopback would open this Mac's own services.
-	if !target.Addr().IsGlobalUnicast() || target.Addr().Zone() != "" {
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		return none, err
+	}
+	// Loopback or an address of this Mac would open its own services.
+	if !target.Addr().IsGlobalUnicast() || target.Addr().Zone() != "" || isOwn(target.Addr(), own) {
 		return none, fmt.Errorf("%s must hold the address of another machine", file)
 	}
 	return target, nil
+}
+
+func isOwn(addr netip.Addr, own []net.Addr) bool {
+	return slices.ContainsFunc(own, func(a net.Addr) bool {
+		n, ok := a.(*net.IPNet)
+		return ok && n.IP.Equal(addr.AsSlice())
+	})
 }

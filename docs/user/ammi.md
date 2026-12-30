@@ -330,7 +330,7 @@ Both run as the hidden account `_agent-proxy` (uid 552, no login), as the jobs `
 my.agentAccount.allowedHosts = [ "proxy.golang.org:443" "sum.golang.org:443" "registry.npmjs.org:443" "<name>:443" ];
 ```
 
-Whatever the agent can upload to a listed host leaves this Mac, so list no host where anyone can store data without need.
+Whatever the agent sends to a listed host leaves this Mac, so add only what it needs ([limits](#what-the-rules-do-not-cover)).
 
 **Logs**: `proxy.log` and `model.log` in `/var/log/agent-proxy`, readable for administrators. Refusals are logged with host and port, or with the path at the forward, never with content. Each log is kept twice at most, 5 MB each.
 
@@ -341,7 +341,7 @@ pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only o
 - **ICMP** and every other protocol: `ping` works.
 - **Names**: programs ask macOS' resolver, a process of another user, which sends the query. A name can carry data out, although connecting to the result is refused.
 - **Services of other accounts** that act on request without TCP or UDP: the Nix daemon until step 4 is done, and macOS services. A service of another account that listens on a port from 47100 to 47199 is reachable too; none here does.
-- **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them.
+- **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them. The Go proxy fetches any module path from its server, so a path can carry data to a third party; npm lets anyone with a token of their own publish. The proxy sees the TLS name but not the `Host` header inside the tunnel, so a host's CDN may serve another of its sites.
 - **Setuid programs** such as `traceroute`: their sockets belong to root.
 - **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.
 - **Incoming packets** are not filtered, only the answers, and not even those on a port with an allowlist ([Ollama](#access), [node_exporter](#host-metrics)): when its service is not running, the account can listen there, and pf lets the answers to the listed clients out, because it allowed their connection in.

@@ -166,7 +166,7 @@ func TestPlainHTTPRefused(t *testing.T) {
 		if status != 405 || len(f.dialled) != 0 {
 			t.Errorf("%s: status %d, connected to %v", method, status, f.dialled)
 		}
-		if got := f.log.String(); got != "refused \"example.com\": plain HTTP\n" {
+		if got := f.log.String(); got != "refused \"example.com:80\": plain HTTP\n" {
 			t.Errorf("%s: log %q", method, got)
 		}
 	}
