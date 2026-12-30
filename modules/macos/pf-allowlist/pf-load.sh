@@ -12,7 +12,11 @@ pass in quick proto tcp from <$TABLE> to port $PORT
 block return in quick proto tcp to port $PORT
 "
 
-load_anchor "$rules" || exit 1
+until load_anchor "$rules"; do
+  tries=$((tries - 1))
+  [ "$tries" -gt 0 ] || { log "$load_error"; exit 1; }
+  pause
+done
 if [ "$(cat "$LOADED_FILE" 2>/dev/null)" != "${#clients[@]}" ]; then
   # Only when the result changes: this runs every 5 minutes, so the log stays small.
   for w in "${warnings[@]}"; do log "$w"; done
