@@ -6,7 +6,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 
 | Module | What it does |
 |--------|--------------|
-| `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). Also used by `amst` |
+| `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). A minimal, auto-hiding Dock (a switch replaces apps pinned by hand). Also used by `amst` |
 | `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
 | `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
