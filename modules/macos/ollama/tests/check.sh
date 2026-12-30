@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/ollama/tests/check.sh — runs ollama-check (runner.sh + check.sh) against fake curl/launchctl/sysctl/ps/footprint/sleep.
+# Usage: modules/macos/ollama/tests/check.sh — runs ollama-check (pf-allowlist/check-lib.sh + runner.sh + check.sh) against fake curl/launchctl/sysctl/ps/footprint/sleep.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
@@ -7,7 +7,7 @@ fails=0 cases=0
 setup() {
   T=$(mktemp -d)
   mkdir "$T/bin"
-  cat "$here/../runner.sh" "$here/../check.sh" >"$T/script"
+  cat "$here/../../pf-allowlist/check-lib.sh" "$here/../runner.sh" "$here/../check.sh" >"$T/script"
   cat >"$T/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 url="" data=""
