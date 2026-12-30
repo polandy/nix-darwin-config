@@ -25,7 +25,7 @@ Everything is in `/var/lib/comfyui`. Administrators can read it, only ComfyUI's 
 
 | Path | Content |
 |------|---------|
-| `output/` | Finished images. **Deleted after 30 days**, checked daily; `outputMaxAgeDays` changes that, `null` keeps them |
+| `output/` | Everything ComfyUI saves: images, and also videos or models written by a save node. **Files are deleted after 30 days**, checked daily; `outputMaxAgeDays` changes that, `null` keeps them |
 | `input/` | Uploaded images. Never cleaned up |
 | `models/` | Models, one folder per kind |
 | `user/` | Settings and saved workflows |

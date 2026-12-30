@@ -123,7 +123,7 @@ in
     outputMaxAgeDays = lib.mkOption {
       type = lib.types.nullOr lib.types.ints.positive;
       default = 30;
-      description = "Delete images in ComfyUI's output folder once they are older. null: keep them.";
+      description = "Delete files in ComfyUI's output folder once they are older. null: keep them.";
     };
   };
 
