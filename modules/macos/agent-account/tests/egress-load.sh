@@ -88,6 +88,7 @@ standing; echo 1 >"$T/busy"; expect "busy, the old rule stands: no pause, no kil
 
 setup; touch "$T/load_fails"; expect "load fails at boot" open "open network: pf is off"
 standing; : >"$T/anchor"; touch "$T/load_fails"; expect "load fails after a flush" open "open network: no tcp rule"
+setup; touch "$T/load_fails"; expect "... and the last line says why" open "gave up.*busy"
 setup; touch "$T/enable_fails"; expect "pf cannot be switched on" open "open network: pf is off"
 standing; echo 'pass all' >"$T/main"; expect "main rules without the com.apple anchors" open "main rules do not use com.apple"
 standing; echo 'scrub-anchor "com.apple/*" all' >"$T/main"; expect "only the scrub anchor left" open "main rules do not use com.apple"

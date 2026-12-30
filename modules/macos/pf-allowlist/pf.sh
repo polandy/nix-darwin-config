@@ -9,6 +9,7 @@ pause() { sleep 1; }
 
 load_anchor() { # load_anchor <rules>; one try, sets load_error when it fails
   local out
+  load_error=""
   if ! out=$(printf '%s' "$1" | "$PFCTL" -a "$ANCHOR" -f - 2>&1); then
     load_error="pfctl failed to load $ANCHOR: $out"
     return 1
