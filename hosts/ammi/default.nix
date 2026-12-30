@@ -61,6 +61,8 @@
   my.workerHost = {
     enable = true;
     maxWorkers = 1;
+    # Stays on when the workers are off: the cache stays behind.
+    goCacheLimit.enable = true;
     # No room for the Docker VM beside the models.
     containers.enable = false;
     # More than the module's 6: ammi has 12 cores (8 performance, 4 efficiency).
