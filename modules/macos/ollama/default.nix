@@ -25,14 +25,9 @@ let
     until [ -e ${pfLoadedFile} ]; do sleep 2; done
   '' + "exec /opt/homebrew/bin/ollama serve\n");
 
-  logRotate = pkgs.writeShellApplication {
+  logRotate = import ../log-rotate.nix pkgs {
     name = "ollama-log-rotate";
-    runtimeInputs = [ pkgs.coreutils pkgs.gzip ];
-    runtimeEnv = {
-      MAX_BYTES = toString (cfg.logRotation.maxSizeMb * 1024 * 1024);
-      KEEP = toString cfg.logRotation.keep;
-    };
-    text = builtins.readFile ../log-rotate.sh;
+    inherit (cfg.logRotation) maxSizeMb keep;
   };
 
   # find_runner and footprint_mb of runner.sh.
@@ -81,7 +76,7 @@ let
       MEMORY_LIMIT_MB = lib.optionalString cfg.memoryWatch.enable (toString cfg.memoryWatch.maxFootprintMb);
       MEMORY_LOG_FILE = memoryLogFile;
     };
-    text = builtins.readFile ./runner.sh + builtins.readFile ./check.sh;
+    text = builtins.readFile ../pf-allowlist/check-lib.sh + builtins.readFile ./runner.sh + builtins.readFile ./check.sh;
   };
 in
 {
