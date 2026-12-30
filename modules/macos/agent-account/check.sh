@@ -117,8 +117,9 @@ fi
 warn "not covered by pf: ICMP, names looked up by the system, what other accounts' services do for $AGENT (docs/user/ammi.md)"
 
 echo "Everyone else"
+# Newer versions of sshd print AllowUsers, older ones allowusers.
 for who in "${others[@]}"; do
-  if grep -qx "allowusers $who" <<<"$("$SUDO" "$SSHD" -T -C "user=$who,host=x,addr=192.0.2.1" 2>/dev/null || true)"; then pass "sshd admits $who"; else fail "sshd does not admit $who"; fi
+  if grep -qix "allowusers $who" <<<"$("$SUDO" "$SSHD" -T -C "user=$who,host=x,addr=192.0.2.1" 2>/dev/null || true)"; then pass "sshd admits $who"; else fail "sshd does not admit $who"; fi
 done
 if [ -n "$MODEL_URL" ]; then
   if curl -fsS --max-time 5 "$MODEL_URL/api/version" >/dev/null 2>&1; then pass "model server answers on loopback"; else fail "model server does not answer on $MODEL_URL"; fi

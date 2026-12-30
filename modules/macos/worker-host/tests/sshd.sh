@@ -45,7 +45,7 @@ if [ "$(effective "$work/sshd_config")" = "$(effective "$work/sshd_config.withou
 
 settings=$(sudo /usr/sbin/sshd -T -f "$work/sshd_config" -C "user=agent,host=client,addr=192.0.2.1")
 for setting in "allowusers agent" "authenticationmethods publickey" "authorizedkeysfile none" "allowtcpforwarding no" "allowstreamlocalforwarding no"; do
-  if grep -qx "$setting" <<<"$settings"; then ok "agent: $setting"; else bad "agent: not $setting"; fi
+  if grep -qix "$setting" <<<"$settings"; then ok "agent: $setting"; else bad "agent: not $setting"; fi
 done
 
 sudo /usr/sbin/sshd -D -e -f "$work/sshd_config" 2>"$work/log" &
