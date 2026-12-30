@@ -101,8 +101,10 @@ in
 
     system.activationScripts.postActivation.text = ''
       if /usr/bin/id -u ${name} >/dev/null 2>&1; then
-        /usr/sbin/chown ${name}:${name} ${home}
-        /bin/chmod 700 ${home}
+        [ -d ${home} ] || /usr/sbin/createhomedir -c -u ${name} >/dev/null || true
+        # A failure here must not end the activation for the other accounts.
+        { /usr/sbin/chown ${name}:${name} ${home} && /bin/chmod 700 ${home}; } ||
+          echo "warning: ${home} missing, or its owner and mode not set" >&2
       fi
       # A cron or at job could run at boot before the rule is loaded. Without an at.deny only root may use at.
       for list in cron.deny at.deny; do

@@ -268,6 +268,8 @@ The job `org.nixos.agent-egress` loads the pf anchor `com.apple/000-agent-egress
 - ends every process of the account;
 - writes the reason to `/var/log/agent-egress.log`. A rule that was gone and could be restored is logged there too: up to 60 seconds were open.
 
+Then it tries again up to four times, one second apart, and removes and ends as above before each pause: pf refuses a load as busy while another job loads its rules. A login accepted just before the file went can start after the processes were ended; the next round ends it, or the rule stands by then. Only a login that takes longer than these four seconds, while the rule still cannot be loaded, has open network until the next run, about a minute later.
+
 ### Set up
 
 1. `dscl . -list /Users UniqueID | grep -w 551` and `dscl . -list /Groups PrimaryGroupID | grep -w 551` must print nothing. Over SSH the switch needs full disk access, as for [`worker`](#workers-from-fanind).
@@ -460,7 +462,7 @@ CI evaluates ammi in both states, whichever is on (`modules/macos/ollama/tests/a
 
 ### Access
 
-The API has no authentication, so `my.ollama.allowedClientsFile` limits port 11434 to the hosts in `/etc/ollama/allowed-clients` (setup step 5): a pf anchor (`com.apple/ollama`, a sub-anchor the stock `/etc/pf.conf` evaluates, rebuilt from the file every 5 minutes by `org.nixos.ollama-pf`) passes loopback and the listed IPv4 addresses and answers everyone else with a TCP reset. Clients must use ammi's IPv4 address; IPv6 is refused. A missing or empty file, or one not owned by root, leaves loopback only; invalid lines are skipped. Ollama starts only after the anchor has loaded (`/var/run/ollama-pf.loaded`, cleared at boot, holds the number of entries), and `ollama-check` fails if the loader has not succeeded in the last 10 minutes or allowed no client.
+The API has no authentication, so `my.ollama.allowedClientsFile` limits port 11434 to the hosts in `/etc/ollama/allowed-clients` (setup step 5): a pf anchor (`com.apple/ollama`, a sub-anchor the stock `/etc/pf.conf` evaluates, rebuilt from the file every 5 minutes by `org.nixos.ollama-pf`, which tries up to five times, one second apart, when pf is busy) passes loopback and the listed IPv4 addresses and answers everyone else with a TCP reset. Clients must use ammi's IPv4 address; IPv6 is refused. A missing or empty file, or one not owned by root, leaves loopback only; invalid lines are skipped. Ollama starts only after the anchor has loaded (`/var/run/ollama-pf.loaded`, cleared at boot, holds the number of entries), and `ollama-check` fails if the loader has not succeeded in the last 10 minutes or allowed no client.
 
 ### Settings (`hosts/ammi/default.nix`)
 

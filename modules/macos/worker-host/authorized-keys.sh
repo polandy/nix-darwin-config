@@ -10,8 +10,11 @@ refuse() {
 
 # Set where the login depends on a job that renews this file.
 if [ -n "${READY_FILE:-}" ]; then
-  [ -e "$READY_FILE" ] && [ $(($(date +%s) - $(stat -c '%Y' "$READY_FILE"))) -le "$READY_SECONDS" ] ||
+  # Into variables first: after an error inside $((...)) bash skips the refusal and goes on.
+  if ! { [ -e "$READY_FILE" ] && renewed=$(stat -c '%Y' "$READY_FILE" 2>/dev/null) && now=$(date +%s) && [ -n "$renewed" ] && [ -n "$now" ] &&
+    [ $((now - renewed)) -le "$READY_SECONDS" ]; }; then
     refuse "$READY_FILE missing or older than $READY_SECONDS s"
+  fi
 fi
 
 if [ -n "${PUBLIC_KEY_FILE:-}" ]; then

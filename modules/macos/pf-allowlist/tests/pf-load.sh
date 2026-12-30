@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/pf-allowlist/tests/pf-load.sh — runs pf-load.sh against a fake pfctl and stat.
+# Usage: modules/macos/pf-allowlist/tests/pf-load.sh — runs pf-load.sh against a fake pfctl, stat and sleep.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
@@ -10,7 +10,9 @@ setup() {
   cat >"$T/bin/pfctl" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  "-a com.apple/ollama -f -") cat >"$F/rules"; [ ! -e "$F/load_fails" ] ;;
+  "-a com.apple/ollama -f -") cat >"$F/rules"; echo load >>"$F/loads"
+    # Fails as often as the file says.
+    left=$(cat "$F/busy"); [ "$left" = 0 ] || { echo $((left - 1)) >"$F/busy"; echo "DIOCADDRULE: Resource busy" >&2; exit 1; } ;;
   "-s info") echo "Status: $(cat "$F/status")" ;;
   -E) [ ! -e "$F/enable_fails" ] && echo Enabled >"$F/status" ;;
   *) exit 64 ;;
@@ -26,7 +28,9 @@ case "$2" in
   *) exit 64 ;;
 esac
 EOF
+  printf '#!/usr/bin/env bash\necho "$*" >>"$F/slept"\n' >"$T/bin/sleep"
   chmod +x "$T/bin/"*
+  echo 0 >"$T/busy"
   echo 0 | tee "$T/file.owner" >"$T/dir.owner"
   echo 644 >"$T/file.mode"
   echo 755 >"$T/dir.mode"
@@ -88,8 +92,27 @@ setup; printf '192.0.2.256\n192.0.2.1/33\n192.0.2.010\n192.0.2.255/32\n' >"$T/et
 expect "out of range or leading zero: skipped" 0 "192.0.2.255/32" 1 "skipped invalid entry '192.0.2.256'"
 end
 
-setup; touch "$T/load_fails"; run
-expect "rules not loaded: no marker" 1 "192.0.2.1, 198.51.100.0/24" "" "pfctl failed to load"
+tries() { # tries <name> <loads>: a pause between two loads, none after the last
+  cases=$((cases + 1))
+  local loads slept
+  loads=$(wc -l <"$T/loads") slept=$(cat "$T/slept" 2>/dev/null | wc -l)
+  [ "$loads" -eq "$2" ] && [ "$slept" -eq $(($2 - 1)) ] || { echo "FAIL $1: $loads loads, $slept pauses (want $2 loads)"; fails=$((fails + 1)); }
+}
+
+setup; echo 99 >"$T/busy"; run
+expect "always busy: no marker" 1 "192.0.2.1, 198.51.100.0/24" "" "failed to load com.apple/ollama: DIOCADDRULE: Resource busy"
+tries "always busy: gives up" 5
+end
+
+setup; echo 2 >"$T/busy"; run
+expect "busy twice: loaded by the same run" 0 "192.0.2.1, 198.51.100.0/24" 2 "loaded com.apple/ollama with 2"
+tries "busy twice" 3
+run
+expect "then silent" 0 "192.0.2.1, 198.51.100.0/24" 2 ""
+end
+
+setup; run; echo 4 >"$T/busy"; run
+expect "busy, then loaded, nothing changed: silent" 0 "192.0.2.1, 198.51.100.0/24" 2 ""
 end
 
 setup; echo Disabled >"$T/status"; run
