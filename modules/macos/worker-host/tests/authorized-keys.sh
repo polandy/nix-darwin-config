@@ -14,7 +14,7 @@ setup() {
 kind=file; [ -d "$3" ] && kind=dir
 case "$3" in */authorized-key) [ ! -e "$F/key.$2" ] || { cat "$F/key.$2"; exit; } ;; esac
 case "$2" in
-  %Y) echo $(($(date +%s) - $(cat "$F/age"))) ;;
+  %Y) [ ! -e "$F/no_time" ] || exit 1; echo $(($(date +%s) - $(cat "$F/age"))) ;;
   %u) cat "$F/$kind.owner" ;;
   %a) cat "$F/$kind.mode" ;;
   *) exit 64 ;;
@@ -100,6 +100,9 @@ expect "rule never loaded: no key" 1 "" "loaded missing or older than 300 s"
 
 setup_agent; echo 301 >"$T/age"
 expect "rule not confirmed lately: no key" 1 "" "loaded missing or older than 300 s"
+
+setup_agent; touch "$T/no_time"
+expect "file gone before its time is read: no key" 1 "" "loaded missing or older than 300 s"
 
 setup_agent; rm "$T/etc/allowed-clients"
 expect "key file, but no address: no key" 1 "" "no address in"

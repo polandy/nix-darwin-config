@@ -18,15 +18,29 @@ if [ -e "$LOADED_FILE" ] && ! walled; then
   log "uid $AGENT_UID had open network since the last run at most: $why"
 fi
 
+rules="block return out quick on ! lo0 proto { tcp udp } all user $AGENT_UID
+"
 # A failed load leaves the old rules in place, so what stands decides.
-load_anchor "block return out quick on ! lo0 proto { tcp udp } all user $AGENT_UID
-" || true
+load_anchor "$rules" || log "$load_error"
 
-if ! walled; then
-  rm -f "$LOADED_FILE"
-  log "uid $AGENT_UID has open network: $why. No login; ending its processes"
-  "$PKILL" -KILL -U "$AGENT_UID" || [ $? = 1 ] || log "pkill failed"
-  exit 1
-fi
+shut_out() {
+  local removed=0 ended=0
+  rm -f "$LOADED_FILE" || removed=$?
+  "$PKILL" -KILL -U "$AGENT_UID" || ended=$?
+  [ "$removed" = 0 ] || log "$LOADED_FILE not removed: logins pass until it is too old"
+  [ "$ended" -le 1 ] || log "pkill failed"
+}
+
+first=yes
+until walled; do
+  # Before any pause, and again after each: a login accepted just before the marker went may start late.
+  shut_out
+  [ -z "$first" ] || log "uid $AGENT_UID has open network: $why. Closing its login, ending its processes"
+  first=""
+  tries=$((tries - 1))
+  [ "$tries" -gt 0 ] || { log "gave up until the next run: $why${load_error:+; $load_error}"; exit 1; }
+  pause
+  load_anchor "$rules" || true
+done
 [ -e "$LOADED_FILE" ] || log "loaded $ANCHOR for uid $AGENT_UID"
 touch "$LOADED_FILE"
