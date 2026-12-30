@@ -75,6 +75,10 @@ jobs:
         run: bash modules/macos/worker-host/tests/check.sh
       - name: Test the key lookup for fanind's account
         run: bash modules/macos/worker-host/tests/authorized-keys.sh
+      - name: Test the agent account's egress loader
+        run: bash modules/macos/agent-account/tests/egress-load.sh
+      - name: Test agent-account-check
+        run: bash modules/macos/agent-account/tests/check.sh
       - name: Test colima-run and colima-prune
         run: bash modules/macos/worker-host/tests/colima.sh
       - name: Test amst's bootstrap script
@@ -149,6 +153,11 @@ jobs:
         if: matrix.name == 'ammi'
         run: |
           nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.prometheus-node-exporter.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.node-exporter-pf.plist".source'
+      - name: Build the agent account's job and check
+        if: matrix.name == 'ammi'
+        run: |
+          nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-egress.plist".source'
+          nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-account-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
       - name: Build the Go cache jobs
         if: matrix.name == 'ammi'
         run: |
@@ -169,8 +178,9 @@ jobs:
           base=$(conf 100-nix-darwin)
           keys=$(conf 101-authorized-keys)
           account=$(conf 110-worker)
+          agent=$(conf 111-agent)
           port=$(nix eval '.#darwinConfigurations.ammi.config.my.workerHost.fanind.tunnelPort')
-          bash modules/macos/worker-host/tests/sshd.sh "$base" "$keys" "$account" worker "$port"
+          bash modules/macos/worker-host/tests/sshd.sh "$base" "$keys" "$account" worker "$port" "$agent"
       - name: Check zsh completion in fanind's account
         if: matrix.name == 'ammi'
         run: |

@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Usage: modules/macos/agent-account/tests/check.sh — runs agent-account-check (check.sh) against fakes; addresses are examples (RFC 5737, RFC 3849).
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+fails=0 cases=0
+targets=(--lan 192.0.2.10:443 --lan "[2001:db8::10]:443" --dns 192.0.2.53 --internet 198.51.100.1:443)
+
+setup() { # everything as it should be
+  T=$(mktemp -d)
+  mkdir "$T/bin"
+  # Every fake sees the account in WHO; $F/broken holds "<account> <tool> <pattern> <exit code>" lines that override the answer.
+  cat >"$T/bin/sudo" <<'FAKE'
+#!/usr/bin/env bash
+case $1 in
+  -v) exit 0 ;;
+  -l) cat "$F/sudo-l" ;;
+  -u) WHO=$2; export WHO; shift 2; exec "$@" ;;
+  *) exec "$@" ;;
+esac
+FAKE
+  cat >"$T/bin/net" <<'FAKE'
+#!/usr/bin/env bash
+tool=${0##*/} who=${WHO:-andy}
+echo "$who $tool $*" >>"$F/calls"
+while read -r w t pattern rc; do
+  [[ $w == "$who" && $t == "$tool" && "$*" == *$pattern* ]] && exit "$rc"
+done <"$F/broken"
+[ "$who" = agent ] || exit 0
+case "$tool $*" in
+  "nc "*" 127.0.0.1 22" | "nc "*" ::1 22") exit 0 ;;
+  nc*) exit 1 ;;
+  dig*) exit 9 ;;
+esac
+FAKE
+  ln -s net "$T/bin/nc"; ln -s net "$T/bin/dig"; ln -s net "$T/bin/curl"
+  cat >"$T/bin/id" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in -un) cat "$F/me" ;; "-u agent") cat "$F/uid" ;; esac
+FAKE
+  cat >"$T/bin/stat" <<'FAKE'
+#!/usr/bin/env bash
+cat "$F/home"
+FAKE
+  printf '#!/usr/bin/env bash\ncat "$F/admin"\n' >"$T/bin/dseditgroup"
+  printf '#!/usr/bin/env bash\ncat "$F/crontab" >&2; exit 1\n' >"$T/bin/crontab"
+  printf '#!/usr/bin/env bash\ncat "$F/sshd"\n' >"$T/bin/sshd"
+  chmod +x "$T/bin/"*
+  : >"$T/broken"
+  echo andy >"$T/me"
+  echo 551 >"$T/uid"
+  echo "agent 700" >"$T/home"
+  echo "no agent is NOT a member of admin" >"$T/admin"
+  echo "User agent is not allowed to run sudo on host." >"$T/sudo-l"
+  echo "crontab: you (agent) are not allowed to use this program" >"$T/crontab"
+  printf 'allowusers andy\nallowusers worker\n' >"$T/sshd"
+  touch "$T/loaded"
+  echo 2 >"$T/model"
+}
+
+run() {
+  rc=0
+  env -i PATH="$T/bin:$PATH" F="$T" AGENT=agent AGENT_UID=551 AGENT_HOME=/Users/agent OTHERS="andy worker" LOADED_FILE="$T/loaded" \
+    MODEL_URL="${MODEL_URL-http://127.0.0.1:11434}" MODEL_LOADED_FILE="${MODEL_URL+}${MODEL_URL-$T/model}" SUDO="$T/bin/sudo" NC="$T/bin/nc" DIG="$T/bin/dig" \
+    SSHD="$T/bin/sshd" CRONTAB="$T/bin/crontab" DSEDITGROUP="$T/bin/dseditgroup" \
+    bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1 || rc=$?
+}
+
+expect() { # expect <name> <rc> <pattern in the output>...
+  cases=$((cases + 1))
+  local name=$1 want=$2 bad="" pattern
+  shift 2
+  [ "$rc" = "$want" ] || bad="rc=$rc (want $want)"
+  [ "$want" != 0 ] || ! grep -q FAIL "$T/out" || bad="$bad; FAIL in the output"
+  for pattern in "$@"; do grep -q -- "$pattern" "$T/out" || bad="$bad; no '$pattern'"; done
+  if [ -n "$bad" ]; then
+    echo "FAIL $name: $bad, output:"
+    sed 's/^/    /' "$T/out"
+    fails=$((fails + 1))
+  fi
+  rm -rf "$T"
+}
+
+setup; run "${targets[@]}"
+[ "$(grep -c '^agent .* 443$' "$T/calls")" = 3 ] || { echo "FAIL not every target was probed as the agent"; fails=$((fails + 1)); }
+expect "all good" 0 "loopback works for agent and andy worker" "LAN 192.0.2.10:443: refused for agent, works for andy worker" "LAN \[2001:db8::10\]:443: refused" \
+  "internet .*refused" "DNS 192.0.2.53, UDP: refused" "DNS 192.0.2.53, TCP: refused" "sshd admits andy" "sshd admits worker" "2 client entries" "not covered by pf"
+
+setup; run --lan 192.0.2.10:443 --dns 192.0.2.53 --internet 198.51.100.1:443
+expect "no IPv6 target: said so" 0 "IPv6 not probed"
+
+broken() { # broken <name> <line for $F/broken> <pattern>...
+  local name=$1 line=$2
+  shift 2
+  setup; echo "$line" >"$T/broken"; run "${targets[@]}"
+  expect "$name" 1 "$@"
+}
+broken "LAN open" "agent nc 192.0.2.10 0" "LAN 192.0.2.10:443: agent REACHES IT"
+broken "IPv6 open" "agent nc 2001:db8::10 0" "2001:db8::10\]:443: agent REACHES IT"
+broken "internet open" "agent nc 198.51.100.1 0" "internet .*agent REACHES IT"
+broken "DNS open over UDP" "agent dig +notcp 0" "UDP: agent REACHES IT" "TCP: refused"
+broken "DNS open over TCP" "agent dig +tcp 0" "TCP: agent REACHES IT" "UDP: refused"
+broken "dead network" "andy nc 198.51.100.1 1" "internet .*no answer for andy either"
+broken "dead network for the second account" "worker nc 192.0.2.10 1" "LAN .*no answer for worker either"
+broken "dead resolver" "andy dig 192.0.2.53 9" "DNS .*no answer for andy either"
+broken "nc does not run as the agent" "agent nc 443 126" "LAN .*the probe did not run as agent"
+broken "dig does not run as the agent" "agent dig 192.0.2.53 1" "DNS .*the probe did not run as agent"
+broken "loopback closed for the agent" "agent nc 127.0.0.1 1" "loopback 127.0.0.1:22 does not answer agent" "not probed"
+broken "IPv6 loopback closed for the agent" "agent nc ::1 1" "loopback \[::1\]:22 does not answer agent" "not probed"
+broken "model server down" "andy curl api/version 7" "model server does not answer"
+
+setup; echo "agent dig 192.0.2.53 10" >"$T/broken"; run "${targets[@]}"
+expect "dig cannot send: refused" 0 "UDP: refused"
+
+state() { # state <name> <file> <content> <pattern>
+  setup; echo "$3" >"$T/$2"; run "${targets[@]}"
+  expect "$1" 1 "$4"
+}
+state "account missing" uid "" "account agent missing"
+state "administrator" admin "yes agent is a member of admin" "is an administrator"
+state "sudo" sudo-l "User agent may run the following commands" "may use sudo"
+state "home open" home "agent 750" "not mode 700"
+state "cron allowed" crontab "crontab: no crontab for agent" "may use cron"
+state "sshd locks the worker out" sshd "allowusers andy" "sshd does not admit worker"
+state "allowlist empty" model 0 "allowlist not loaded"
+
+setup; rm "$T/loaded"; run "${targets[@]}"; expect "rule never loaded" 1 "rule not confirmed"
+setup; touch -d '6 minutes ago' "$T/loaded"; run "${targets[@]}"; expect "rule not confirmed lately" 1 "rule not confirmed"
+setup; touch -d '11 minutes ago' "$T/model"; run "${targets[@]}"; expect "allowlist stale" 1 "allowlist not loaded"
+setup; MODEL_URL="" run "${targets[@]}"; expect "no model server" 0 "a new ssh login here$"
+setup; echo root >"$T/me"; run "${targets[@]}"; expect "as root" 2 "run it as andy"
+setup; run; expect "no targets" 2 "usage:"
+setup; run --lan 192.0.2.10:443 --internet 198.51.100.1:443; expect "no DNS target" 2 "usage:"
+setup; run --lan host.example:443 --dns 192.0.2.53 --internet 198.51.100.1:443; expect "a name as target" 2 "usage:"
+setup; run "${targets[@]}" --lan; expect "option without a value" 2 "usage:"
+
+echo "$cases cases, $fails failed"
+[ "$fails" = 0 ]

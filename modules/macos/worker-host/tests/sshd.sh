@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Usage: tests/sshd.sh <100-nix-darwin.conf> <101-authorized-keys.conf> <drop-in of the fanind account> <account> <its tunnelPort> — on macOS with sudo, never on a real worker host: a second sshd with these files, where the calling user stands in for the account.
+# Usage: tests/sshd.sh <100-nix-darwin.conf> <101-authorized-keys.conf> <drop-in of the fanind account> <account> <its tunnelPort> <drop-in of the agent account> — on macOS with sudo, never on a real worker host: a second sshd with these files, where the calling user stands in for the account.
 set -euo pipefail
-base=$1 keys=$2 dropin=$3 account=$4 tunnel=$5
+base=$1 keys=$2 dropin=$3 account=$4 tunnel=$5 agent=$6
 port=22422
 clients=/etc/worker-host/allowed-clients
 fails=0
@@ -32,6 +32,7 @@ script=$(awk '$1 == "AuthorizedKeysCommand" { print $3 }' "$dropin")
 sed "s|^\(.*PUBLIC_KEY=\).*|\1'$(cat "$work/id.pub")'|" "$script" >"$work/authorized-keys"
 grep -q "$(cut -d' ' -f2 "$work/id.pub")" "$work/authorized-keys" || { echo "the test key is not in the script" >&2; exit 2; }
 sed -e "s|$script|$work/authorized-keys|" -e "s/\([[:space:]]\)$account\$/\1$USER/" "$dropin" >"$work/conf.d/110-account.conf"
+cp "$agent" "$work/conf.d/111-agent.conf"
 for dir in conf.d without.d; do
   printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $work/hostkey" "PidFile none" "Include $work/$dir/*" "MaxSessions 7" "PerSourcePenalties no" "Subsystem sftp /usr/libexec/sftp-server" >"$work/sshd_config.$dir"
 done
@@ -41,6 +42,11 @@ chmod 755 "$work"
 
 effective() { sudo /usr/sbin/sshd -T -f "$1" -C "user=andy,host=client,addr=192.0.2.1"; }
 if [ "$(effective "$work/sshd_config")" = "$(effective "$work/sshd_config.without.d")" ]; then ok "sshd's settings for andy are unchanged"; else bad "sshd's settings for andy changed"; fi
+
+settings=$(sudo /usr/sbin/sshd -T -f "$work/sshd_config" -C "user=agent,host=client,addr=192.0.2.1")
+for setting in "allowusers agent" "authenticationmethods publickey" "authorizedkeysfile none" "allowtcpforwarding no" "allowstreamlocalforwarding no"; do
+  if grep -qx "$setting" <<<"$settings"; then ok "agent: $setting"; else bad "agent: not $setting"; fi
+done
 
 sudo /usr/sbin/sshd -D -e -f "$work/sshd_config" 2>"$work/log" &
 python3 -m http.server 22423 --bind 127.0.0.1 >/dev/null 2>&1 &
