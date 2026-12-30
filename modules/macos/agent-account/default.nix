@@ -102,8 +102,9 @@ in
         /usr/sbin/chown ${name}:${name} ${home}
         /bin/chmod 700 ${home}
       fi
-      # A cron or at job could run at boot before the rule is loaded.
+      # A cron or at job could run at boot before the rule is loaded. Without an at.deny only root may use at.
       for list in cron.deny at.deny; do
+        [ "$list" = cron.deny ] || [ -e "/usr/lib/cron/$list" ] || continue
         /usr/bin/grep -qxF ${name} "/usr/lib/cron/$list" 2>/dev/null || echo ${name} >>"/usr/lib/cron/$list" ||
           echo "warning: ${name} not added to /usr/lib/cron/$list" >&2
       done

@@ -15,4 +15,3 @@ load_anchor() { # load_anchor <rules>
     }
   fi
 }
-
