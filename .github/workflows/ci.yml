@@ -79,6 +79,8 @@ jobs:
         run: bash modules/macos/worker-host/tests/colima.sh
       - name: Test amst's bootstrap script
         run: bash hosts/amst/tests/bootstrap.sh
+      - name: Test go-cache-limit
+        run: bash modules/macos/worker-host/tests/go-cache-limit.sh
       - name: Test guard-bash
         run: bash modules/home-manager/generic/claude-code/tests/guard-bash.sh
 
@@ -147,6 +149,10 @@ jobs:
         if: matrix.name == 'ammi'
         run: |
           nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.prometheus-node-exporter.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.node-exporter-pf.plist".source'
+      - name: Build the Go cache jobs
+        if: matrix.name == 'ammi'
+        run: |
+          nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.go-cache-limit-andy.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.go-cache-limit-worker.plist".source'
       - name: Check worker PATH and limits
         if: matrix.name == 'ammi'
         # Only macOS can show that the limits work on macOS.

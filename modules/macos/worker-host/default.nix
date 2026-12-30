@@ -51,7 +51,7 @@ let
   };
 in
 {
-  imports = [ ./containers.nix ./fanind.nix ];
+  imports = [ ./containers.nix ./fanind.nix ./go-cache.nix ];
 
   options.my.workerHost = {
     enable = lib.mkEnableOption "what coding workers (Claude Code) need, with limits per process";
@@ -135,7 +135,7 @@ in
 
       home.file."${wrapperDir}/claude".source = claude;
       home.activation.workerDirs = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-        run mkdir -p "$HOME/dev/worktrees"
+        run mkdir -p "$HOME/dev/worktrees" "$HOME/Library/Logs"
       '';
 
       programs.mise.globalConfig = {
