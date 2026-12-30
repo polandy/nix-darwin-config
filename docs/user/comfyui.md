@@ -6,6 +6,8 @@ It has no password. Only the hosts in `/etc/ollama/allowed-clients`, the list Ol
 
 ## First start
 
+The first switch creates the account `_comfyui` (uid and gid 553, which must be free). Over SSH it needs System Settings → General → Sharing → Remote Login → ⓘ → **Allow full disk access for remote users**; otherwise it stops with a message.
+
 After `just switch`, in a terminal on the Mac:
 
 ```bash
