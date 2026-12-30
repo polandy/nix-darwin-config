@@ -32,6 +32,7 @@ Disk: the chat model takes about 17 GB in `~/.ollama/models`. The bootstrap scri
 
 - **LAN, no Tailscale**, like ammi: the clients are on the LAN, and a pf allowlist guards the port because Ollama has no authentication. The allowed addresses are only on the Mac, never in this public repo.
 - **One list of SSH keys** for ammi and `amst`: `modules/macos/headless/authorized-keys.nix`.
+- **One minimal Dock** on ammi and `amst`, set in `modules/macos/headless`: it hides automatically and holds Finder, Safari, System Settings, Terminal and Activity Monitor. A switch replaces apps pinned by hand.
 - **`bootstrap.sh` checks the SSH keys before the switch**, because the switch turns off passwords and `~/.ssh/authorized_keys`. It stops if a key that can log in now is not in the configuration, or if it runs over SSH without any key installed.
 - **FileVault stays off.** Otherwise a Mac that reboots after a power cut stops at the unlock screen, with services and SSH down. The disk is therefore not encrypted: keep no SSH keys that unlock other machines and no cloud credentials on `amst`.
 - `hosts/amst/tests/bootstrap.sh` runs the script against fake commands, in CI also with macOS' bash 3.2.

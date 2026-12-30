@@ -62,6 +62,18 @@ in
       services.openssh.enable = true;
       services.tailscale.enable = cfg.tailscale.enable;
 
+      system.defaults.dock = {
+        autohide = true;
+        show-recents = false;
+        persistent-apps = [
+          "/Applications/Safari.app"
+          "/System/Applications/System Settings.app"
+          "/System/Applications/Utilities/Terminal.app"
+          "/System/Applications/Utilities/Activity Monitor.app"
+        ];
+        persistent-others = [ ];
+      };
+
       # Only background services that run without a GUI session need handling here.
       system.defaults.SoftwareUpdate.AutomaticallyInstallMacOSUpdates = false;
       system.defaults.CustomSystemPreferences = {
