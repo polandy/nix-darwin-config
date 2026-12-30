@@ -7,6 +7,8 @@ let
     inherit name;
     runtimeInputs = [ pkgs.coreutils ];
     runtimeEnv = { CLIENTS_FILE = clientsFile; KEY_OPTIONS = keyOptions; } // keyEnv;
+    # The quotes in KEY_OPTIONS are for sshd.
+    excludeShellChecks = [ "SC2089" "SC2090" ];
     text = builtins.readFile ../pf-allowlist/clients.sh + builtins.readFile ./authorized-keys.sh;
   };
 in

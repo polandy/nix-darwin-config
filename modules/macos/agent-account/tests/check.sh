@@ -30,9 +30,10 @@ case "$tool $*" in
   "nc "*" 127.0.0.1 22" | "nc "*" ::1 22") exit 0 ;;
   nc*) exit 1 ;;
   dig*) exit 9 ;;
+  nix*) exit 1 ;;
 esac
 FAKE
-  ln -s net "$T/bin/nc"; ln -s net "$T/bin/dig"; ln -s net "$T/bin/curl"
+  ln -s net "$T/bin/nc"; ln -s net "$T/bin/dig"; ln -s net "$T/bin/curl"; ln -s net "$T/bin/nix"
   cat >"$T/bin/id" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in -un) cat "$F/me" ;; "-u agent") cat "$F/uid" ;; esac
@@ -44,6 +45,7 @@ FAKE
   printf '#!/usr/bin/env bash\ncat "$F/admin"\n' >"$T/bin/dseditgroup"
   printf '#!/usr/bin/env bash\ncat "$F/crontab" >&2; exit 1\n' >"$T/bin/crontab"
   printf '#!/usr/bin/env bash\ncat "$F/sshd"\n' >"$T/bin/sshd"
+  printf '#!/usr/bin/env bash\ncat "$F/at" >&2; exit 1\n' >"$T/bin/at"
   chmod +x "$T/bin/"*
   : >"$T/broken"
   echo andy >"$T/me"
@@ -52,6 +54,7 @@ FAKE
   echo "no agent is NOT a member of admin" >"$T/admin"
   echo "User agent is not allowed to run sudo on host." >"$T/sudo-l"
   echo "crontab: you (agent) are not allowed to use this program" >"$T/crontab"
+  echo "at: you do not have permission to use this program" >"$T/at"
   printf 'allowusers andy\nallowusers worker\n' >"$T/sshd"
   touch "$T/loaded"
   echo 2 >"$T/model"
@@ -61,7 +64,7 @@ run() {
   rc=0
   env -i PATH="$T/bin:$PATH" F="$T" AGENT=agent AGENT_UID=551 AGENT_HOME=/Users/agent OTHERS="andy worker" LOADED_FILE="$T/loaded" \
     MODEL_URL="${MODEL_URL-http://127.0.0.1:11434}" MODEL_LOADED_FILE="${MODEL_URL+}${MODEL_URL-$T/model}" SUDO="$T/bin/sudo" NC="$T/bin/nc" DIG="$T/bin/dig" \
-    SSHD="$T/bin/sshd" CRONTAB="$T/bin/crontab" DSEDITGROUP="$T/bin/dseditgroup" \
+    SSHD="$T/bin/sshd" CRONTAB="$T/bin/crontab" AT="$T/bin/at" NIX="$T/bin/nix" DSEDITGROUP="$T/bin/dseditgroup" \
     bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1 || rc=$?
 }
 
@@ -83,7 +86,7 @@ expect() { # expect <name> <rc> <pattern in the output>...
 setup; run "${targets[@]}"
 [ "$(grep -c '^agent .* 443$' "$T/calls")" = 3 ] || { echo "FAIL not every target was probed as the agent"; fails=$((fails + 1)); }
 expect "all good" 0 "loopback works for agent and andy worker" "LAN 192.0.2.10:443: refused for agent, works for andy worker" "LAN \[2001:db8::10\]:443: refused" \
-  "internet .*refused" "DNS 192.0.2.53, UDP: refused" "DNS 192.0.2.53, TCP: refused" "sshd admits andy" "sshd admits worker" "2 client entries" "not covered by pf"
+  "internet .*refused" "DNS 192.0.2.53, UDP: refused" "DNS 192.0.2.53, TCP: refused" "Nix daemon: refused for agent, works for andy worker" "sshd admits andy" "sshd admits worker" "2 client entries" "not covered by pf"
 
 setup; run --lan 192.0.2.10:443 --dns 192.0.2.53 --internet 198.51.100.1:443
 expect "no IPv6 target: said so" 0 "IPv6 not probed"
@@ -106,6 +109,9 @@ broken "nc does not run as the agent" "agent nc 443 126" "LAN .*the probe did no
 broken "dig does not run as the agent" "agent dig 192.0.2.53 1" "DNS .*the probe did not run as agent"
 broken "loopback closed for the agent" "agent nc 127.0.0.1 1" "loopback 127.0.0.1:22 does not answer agent" "not probed"
 broken "IPv6 loopback closed for the agent" "agent nc ::1 1" "loopback \[::1\]:22 does not answer agent" "not probed"
+broken "Nix daemon serves the agent" "agent nix daemon 0" "Nix daemon: agent REACHES IT"
+broken "Nix daemon down" "andy nix daemon 1" "Nix daemon: no answer for andy either"
+broken "nix does not run as the agent" "agent nix daemon 126" "Nix daemon: the probe did not run as agent"
 broken "model server down" "andy curl api/version 7" "model server does not answer"
 
 setup; echo "agent dig 192.0.2.53 10" >"$T/broken"; run "${targets[@]}"
@@ -120,6 +126,7 @@ state "administrator" admin "yes agent is a member of admin" "is an administrato
 state "sudo" sudo-l "User agent may run the following commands" "may use sudo"
 state "home open" home "agent 750" "not mode 700"
 state "cron allowed" crontab "crontab: no crontab for agent" "may use cron"
+state "at allowed" at "" "may use at"
 state "sshd locks the worker out" sshd "allowusers andy" "sshd does not admit worker"
 state "allowlist empty" model 0 "allowlist not loaded"
 

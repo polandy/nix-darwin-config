@@ -287,13 +287,21 @@ The job `org.nixos.agent-egress` loads the pf anchor `com.apple/000-agent-egress
    sudo chmod 644 /etc/agent-account/*
    ```
 
-4. Check, as `andy`, with addresses that answer:
+4. The Nix daemon builds for every account by default, as other users and with network, which would bypass the rule. Its settings are not in this repo. Look first at what is there, a second `allowed-users` line replaces the first:
+
+   ```bash
+   grep -rn allowed-users /etc/nix/
+   echo 'allowed-users = root andy worker' | sudo tee -a /etc/nix/nix.custom.conf
+   sudo launchctl kickstart -k system/systems.determinate.nix-daemon         # ends running builds
+   ```
+
+5. Check, as `andy`, with addresses that answer:
 
    ```bash
    agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>   # add [ipv6]:port targets where there is IPv6
    ```
 
-   It tries each target as `andy` and `worker` first, so a dead network fails instead of passing as a wall, then as `agent`. It also checks the account, loopback, sshd for the other accounts and the model server. Then, from other machines: a new SSH login as `andy`, and a request to Ollama from a listed client.
+   It tries each target as `andy` and `worker` first, so a dead network fails instead of passing as a wall, then as `agent`. It also checks the account, the Nix daemon, loopback, sshd for the other accounts and the model server. Then, from other machines: a new SSH login as `andy`, and a request to Ollama from a listed client.
 
 ### What the rule does not cover
 
@@ -301,7 +309,7 @@ pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only o
 
 - **ICMP** and every other protocol: `ping` works.
 - **Names**: programs ask macOS' resolver, a process of another user, which sends the query. A name can carry data out, although connecting to the result is refused.
-- **Services of other accounts** that act on request: whatever listens on loopback (Ollama can pull models), the Nix daemon (it downloads), and other macOS services.
+- **Services of other accounts** that act on request: whatever listens on loopback (Ollama pulls and pushes models to any registry named in the request; fanind's reverse tunnel leads to another machine), the Nix daemon until step 4 is done, and other macOS services.
 - **Setuid programs** such as `traceroute`: their sockets belong to root.
 - **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.
 - Incoming packets are not filtered, only the answers.

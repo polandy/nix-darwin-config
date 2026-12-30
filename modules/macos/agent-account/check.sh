@@ -58,6 +58,14 @@ query() { # query <account> <address> <dig option>; dig: 9 no answer, 10 cannot 
   return "$rc"
 }
 
+# shellcheck disable=SC2329 # called through refused
+daemon() { # daemon <account>; its builds run as other users, which the rule does not match
+  local rc=0
+  as "$1" "$NIX" --extra-experimental-features nix-command store info --store daemon >/dev/null 2>&1 || rc=$?
+  case $rc in 0) ;; 126 | 127) rc=2 ;; *) rc=1 ;; esac
+  return "$rc"
+}
+
 refused() { # refused <what> <probe> <argument>... : works elsewhere, not for the agent
   local what=$1 probe=$2 who rc=0
   shift 2
@@ -81,6 +89,7 @@ if [[ $("$DSEDITGROUP" -o checkmember -m "$AGENT" admin 2>/dev/null || true) == 
 if [[ $("$SUDO" -l -U "$AGENT" 2>&1 || true) == *"not allowed to run sudo"* ]]; then pass "no sudo"; else fail "$AGENT may use sudo, or sudo does not say"; fi
 if [ "$(stat -c '%U %a' "$AGENT_HOME" 2>/dev/null)" = "$AGENT 700" ]; then pass "$AGENT_HOME is closed to others"; else fail "$AGENT_HOME is not mode 700 of $AGENT: just switch"; fi
 if [[ $(as "$AGENT" "$CRONTAB" -l 2>&1 || true) == *"not allowed"* ]]; then pass "no cron jobs"; else fail "$AGENT may use cron, whose jobs can run before the rule is loaded: just switch"; fi
+if [[ $(as "$AGENT" "$AT" -l 2>&1 || true) == *"not have permission"* ]]; then pass "no at jobs"; else fail "$AGENT may use at, or at does not say: just switch"; fi
 
 echo "Outgoing network"
 if [ -n "$(find "$LOADED_FILE" -mmin -5 2>/dev/null)" ]; then pass "rule confirmed in the last 5 minutes"; else fail "rule not confirmed in the last 5 minutes: /var/log/agent-egress.log"; fi
@@ -100,6 +109,7 @@ if [ "$probes" = 1 ]; then
     refused "DNS $target, UDP" query "$target" +notcp
     refused "DNS $target, TCP" query "$target" +tcp
   done
+  refused "Nix daemon" daemon
   [[ "${lan[*]} ${internet[*]}" == *"["* ]] || warn "IPv6 not probed: no such target given"
 else
   fail "LAN, DNS and internet not probed"

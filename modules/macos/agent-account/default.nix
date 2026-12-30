@@ -12,7 +12,7 @@ let
   # Sub-anchors of com.apple are evaluated by the stock /etc/pf.conf in alphabetical order: before any other `quick` rule.
   anchor = "com.apple/000-agent-egress";
   primary = config.system.primaryUser;
-  fanind = lib.attrByPath [ "my" "workerHost" "fanind" ] { enable = false; } config;
+  workerHost = lib.attrByPath [ "my" "workerHost" ] { enable = false; } config;
   ollama = lib.attrByPath [ "my" "ollama" ] { enable = false; } config;
 
   login = import ../worker-host/key-login.nix { inherit lib pkgs; } {
@@ -48,7 +48,7 @@ let
       AGENT_UID = toString uid;
       AGENT_HOME = home;
       # Accounts whose network must work: each probe runs there first.
-      OTHERS = toString ([ primary ] ++ lib.optional fanind.enable fanind.user);
+      OTHERS = toString ([ primary ] ++ lib.optional (workerHost.enable && workerHost.fanind.enable) workerHost.fanind.user);
       LOADED_FILE = loadedFile;
       MODEL_URL = lib.optionalString ollama.enable "http://127.0.0.1:${toString ollama.port}";
       MODEL_LOADED_FILE = lib.optionalString (ollama.enable && ollama.allowedClientsFile != null) config.my.pfAllowlist.ollama.loadedFile;
@@ -57,6 +57,8 @@ let
       DIG = "/usr/bin/dig";
       SSHD = "/usr/sbin/sshd";
       CRONTAB = "/usr/bin/crontab";
+      AT = "/usr/bin/at";
+      NIX = "/nix/var/nix/profiles/default/bin/nix";
       DSEDITGROUP = "/usr/sbin/dseditgroup";
     };
     text = builtins.readFile ./check.sh;
