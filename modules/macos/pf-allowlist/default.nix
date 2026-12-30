@@ -1,4 +1,4 @@
-# Limits a TCP port to the clients in a host-local file, with a pf anchor per port. Used by ../ollama and ../node-exporter.
+# Limits a TCP port to the clients in a host-local file, with a pf anchor per port. Used by ../ollama, ../comfyui and ../node-exporter.
 { config, lib, pkgs, ... }:
 
 let

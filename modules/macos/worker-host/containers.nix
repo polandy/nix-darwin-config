@@ -93,15 +93,7 @@ let
     text = builtins.readFile ./colima-prune.sh;
   };
 
-  logRotate = pkgs.writeShellApplication {
-    name = "log-rotate";
-    runtimeInputs = [ pkgs.coreutils pkgs.gzip ];
-    runtimeEnv = {
-      MAX_BYTES = toString (5 * 1024 * 1024);
-      KEEP = "3";
-    };
-    text = builtins.readFile ../log-rotate.sh;
-  };
+  logRotate = import ../log-rotate.nix pkgs { name = "log-rotate"; maxSizeMb = 5; keep = 3; };
 in
 {
   options.my.workerHost.containers = {
