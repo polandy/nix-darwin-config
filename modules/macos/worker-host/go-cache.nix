@@ -1,5 +1,4 @@
-# Daily job that empties an account's Go build cache above a limit. See docs/user/ammi.md.
-# Daemons, not agents: fanind's account never logs in. Independent of my.workerHost.enable, the cache stays when workers are off.
+# Daemons, as fanind's account never logs in; independent of my.workerHost.enable. See docs/user/ammi.md.
 { config, lib, pkgs, ... }:
 
 let
