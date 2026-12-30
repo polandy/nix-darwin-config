@@ -1,6 +1,7 @@
 # Loads a pf anchor and switches pf on, for the loaders here and in ../agent-account. Put before a script by its Nix module.
 
-log() { echo "$(date) $*" >&2; }
+# Never fails: with errexit a full disk would end the loader before it acts.
+log() { echo "$(date) $*" >&2 || true; }
 
 load_anchor() { # load_anchor <rules>
   local out

@@ -107,6 +107,8 @@ in
       # A cron or at job could run at boot before the rule is loaded. Without an at.deny only root may use at.
       for list in cron.deny at.deny; do
         [ "$list" = cron.deny ] || [ -e "/usr/lib/cron/$list" ] || continue
+        # The last line may lack its newline.
+        [ -z "$(/usr/bin/tail -c 1 "/usr/lib/cron/$list" 2>/dev/null)" ] || echo >>"/usr/lib/cron/$list" || true
         /usr/bin/grep -qxF ${name} "/usr/lib/cron/$list" 2>/dev/null || echo ${name} >>"/usr/lib/cron/$list" ||
           echo "warning: ${name} not added to /usr/lib/cron/$list" >&2
       done

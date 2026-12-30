@@ -60,10 +60,11 @@ query() { # query <account> <address> <dig option>; dig: 9 no answer, 10 cannot 
 
 # shellcheck disable=SC2329 # called through refused
 daemon() { # daemon <account>; its builds run as other users, which the rule does not match
-  local rc=0
-  as "$1" "$NIX" --extra-experimental-features nix-command store info --store daemon >/dev/null 2>&1 || rc=$?
-  case $rc in 0) ;; 126 | 127) rc=2 ;; *) rc=1 ;; esac
-  return "$rc"
+  local out
+  out=$(as "$1" "$NIX" --extra-experimental-features nix-command store info --store daemon 2>&1) && return 0
+  # The daemon hangs up on an account it does not allow; why is only in its own log.
+  [[ $out == *"cannot open connection to remote store 'daemon'"* ]] && return 1
+  return 2
 }
 
 refused() { # refused <what> <probe> <argument>... : works elsewhere, not for the agent

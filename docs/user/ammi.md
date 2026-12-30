@@ -312,7 +312,7 @@ pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only o
 - **Services of other accounts** that act on request: whatever listens on loopback (Ollama pulls and pushes models to any registry named in the request; fanind's reverse tunnel leads to another machine), the Nix daemon until step 4 is done, and other macOS services.
 - **Setuid programs** such as `traceroute`: their sockets belong to root.
 - **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.
-- Incoming packets are not filtered, only the answers.
+- **Incoming packets** are not filtered, only the answers, and not even those on a port with an allowlist ([Ollama](#access), [node_exporter](#host-metrics)): when its service is not running, the account can listen there, and pf lets the answers to the listed clients out, because it allowed their connection in.
 
 **Loopback by user**: possible according to `pf.conf(5)`. `user` works on every interface, and pf filters `lo0` unless `set skip on lo0` is set, which the stock `/etc/pf.conf` does not do. So a rule could limit the account to single loopback ports. Not built and not tried.
 
