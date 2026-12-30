@@ -1,4 +1,4 @@
-# `claude-local`: Claude Code against the AI server on amst, see docs/user/ai-server-setup.md.
+# `claude-local`: Claude Code against the LiteLLM proxy of my.aiServer, parked with it: docs/dev/ai-server.md.
 { config, lib, ... }:
 
 let
@@ -25,7 +25,7 @@ in
     description = "Claude Code against the local AI server";
     body = ''
       if not test -r ${lib.escapeShellArg cfg.tokenFile}
-        echo "claude-local: token file ${cfg.tokenFile} missing, see docs/user/ai-server-setup.md" >&2
+        echo "claude-local: token file ${cfg.tokenFile} missing, see docs/dev/ai-server.md" >&2
         return 1
       end
       set -lx ANTHROPIC_BASE_URL ${lib.escapeShellArg cfg.url}

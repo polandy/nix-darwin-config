@@ -6,7 +6,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 
 | Module | What it does |
 |--------|--------------|
-| `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). Also used by `amst` (Power Nap off there too) |
+| `modules/macos/headless` | Never sleeps, restarts after power failure/freeze, Wake-on-LAN, SSH key-only login with keys from the repo, Screen Sharing, GPU memory limit, no Spotlight indexing, no automatic macOS updates or diagnostics upload. Power Nap off and other `pmset` values declared, `privateHome` (home directory mode 700: other local accounts and file sharing lose access; Ollama runs as `andy`). Also used by `amst` |
 | `modules/macos/ollama` | Ollama from Homebrew (built with MLX/Metal) as a boot daemon: tuning knobs, a pf allowlist for the port, log rotation, `ollama-check`, a memory watcher for the chat model ([Memory watcher](#memory-watcher)) |
 | `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
@@ -36,7 +36,7 @@ ssh-keygen -t ed25519 -C "andy@$(hostname -s)"
 ssh andy@<ip> hostname
 ```
 
-Add the client's public key to `my.headless.ssh.authorizedKeys` in `hosts/ammi/default.nix`. After the first switch only these keys work; `~/.ssh/authorized_keys` and passwords are ignored. Keep the console session open until the `sshd -T` check in step 6 passes.
+Add the client's public key to `modules/macos/headless/authorized-keys.nix`, the list ammi and `amst` share. After the first switch only these keys work; `~/.ssh/authorized_keys` and passwords are ignored. Keep the console session open until the `sshd -T` check in step 6 passes.
 
 ### 3. Nix, GitHub key, repo
 
@@ -98,7 +98,7 @@ ollama-check --load                                  # only while Ollama is on
 | Upgrade Homebrew packages | `just upgrade`; while Ollama is on, then `sudo launchctl kickstart -k system/org.nixos.ollama` |
 | Screen Sharing from iPad | Free: **RealVNC Viewer** → `ammi.local` (over WireGuard: the IP), user `andy` + macOS password. Paid: **Screens 5** (Apple's High Performance mode, virtual displays). Without a monitor, an HDMI dummy plug gives a proper resolution. Log out afterwards so GUI agents stop |
 | Change GPU memory split | `my.headless.gpuWiredLimitMb` in `default.nix`, then `just switch` |
-| Add an SSH client | Add its public key to `my.headless.ssh.authorizedKeys`, then `just switch` |
+| Add an SSH client | Add its public key to `modules/macos/headless/authorized-keys.nix`, then `just switch` (on `amst` too) |
 | Check the worker setup | `worker-check` ([Worker host](#worker-host)) |
 | Restart the Docker VM (while it is on) | `sudo launchctl kickstart -k system/org.nixos.colima` ([Docker](#docker)) |
 | Planned reboot | `sudo shutdown -r now` |
@@ -106,7 +106,7 @@ ollama-check --load                                  # only while Ollama is on
 
 ## herdr-core
 
-The herdr apps (iOS, Android) connect to the nuc's `hc`, which reaches ammi over SSH as `andy` with the nuc key from `my.headless.ssh.authorizedKeys` and starts `herdr-core connect` there. The apps on the iPad mini and the Pixel also reach ammi directly, with their own keys `herdr-mobile-ipadmini` and `herdr-mobile-p9p` in `my.headless.ssh.authorizedKeys`: the command the app's "Add the key yourself" screen offers writes to `~/.ssh/authorized_keys`, which sshd here ignores, so a new app key goes into that list instead, followed by `just switch`. `pkgs/herdr-core.nix` installs the upstream release binary (`macos-aarch64`, signed and notarized, left unpatched) into `/run/current-system/sw/bin`, which is on the PATH of non-interactive SSH commands; Homebrew's `herdr` formula has no herdr-core. Only the plain executable is installed, as upstream does outside the home folder; the bundled `Herdr Core.app` (macOS privacy prompts under its own name) is left out.
+The herdr apps (iOS, Android) connect to the nuc's `hc`, which reaches ammi over SSH as `andy` with the nuc key from `modules/macos/headless/authorized-keys.nix` and starts `herdr-core connect` there. The apps on the iPad mini and the Pixel also reach ammi directly, with their own keys `herdr-mobile-ipadmini` and `herdr-mobile-p9p` in the same list: the command the app's "Add the key yourself" screen offers writes to `~/.ssh/authorized_keys`, which sshd here ignores, so a new app key goes into that list instead, followed by `just switch`. `pkgs/herdr-core.nix` installs the upstream release binary (`macos-aarch64`, signed and notarized, left unpatched) into `/run/current-system/sw/bin`, which is on the PATH of non-interactive SSH commands; Homebrew's `herdr` formula has no herdr-core. Only the plain executable is installed, as upstream does outside the home folder; the bundled `Herdr Core.app` (macOS privacy prompts under its own name) is left out.
 
 Keep the version equal to the nuc's (`system/nuc/herdr-core.nix` in the nixos repo). `hc update` cannot replace a store path: to update, take `sha256` of the `macos-aarch64` target from `https://releases.herdr.dev/core/<version>/manifest.json`, convert it with `nix hash convert --hash-algo sha256 --to sri <hex>`, set `version` and `hash`, then `just switch`.
 

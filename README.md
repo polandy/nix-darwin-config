@@ -88,7 +88,7 @@ Linux hosts (x1, coolermaster) run Arch Linux with standalone home-manager. Syst
    cd ~/dev/nix-darwin-config
    nix run nix-darwin -- switch --flake .#amba   # or .#ambp
    ```
-   The headless AI server `amst` has its own bootstrap script, see [docs/user/ai-server-setup.md](./docs/user/ai-server-setup.md).
+   The headless Ollama server `amst` has its own bootstrap script, see [docs/user/ai-server-setup.md](./docs/user/ai-server-setup.md).
    The headless Mac mini `ammi` (Ollama server, one coding worker) is set up as described in [docs/user/ammi.md](./docs/user/ammi.md).
 
 4. **Subsequent updates:**
@@ -110,15 +110,15 @@ nix-config/
 │   ├── coolermaster/       # Desktop (standalone home-manager)
 │   ├── amba/               # Personal Mac (nix-darwin)
 │   ├── ambp/               # Work Mac (nix-darwin)
-│   ├── amst/               # Mac Studio, headless AI server (nix-darwin)
+│   ├── amst/               # Mac Studio, headless Ollama server (nix-darwin)
 │   └── ammi/               # Mac mini, headless Ollama server, one coding worker (nix-darwin)
 └── modules/                # Shared configuration modules
     ├── macos/              # macOS-only modules (nix-darwin)
-    │   ├── ai-server/      # Headless MLX + LiteLLM inference server (amst)
+    │   ├── ai-server/      # Headless MLX + LiteLLM inference server (amst, parked)
     │   ├── base/           # Foundational settings (users, core packages, basic homebrew)
     │   ├── headless/       # Headless server defaults: power, SSH keys, Screen Sharing, GPU limit (amst, ammi)
-    │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (ammi)
-    │   ├── node-exporter/  # Host metrics for Prometheus (ammi)
+    │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (amst, ammi)
+    │   ├── node-exporter/  # Host metrics for Prometheus (amst, ammi)
     │   ├── pf-allowlist/   # Limits a port to the clients in a host-local file (ollama, node-exporter)
     │   ├── worker-host/    # Coding workers: toolchains, PATH, limits, Docker VM (ammi, VM currently off)
     │   ├── nxnative/       # nxnative build toolchain: Xcode, Metal toolchain, Python venv (ammi)

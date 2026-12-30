@@ -1,30 +1,23 @@
 # AI server setup (Mac Studio, host `amst`)
 
-Step-by-step setup of the headless AI server described in [docs/dev/ai-server.md](../dev/ai-server.md), and of the dev machines that use it. Most of it is automated. The table shows what is left to do by hand.
+Sets up `amst` as a headless Ollama server on the LAN, with the same chat model as [ammi](./ammi.md). Background, memory plan and what is parked: [docs/dev/ai-server.md](../dev/ai-server.md).
 
-| Step | Where | How |
-|------|-------|-----|
-| 1. macOS setup assistant | server, with screen + keyboard | **manual**, ~15 min |
-| 2. Bootstrap | server | **`bootstrap.sh`**: a few prompts (sudo, Tailscale login) |
-| 3. Wait for the model | server | automatic: `ai-server-check` reports progress |
-| 4. SSH key, tailnet ACL, go headless | dev machine, Tailscale admin console | **manual**, ~10 min |
-| 5. Client | dev machine | **2 lines of Nix**, copy the key, `just switch` |
+## 1. macOS setup assistant (screen + keyboard)
 
-Everything else is applied by nix-darwin on every `just switch`: power settings, SSH, Tailscale daemon, GPU memory limit, the LiteLLM master key, and the MLX and LiteLLM daemons.
+1. Create the admin user **`andy`** (the config expects `/Users/andy`). An Apple ID is not needed.
+2. **FileVault off**, otherwise the Mac stops at the unlock screen after every power cut. If it is on: `sudo fdesetup disable`, then wait until `fdesetup status` says it is off.
+3. Install pending macOS updates.
 
-## 1. macOS setup assistant (manual)
+At the screen, go on with step 2. To run it over SSH instead, turn on System Settings → General → Sharing → **Remote Login** and install a key first. The switch ends password logins and ignores `~/.ssh/authorized_keys`: only the keys in `modules/macos/headless/authorized-keys.nix` work afterwards. From a client with such a key:
 
-Connect a screen and keyboard once, and preferably Ethernet.
+```bash
+ssh-copy-id andy@<amst-ip>
+ssh -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no andy@<amst-ip> hostname   # must work before you go on
+```
 
-1. Run through the setup assistant:
-   - **Account:** create the admin user **`andy`** (the config expects `/Users/andy`).
-   - **FileVault:** **do not turn it on.** With FileVault, the Mac would stop at the unlock screen after every power cut. The bootstrap script aborts if FileVault is on.
-   - **Apple ID:** can be skipped. The server needs no App Store apps.
-2. Install pending macOS updates: System Settings → General → Software Update.
+## 2. Bootstrap
 
-## 2. Bootstrap (automated)
-
-In Terminal on the server:
+On the Mac:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/polandy/nix-darwin-config/main/hosts/amst/bootstrap.sh
@@ -32,106 +25,47 @@ less bootstrap.sh     # read before running
 bash bootstrap.sh
 ```
 
-The script is idempotent. If it aborts, fix the cause and run it again: finished steps are skipped. It does the following:
+It asks for two things, both at the start:
 
-1. Checks that FileVault is off.
-2. Installs Homebrew (which brings the Xcode Command Line Tools and git) and Nix (Determinate installer).
-3. Clones the repo to `~/dev/nix-darwin-config` (override with `REPO_DIR=...`; `REF=...` picks a branch or tag other than `main`).
-4. Runs the first `darwin-rebuild switch` for `.#amst`, with the nix-darwin version from `flake.lock`. This also sets the hostname and creates the LiteLLM master key, so later updates are just `just switch`.
-5. Runs `tailscale up` and `tailscale serve`, exposing the LiteLLM proxy as `https://amst.<tailnet>.ts.net`.
-6. Prints the URL and where the key is, then runs `ai-server-check`.
+- the **IPv4 address (or CIDR) of the client** that may use Ollama and read the host metrics. It is written to `/etc/ollama/allowed-clients` and `/etc/node-exporter/allowed-clients`, only on this Mac. `CLIENT_ADDRESS=<ip> bash bootstrap.sh` answers it in advance;
+- your **password**, once, for sudo.
 
-You will be asked for:
-- **your password**, once (sudo);
-- a **Tailscale login**: open the printed URL and log in;
-- possibly **enabling HTTPS/Serve for the tailnet**: open the printed URL and confirm. This happens only once per tailnet.
+Then it installs Homebrew and Nix, clones the repo to `~/dev/nix-darwin-config`, checks that the switch locks no one out, switches to `.#amst`, downloads the configured chat model (about 17 GB, nothing else) and ends with `ollama-check --load`.
 
-If the switch aborts with *"Unexpected files in /etc"*, rename the files as the error message suggests (to `*.before-nix-darwin`) and run the script again.
+The script can be run again at any time: finished steps are skipped. An existing clone is not updated; run `git pull` there first if you need a newer version. `REPO_DIR=…` and `REF=…` choose another directory or branch for the clone.
 
-## 3. Wait for the model (automatic)
+| It stops with | Do this |
+|---------------|---------|
+| `the switch would lock out these keys` | Add the keys to `modules/macos/headless/authorized-keys.nix`, or remove them from the Mac |
+| `you are logged in with a password` | Install a key as in step 1 and log in with it |
+| `Unexpected files in /etc` | Rename them as the message says (`*.before-nix-darwin`) |
+| `Keep this session open` | The SSH keys did not arrive. Do not log out; look at the switch's output above |
+| `Ollama does not answer` | `tail ~/Library/Logs/ollama.log`, `cat /var/log/ollama-pf.log` |
 
-On first start, `uvx` installs Python 3.12 and mlx-lm, then `mlx_lm.server` downloads the model, which is 100+ GB. Check the progress:
+## 3. Check, then go headless
 
-```bash
-tail -f ~/Library/Logs/mlx-server.log
-du -sh ~/.cache/huggingface
-ai-server-check
-```
-
-`ai-server-check` checks FileVault, the GPU limit, pmset, both daemons, the MLX API (while it is down, it shows how much of the model has been downloaded), the master key, a real Anthropic API request through LiteLLM, and Tailscale Serve. Each failed check prints what to do next. The setup is done when it ends with **All checks passed.**
-
-## 4. SSH key, then go headless (manual)
-
-The dev machine must be in the same tailnet. On the dev machine:
+From the client, before you log out on the Mac:
 
 ```bash
-ssh-copy-id andy@amst      # asks for the password once
-ssh andy@amst ai-server-check
+ssh andy@<amst-ip> ollama-check                    # a new login with the key
+curl -s http://<amst-ip>:11434/api/version         # Ollama
+curl -s http://<amst-ip>:9100/metrics | head -3    # host metrics
 ```
 
-In the [Tailscale admin console](https://login.tailscale.com/admin):
+From any other host both ports must refuse the connection. Then unplug the screen and keyboard.
 
-1. **Machines → amst → Disable key expiry: leave it off.** With expiry on, you re-authenticate every 180 days, but a stolen disk stops being a valid tailnet device by itself. Re-authenticating is `ssh andy@amst sudo tailscale up`.
-2. **Tag the machine** (e.g. `tag:ai-server`) and **restrict access in the ACL** to your own devices, for example:
+## 4. Move the clients
 
-   ```json
-   "grants": [
-     { "src": ["autogroup:member"], "dst": ["tag:ai-server"], "ip": ["443", "22"] }
-   ]
-   ```
-
-   The default ACL lets every device in the tailnet, including shared-in ones, reach the proxy. The master key still protects it, but the ACL keeps everyone else from even trying.
-
-Then unplug the screen and keyboard. From now on, everything is done over SSH.
-
-## 5. Client: Claude Code on the dev machine
-
-In the dev host's `hosts/<host>/home.nix`:
-
-```nix
-imports = [
-  # ...
-  ../../modules/home-manager/generic/ai-client.nix
-];
-my.aiClient.url = "https://amst.<tailnet>.ts.net";   # from the bootstrap output / `tailscale serve status`
-```
-
-Copy the master key from the server (the client reads it from `~/.config/ai-client/token`; set `my.aiClient.tokenFile` to use a sops secret instead):
-
-```bash
-mkdir -p ~/.config/ai-client
-(umask 077; ssh andy@amst cat .config/ai-server/litellm-master-key > ~/.config/ai-client/token)
-```
-
-Then run `just switch`. After that:
-
-```bash
-claude-local          # Claude Code against the AI server
-claude                # unchanged: Claude Code against Anthropic
-```
+In each client, replace ammi's address with `http://<amst-ip>:11434`; the model name stays the same. A client that also uses embeddings needs that model first: `ollama pull embeddinggemma` on `amst`. To go back, enter the old address again.
 
 ## Operation
 
+As on ammi: [Ollama](./ammi.md#ollama) (settings, logs, memory watcher, more clients), [host metrics](./ammi.md#host-metrics) and [herdr-core](./ammi.md#herdr-core), with the settings in `hosts/amst/default.nix`.
+
 | Task | How |
 |------|-----|
-| Update config / packages | On the server: `cd ~/dev/nix-darwin-config && git pull && just switch` |
-| Change the model | Edit `my.aiServer.model` in `hosts/amst/default.nix`, then `just switch`. The new model downloads on the next start |
-| Update mlx-lm | Set `my.aiServer.mlx.version`, then `just switch` |
-| Logs | `~/Library/Logs/mlx-server.log`, `~/Library/Logs/litellm.log` |
-| Restart a service | `sudo launchctl kickstart -k system/org.nixos.mlx-server` (or `org.nixos.litellm`) |
-| Status | `ai-server-check` |
-| Rotate the master key | On the server: `rm ~/.config/ai-server/litellm-master-key && just switch && sudo launchctl kickstart -k system/org.nixos.litellm`, then copy it to the clients again |
-| Planned reboot | `sudo shutdown -r now` (with FileVault on: `sudo fdesetup authrestart`, which skips the unlock screen once) |
-| Disk space | `du -sh ~/.cache/huggingface/hub/*`; remove models you no longer use with `rm -rf ~/.cache/huggingface/hub/models--<org>--<name>` |
-
-## Troubleshooting
-
-| Symptom | Cause / fix |
-|---------|-------------|
-| Server unreachable after a power cut | Is FileVault on? Then it waits at the unlock screen: connect a screen, unlock, then `sudo fdesetup disable` |
-| `mlx-server` restarts in a loop | Model too large for `gpuWiredLimitMb`, or the download was interrupted: check the log, delete the model folder in `~/.cache/huggingface/hub` and restart |
-| `claude-local`: connection error | Dev machine not in the tailnet, not allowed by the ACL, or `my.aiClient.url` wrong: compare with `tailscale serve status` on the server |
-| `claude-local`: 401 / authentication error | Token file outdated (key rotated): copy it again (step 5) |
-| `mlx-server` log: Python version / resolution error | uv must use its own Python 3.12; check that the daemon has `UV_PYTHON_PREFERENCE=only-managed` (`sudo launchctl print system/org.nixos.mlx-server`) |
-| `ai-server-check` reports FAIL for Tailscale or the daemons, but everything works | Some queries may need root: compare with `sudo tailscale status` and `sudo launchctl print system/org.nixos.<name>` |
-| Very slow answers | Context too long for the KV cache, or the model doesn't fit fully into GPU memory: use a smaller model or a lower bit width |
+| Apply config | `cd ~/dev/nix-darwin-config && git pull && just switch` |
+| Upgrade Homebrew packages | `just upgrade`, then `sudo launchctl kickstart -k system/org.nixos.ollama` |
+| Change the chat model | `defaultModel` in `hosts/amst/default.nix`, `just switch`, `ollama pull <model>` |
+| Status | `ollama-check`, with `--load` also loads the chat model |
+| Planned reboot | `sudo shutdown -r now` |

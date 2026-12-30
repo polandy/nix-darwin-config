@@ -1,82 +1,53 @@
 # AI server (Mac Studio, host `amst`)
 
-Status: **analysis only**. This describes how such a setup would look. Everything evaluates, but none of it has run on real hardware.
+A headless Mac Studio with 256 GB unified memory. First step: it serves the same chat model as `ammi`, with the same modules, so that a client moves over by changing one address. It has not run on the hardware yet.
 
-A Mac Studio with 256 GB unified memory, run headless 24/7 as a local LLM inference server for Claude Code on the dev machines.
+| Step | State |
+|------|-------|
+| Ollama with ammi's chat model, reached over the LAN | This configuration |
+| A second engine for a local coding model (oMLX is the candidate) | Later; memory and disk are kept free for it |
+| `my.aiServer`: MLX behind LiteLLM, exposed through Tailscale | [Parked](#parked-myaiserver) |
 
-## Architecture
+Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md). Ollama, its allowlist, the memory watcher and the host metrics work as on ammi: [docs/user/ammi.md](../user/ammi.md#ollama).
 
-```
-dev machine                         amst (headless, nix-darwin)
------------                         ------------------------------------------------
-claude ──ANTHROPIC_BASE_URL──▶ tailscale serve :443 ──▶ LiteLLM :4000 (Anthropic API)
-                                                          │  "*" → openai/<model>
-                                                          ▼
-                                                   mlx_lm.server :8080 (OpenAI API)
-                                                          │  Metal, unified memory
-                                                          ▼
-                                                   ~/.cache/huggingface
-```
+## Memory plan (256 GB)
 
-- **Claude Code speaks the Anthropic Messages API, `mlx_lm.server` speaks the OpenAI API.** Pointing Claude Code straight at MLX does not work. LiteLLM translates between them.
-- Both servers listen on loopback only. Only LiteLLM is exposed, through `tailscale serve`, and it requires a master key. `mlx_lm.server` has no authentication and is never exposed.
-- **The master key** is generated on the server by the nix-darwin activation (`~/.config/ai-server/litellm-master-key`, mode 600, never in the repo). Clients send it as `ANTHROPIC_AUTH_TOKEN`. Delete the file and run `just switch` to rotate it.
-- **Tailnet access:** `tailscale serve` is reachable from every device in the tailnet. Restrict it with an ACL in addition to the key (see step 4 of the setup guide).
+`my.headless.gpuWiredLimitMb` is a ceiling for what the GPU may wire, not a reservation. In GiB:
 
-## What is where
+| Part | Size | Where it comes from |
+|------|------|---------------------|
+| Second engine, later | 146 | Planned size, model and caches |
+| Chat model | 40 | Limit of the memory watcher. 17 fresh; the most seen on ammi was 43.7 GB |
+| embeddinggemma | 1 | 0.7 GB measured on ammi |
+| Spare | 21 | The chat model can pass its limit while requests run, and MLX needs a workspace per engine |
+| **GPU limit** | **208** | 212992 MiB |
+| macOS and everything else | 48 | At least 24 for macOS, the rest for the second engine's processes and agent sessions |
+| **Total** | **256** | |
 
-| File | Contents |
-|------|----------|
-| `hosts/amst/default.nix` | Host: hostname, memory split, default model |
-| `hosts/amst/bootstrap.sh` | Idempotent first-time setup on a fresh Mac |
-| `modules/macos/ai-server/default.nix` | `my.aiServer` options: GPU limit, launchd daemons; enables `my.headless`: power, SSH, Tailscale, restart after a freeze, no Spotlight indexing, no automatic macOS updates or diagnostics upload (key-only SSH only once `my.headless.ssh.authorizedKeys` is set) |
-| `modules/macos/ai-server/check.sh` | `ai-server-check`: health check from FileVault to an end-to-end API request |
-| `modules/home-manager/generic/claude-code/` | Hardened Claude Code settings + PreToolUse hook (imported on `amst` and, through `my.workerHost`, on `ammi`) |
-| `modules/home-manager/generic/claude-global.nix` | Claude Code on every host: global `~/.claude/CLAUDE.md`, no attribution in commits and PRs |
-| `modules/home-manager/generic/ai-client.nix` | `claude-local` fish function for dev machines (`my.aiClient.url`) |
+The two parallel requests per model are for a background job beside a chat. Two long conversations need about 8 GB on top of the model (calculated from ammi's 4 GB for one 55k-token prompt), which the watcher's limit covers. None of this is measured on `amst`.
 
-The step-by-step setup is in [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
-
-## Memory split (256 GB)
-
-| Part | Size |
-|------|------|
-| macOS + services | ~28 GB (`gpuWiredLimitMb = 233472` → 228 GB for the GPU) |
-| Model weights | up to ~180 GB |
-| KV cache | the rest; grows with context length |
-
-The default model, `mlx-community/Qwen3-235B-A22B-4bit` (~130 GB), is a placeholder. Check the size of each candidate on Hugging Face and leave room for the KV cache.
+Disk: the chat model takes about 17 GB in `~/.ollama/models`. The bootstrap script downloads nothing else, so the disk stays free for the second engine's models.
 
 ## Design decisions
 
-- **MLX comes from PyPI via `uvx`, not nixpkgs.** nixpkgs builds `mlx` with `MLX_BUILD_METAL=false`, because the Metal compiler isn't open source, so it would run on the CPU only. The PyPI wheels include Metal. The version is pinned with `my.aiServer.mlx.version`.
-- **LiteLLM comes from nixpkgs.** It is pure Python and needs no Metal.
-- **Services are launchd daemons with `UserName`, not user agents.** User agents only start after a GUI login, which never happens on a headless machine.
-- **Daemons use nix-darwin's `command`, not `ProgramArguments`.** `command` is wrapped in `/bin/wait4path /nix/store`. With Determinate Nix, `/nix` is a separate APFS volume that mounts after launchd loads the daemons. A daemon that points straight into `/nix/store` can fail at boot and stay down.
-- **`uvx --python 3.12` with uv-managed Python only.** Without it, uv may pick Apple's `/usr/bin/python3` (3.9), which current `mlx` and `transformers` don't support.
-- **`ThrottleInterval`:** a crashing `mlx_lm.server` restarts at most once a minute, so a model that doesn't fit isn't re-read from disk every 10 seconds.
-- **Tailscale runs as nix-darwin's `services.tailscale` (root daemon), not the GUI app.** The GUI app also needs a logged-in user.
-- **Power settings use nix-darwin options** (`power.sleep.*`, `power.restartAfterPowerFailure`, `networking.wakeOnLan`) instead of raw `pmset`.
-- **There is no `switch-model.sh`.** Rewriting the launchd plist imperatively fights nix-darwin, which overwrites it on the next switch. Two ways to switch models:
-  - Permanently: change `my.aiServer.model`, then `just switch`.
-  - Several models at once: add one LiteLLM `model_list` entry per model with an explicit `model_name`. Switching through the request's `model` field does **not** work with the `"*"` route: LiteLLM's pattern router keeps `litellm_params.model` when it contains no `*`, so `mlx_lm.server` always gets the configured model (checked in the LiteLLM 1.106.2 source, `pattern_match_deployments.py`).
+- **LAN, no Tailscale**, like ammi: the clients are on the LAN, and a pf allowlist guards the port because Ollama has no authentication. The allowed addresses are only on the Mac, never in this public repo.
+- **One list of SSH keys** for ammi and `amst`: `modules/macos/headless/authorized-keys.nix`.
+- **`bootstrap.sh` checks the SSH keys before the switch**, because the switch turns off passwords and `~/.ssh/authorized_keys`. It stops if a key that can log in now is not in the configuration, or if it runs over SSH without any key installed.
+- **FileVault stays off.** Otherwise a Mac that reboots after a power cut stops at the unlock screen, with services and SSH down. The disk is therefore not encrypted: keep no SSH keys that unlock other machines and no cloud credentials on `amst`.
+- `hosts/amst/tests/bootstrap.sh` runs the script against fake commands, in CI also with macOS' bash 3.2.
 
-## Caveats
+## Parked: `my.aiServer`
 
-- **FileVault stays off.** With FileVault on, a Mac that reboots after a power cut stops at the pre-boot unlock screen, and services and SSH stay down until someone types the password at the machine. Unattended recovery wins for this machine. nix-darwin cannot manage FileVault, so make sure it's off during macOS setup (`fdesetup status`). The consequence is that the disk is unencrypted at rest. Whoever has the disk has:
-  - the **Tailscale node key** (in tailscaled's state directory): a working device in your tailnet. Mitigate with key expiry on and a tagged node with a restrictive ACL;
-  - the **LiteLLM master key**: only useful from inside the tailnet;
-  - a **Hugging Face token**, if one is stored in `~/.cache/huggingface/token`. Use one only if gated models require it.
+`modules/macos/ai-server` runs `mlx_lm.server` behind LiteLLM, which translates Claude Code's Anthropic API, and exposes it through `tailscale serve`. It is off because the first step should be small and proven: this stack has never run on hardware, its model would have been a download of over 100 GB, and it adds Tailscale and a master key that the LAN clients do not need. The engine for the coding trial will probably replace it, since oMLX speaks the Anthropic API itself.
 
-  Keep nothing else long-lived on `amst`: no personal SSH keys that unlock other machines, no cloud credentials. With macOS 26 on Apple silicon, FileVault can be unlocked over SSH from the LAN after a reboot; see the setup guide for the trade-off.
-- `amst` imports only `modules/macos` (base) and `ai-server`, not `modules/macos/desktop`: no GUI casks, UI defaults, fonts or App Store apps.
-- `uvx` downloads mlx-lm from PyPI on the first start. The model downloads from Hugging Face on the first start or request, which can take a long time for 100+ GB.
+The module stays in the repo, with its check (`ai-server-check`) and the client function `claude-local` (`modules/home-manager/generic/ai-client.nix`). CI evaluates it switched on (`modules/macos/ai-server/tests/amst-on.nix`). What to know before turning it on:
 
-## Setup and client
-
-See [docs/user/ai-server-setup.md](../user/ai-server-setup.md): `bootstrap.sh` on the server, `claude-local` on the dev machine.
-
-Alternative: **OpenRouter** offers an Anthropic-compatible endpoint (`ANTHROPIC_BASE_URL=https://openrouter.ai/api`, `ANTHROPIC_AUTH_TOKEN=<key>`, `ANTHROPIC_API_KEY=""`). Prompt caching only works if requests keep going to the same provider. Claude Code can't send OpenRouter's `provider` routing field, so the provider has to be pinned in the OpenRouter account settings. Check the current OpenRouter docs before relying on this.
+- **Its memory does not fit beside the plan above.** Choose the model and the GPU limit anew.
+- **MLX comes from PyPI via `uvx`, not nixpkgs.** nixpkgs builds `mlx` with `MLX_BUILD_METAL=false`, because the Metal compiler isn't open source, so it would run on the CPU only.
+- **`uvx --python 3.12` with uv-managed Python only.** Otherwise uv may pick Apple's Python 3.9, which is too old for `mlx`.
+- **Daemons use nix-darwin's `command`, not `ProgramArguments`:** `command` waits for the `/nix` volume, which mounts after launchd loads the daemons.
+- **LiteLLM's `"*"` route always serves the configured model**, whatever the request's `model` field says. For several models, add one `model_list` entry each.
+- **Access:** `tailscale up` and `tailscale serve --bg <proxy port>` by hand, and an ACL for the tailnet. The activation creates the master key in `~/.config/ai-server/litellm-master-key`; `claude-local` reads its copy from `~/.config/ai-client/token`.
 
 ## Claude Code hardening
 
