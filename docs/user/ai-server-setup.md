@@ -1,6 +1,6 @@
 # AI server setup (Mac Studio, host `amst`)
 
-Sets up `amst` as a headless Ollama server on the LAN, with the same chat model as [ammi](./ammi.md). Background, memory plan and what is parked: [docs/dev/ai-server.md](../dev/ai-server.md).
+Sets up `amst` as a headless Ollama server on the LAN, with the same chat model as [ammi](./ammi.md), and with [ComfyUI](./comfyui.md) for images. Background, memory plan and what is parked: [docs/dev/ai-server.md](../dev/ai-server.md).
 
 ## 1. macOS setup assistant (screen + keyboard)
 
@@ -27,7 +27,7 @@ bash bootstrap.sh
 
 It asks for two things, both at the start:
 
-- the **IPv4 address (or CIDR) of the client** that may use Ollama and read the host metrics. It is written to `/etc/ollama/allowed-clients` and `/etc/node-exporter/allowed-clients`, only on this Mac. `CLIENT_ADDRESS=<ip> bash bootstrap.sh` answers it in advance;
+- the **IPv4 address (or CIDR) of the client** that may use Ollama and ComfyUI and read the host metrics. It is written to `/etc/ollama/allowed-clients` and `/etc/node-exporter/allowed-clients`, only on this Mac. `CLIENT_ADDRESS=<ip> bash bootstrap.sh` answers it in advance;
 - your **password**, once, for sudo.
 
 Then it installs Homebrew and Nix, clones the repo to `~/dev/nix-darwin-config`, checks that the switch locks no one out, switches to `.#amst`, downloads the configured chat model (about 17 GB, nothing else) and ends with `ollama-check --load`.
@@ -52,7 +52,9 @@ curl -s http://<amst-ip>:11434/api/version         # Ollama
 curl -s http://<amst-ip>:9100/metrics | head -3    # host metrics
 ```
 
-From any other host both ports must refuse the connection. Then unplug the screen and keyboard.
+From any other host these ports and 8188 must refuse the connection. Then unplug the screen and keyboard.
+
+ComfyUI still needs its models: [first start](./comfyui.md#first-start).
 
 ## 4. Move the clients
 

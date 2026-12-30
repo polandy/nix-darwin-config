@@ -71,6 +71,12 @@ jobs:
         run: bash modules/macos/ollama/tests/memory-watch.sh
       - name: Test the pf allowlist loader
         run: bash modules/macos/pf-allowlist/tests/pf-load.sh
+      - name: Test comfyui-models
+        run: bash modules/macos/comfyui/tests/models.sh
+      - name: Test comfyui-check
+        run: bash modules/macos/comfyui/tests/check.sh
+      - name: Test comfyui-output-prune
+        run: bash modules/macos/comfyui/tests/output-prune.sh
       - name: Test worker-check
         run: bash modules/macos/worker-host/tests/check.sh
       - name: Test the key lookup for fanind's account
@@ -120,6 +126,11 @@ jobs:
       - name: Test the bootstrap script in macOS' bash
         if: matrix.name == 'amst'
         run: /bin/bash hosts/amst/tests/bootstrap.sh
+      - name: Build the ComfyUI jobs and commands
+        if: matrix.name == 'amst'
+        run: |
+          nix build --no-link '.#darwinConfigurations.amst.config.environment.launchDaemons."org.nixos.comfyui-log-rotate.plist".source' '.#darwinConfigurations.amst.config.environment.launchDaemons."org.nixos.comfyui-output-prune.plist".source'
+          nix build --no-link --impure --expr 'builtins.filter (p: builtins.elem (p.name or "") [ "comfyui-models" "comfyui-check" ]) (builtins.getFlake (toString ./.)).darwinConfigurations.amst.config.environment.systemPackages'
       - name: Evaluate with Ollama on
         if: matrix.name == 'ammi'
         run: nix eval --impure --raw --file modules/macos/ollama/tests/ammi-on.nix system.build.toplevel.drvPath

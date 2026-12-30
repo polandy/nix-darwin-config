@@ -5,10 +5,11 @@ A headless Mac Studio with 256 GB unified memory. First step: it serves the same
 | Step | State |
 |------|-------|
 | Ollama with ammi's chat model, reached over the LAN | This configuration |
+| ComfyUI for images, used by other programs through its API | This configuration |
 | A second engine for a local coding model (oMLX is the candidate) | Later; memory and disk are kept free for it |
 | `my.aiServer`: MLX behind LiteLLM, exposed through Tailscale | [Parked](#parked-myaiserver) |
 
-Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md). Ollama, its allowlist, the memory watcher and the host metrics work as on ammi: [docs/user/ammi.md](../user/ammi.md#ollama).
+Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md). Ollama, its allowlist, the memory watcher and the host metrics work as on ammi: [docs/user/ammi.md](../user/ammi.md#ollama). ComfyUI: [docs/user/comfyui.md](../user/comfyui.md).
 
 ## Memory plan (256 GB)
 
@@ -16,17 +17,20 @@ Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
 
 | Part | Size | Where it comes from |
 |------|------|---------------------|
-| Second engine, later | 146 | Planned size, model and caches |
+| Second engine, later | 122 | What is left for its model and caches; 146 before ComfyUI |
 | Chat model | 40 | Limit of the memory watcher. 17 fresh; the most seen on ammi was 43.7 GB |
 | embeddinggemma | 1 | 0.7 GB measured on ammi |
+| ComfyUI | 24 | Measured on `amst` with Z-Image-Turbo: 21 GB after the first image, 24 GB (22.4 GiB) after the second |
 | Spare | 21 | The chat model can pass its limit while requests run, and MLX needs a workspace per engine |
 | **GPU limit** | **208** | 212992 MiB |
 | macOS and everything else | 48 | At least 24 for macOS, the rest for the second engine's processes and agent sessions |
 | **Total** | **256** | |
 
-The two parallel requests per model are for a background job beside a chat. Two long conversations need about 8 GB on top of the model (calculated from ammi's 4 GB for one 55k-token prompt), which the watcher's limit covers. None of this is measured on `amst`.
+The two parallel requests per model are for a background job beside a chat. Two long conversations need about 8 GB on top of the model (calculated from ammi's 4 GB for one 55k-token prompt), which the watcher's limit covers. Except for ComfyUI, none of this is measured on `amst`.
 
-Disk: the chat model takes about 17 GB in `~/.ollama/models`. The bootstrap script downloads nothing else, so the disk stays free for the second engine's models.
+Nothing enforces ComfyUI's share: it has no limit of its own on a Mac, and it keeps its models loaded when idle, see [below](#comfyui).
+
+Disk: the chat model takes about 17 GB in `~/.ollama/models`, ComfyUI's models about 21 GB in `/var/lib/comfyui/models`. The bootstrap script downloads only the chat model; the rest of the disk stays free for the second engine's models.
 
 ## Design decisions
 
@@ -36,6 +40,21 @@ Disk: the chat model takes about 17 GB in `~/.ollama/models`. The bootstrap scri
 - **`bootstrap.sh` checks the SSH keys before the switch**, because the switch turns off passwords and `~/.ssh/authorized_keys`. It stops if a key that can log in now is not in the configuration, or if it runs over SSH without any key installed.
 - **FileVault stays off.** Otherwise a Mac that reboots after a power cut stops at the unlock screen, with services and SSH down. The disk is therefore not encrypted: keep no SSH keys that unlock other machines and no cloud credentials on `amst`.
 - `hosts/amst/tests/bootstrap.sh` runs the script against fake commands, in CI also with macOS' bash 3.2.
+
+## ComfyUI
+
+`modules/macos/comfyui` runs nixpkgs' `comfyui` as a launchd daemon.
+
+- **An account of its own, `_comfyui`,** instead of the admin account Ollama runs under. ComfyUI has no login and reads model files and uploads from others; this way a flaw in it reaches its own directory, not the admin's home. The account has no shell and no password. ComfyUI has run on `amst`'s GPU, but not yet as this account's daemon; `comfyui-check` fails if the daemon does not get the GPU.
+- **The filter first:** it shares the allowlist module with Ollama and starts only once its own pf anchor is loaded. `allowedClientsFile` has no default, so the module does not evaluate without one.
+- **`--offline` and `--disable-all-custom-nodes`:** no partner nodes, no custom nodes, and the web interface loads nothing from the internet. ComfyUI-Manager is off unless asked for. `--offline` is no network block for the server process.
+- **`--cache-classic`:** keeps the results of the last workflow only. The default cache grows until the Mac is short of memory, which would hit Ollama.
+- **Models are fetched by hand** (`comfyui-models`), like Ollama's: a switch should not start a download of 21 GB in the background, and an error is seen at once. They are not in the nix store: they would sit in it a second time during the download and be fetched again after a garbage collection.
+- **Gap: idle memory.** ComfyUI has no setting that unloads models after a while, only the call `POST /free`. A client can send it after an image; there is no watcher for it here.
+
+Measured on `amst` with ComfyUI 0.45.4 and Z-Image-Turbo (bf16), 1024x1024, 9 steps, two Ollama models loaded beside it: 30 seconds for the first image including the model load, 7 for the next.
+
+Tests: `modules/macos/comfyui/tests`, against fake commands.
 
 ## Parked: `my.aiServer`
 
