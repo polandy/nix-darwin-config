@@ -321,7 +321,7 @@ Then it tries again up to four times, one second apart, and removes and ends as 
 
 Both run as the hidden account `_agent-proxy` (uid 552, no login), as the jobs `org.nixos.agent-proxy` and `org.nixos.agent-model`. When one is down, its way out is closed; nothing opens instead.
 
-- **Proxy**, `http://127.0.0.1:47100`: only `CONNECT`, only to the exact `<name>:<port>` in `my.agentAccount.allowedHosts`. It refuses a listed name that resolves to a private, loopback or link-local address, and a tunnel that does not start with TLS for the listed name. Programs find it through `HTTPS_PROXY`, which is not set for the account yet.
+- **Proxy**, `http://127.0.0.1:47100`: only `CONNECT`, only to the exact `<name>:<port>` in `my.agentAccount.allowedHosts`. It refuses a listed name that resolves to a private, loopback or link-local address, and a tunnel that does not start with TLS for the listed name. Programs find it through `HTTPS_PROXY`, which is not set for the account yet. `proxy.golang.org` redirects some large modules (seen with `github.com/aws/aws-sdk-go`) to `storage.googleapis.com`, which is not listed, so their download fails; listing it would open every bucket there.
 - **Forward**, `http://127.0.0.1:47101`: passes the paths in `my.agentAccount.modelPaths` to the address in `/etc/agent-account/model-server`. Other paths are refused, because Ollama's API also sends models to any registry. If the file is missing, not owned by root, writable by others, or anything but one address and port of another machine, the job does not listen, logs why and tries again every 30 seconds.
 
 **Add a host**: in `hosts/ammi/default.nix`, then `just switch`, then `agent-account-check`. The list replaces the default, so name those too:

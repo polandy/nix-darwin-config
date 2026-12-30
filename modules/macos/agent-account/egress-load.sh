@@ -1,4 +1,4 @@
-# `agent-egress-load`: refuses all outgoing TCP and UDP of one account except TCP to a few loopback ports. Only the rules that pf lists afterwards counts; without it no login and no process of the account. Runs after pf.sh.
+# `agent-egress-load`: refuses all outgoing TCP and UDP of one account except TCP to a few loopback ports. Only the rules that pf lists afterwards count; without it no login and no process of the account. Runs after pf.sh.
 
 why=""
 walled() { # sets why when the rule does not stand
