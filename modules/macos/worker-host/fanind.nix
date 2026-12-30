@@ -6,15 +6,15 @@ let
   inherit (cfg) fanind;
   tunnel = "127.0.0.1:${toString fanind.tunnelPort}";
 
-  authorizedKeys = pkgs.writeShellApplication {
+  login = import ./key-login.nix { inherit lib pkgs; } {
     name = "worker-authorized-keys";
-    runtimeInputs = [ pkgs.coreutils ];
-    runtimeEnv = {
-      CLIENTS_FILE = fanind.allowedClientsFile;
-      TUNNEL = tunnel;
-      PUBLIC_KEY = fanind.publicKey;
-    };
-    text = builtins.readFile ../pf-allowlist/clients.sh + builtins.readFile ./authorized-keys.sh;
+    inherit (fanind) user;
+    clientsFile = fanind.allowedClientsFile;
+    keyOptions = ''restrict,port-forwarding,permitlisten="${tunnel}"'';
+    keyEnv.PUBLIC_KEY = fanind.publicKey;
+    # The key's port-forwarding option alone would allow -L and sockets too.
+    forwarding = "remote";
+    extraConfig = "PermitListen ${tunnel}";
   };
 in
 {
@@ -71,24 +71,12 @@ in
     programs.zsh.enableGlobalCompInit = false;
     home-manager.users.${fanind.user}.programs.zsh.completionInit = "autoload -U compinit && compinit -i";
 
-    environment.etc."ssh/sshd_config.d/110-${fanind.user}.conf".text = ''
-      Match User ${fanind.user}
-        AllowUsers ${fanind.user}
-        AuthenticationMethods publickey
-        AuthorizedKeysFile none
-        # sshd refuses a program below the group-writable /nix/store.
-        AuthorizedKeysCommand /bin/bash ${authorizedKeys}/bin/worker-authorized-keys
-        AuthorizedKeysCommandUser _sshd
-        # The key's port-forwarding option alone would allow -L and sockets too.
-        AllowTcpForwarding remote
-        AllowStreamLocalForwarding no
-        PermitListen ${tunnel}
-    '';
+    environment.etc."ssh/sshd_config.d/110-${fanind.user}.conf".text = login.sshdConfig;
 
     my.workerHost.checkEnv = {
       FANIND_USER = fanind.user;
       FANIND_UID = toString fanind.uid;
-      FANIND_KEYS = "${authorizedKeys}/bin/worker-authorized-keys";
+      FANIND_KEYS = login.command;
       FANIND_CLIENTS = fanind.allowedClientsFile;
       DSEDITGROUP = "/usr/sbin/dseditgroup";
     };

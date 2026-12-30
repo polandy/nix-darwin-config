@@ -120,6 +120,7 @@ nix-config/
     │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (amst, ammi)
     │   ├── node-exporter/  # Host metrics for Prometheus (amst, ammi)
     │   ├── pf-allowlist/   # Limits a port to the clients in a host-local file (ollama, node-exporter)
+    │   ├── agent-account/  # Account for a coding agent, outgoing network limited to loopback (ammi)
     │   ├── worker-host/    # Coding workers: toolchains, PATH, limits, Docker VM (ammi, VM currently off)
     │   ├── nxnative/       # nxnative build toolchain: Xcode, Metal toolchain, Python venv (ammi)
     │   ├── devops/         # Work-related and devops tools

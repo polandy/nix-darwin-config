@@ -9,6 +9,7 @@
     ../../modules/macos/node-exporter
     ../../modules/macos/nxnative
     ../../modules/macos/worker-host
+    ../../modules/macos/agent-account
     ../../modules/home-manager
     home-manager.darwinModules.home-manager
   ];
@@ -74,6 +75,9 @@
       publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwJDJP8LY5gUAh9QW438i8Gwfbk4D0CHTmKdY2Pl/+g fanind-worker-hosts";
     };
   };
+
+  # Host-local files and the check: docs/user/ammi.md.
+  my.agentAccount.enable = true;
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.
   homebrew.brews = [ "herdr" ];

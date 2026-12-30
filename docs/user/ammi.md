@@ -11,6 +11,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 | `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
 | `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM (currently off), `worker-check` ([Worker host](#worker-host), [Docker](#docker)), and an account for fanind's workers ([Workers from fanind](#workers-from-fanind)) |
+| `modules/macos/agent-account` | An account for a coding agent that reaches nothing but loopback ([Agent account](#agent-account)) |
 | `modules/macos/node-exporter` | Host metrics for Prometheus on port 9100, with a pf allowlist ([Host metrics](#host-metrics)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
@@ -256,6 +257,77 @@ sudo dseditgroup -o edit -d worker -t user com.apple.access_ssh
 sudo sysadminctl -deleteUser worker        # with its home
 sudo rm -r /etc/worker-host
 ```
+
+## Agent account
+
+`my.agentAccount` (`modules/macos/agent-account`) creates the hidden account `agent` (uid and group 551): no administrator, no sudo, no cron, a home with mode 700, no login or key for any service, no Docker. Its outgoing TCP and UDP, DNS included, is refused everywhere except on loopback, IPv4 and IPv6.
+
+The job `org.nixos.agent-egress` loads the pf anchor `com.apple/000-agent-egress` at boot and every 60 seconds, then reads back whether the rule stands: pf on, the main rules still evaluate `com.apple/*`, both rules listed. A network change or a switch does not touch loaded rules. If the rule does not stand, the job
+
+- removes `/var/run/agent-egress.loaded`; without that file, or when it is older than 5 minutes, SSH accepts no key for the account (`sudo -iu agent` does not look at it);
+- ends every process of the account;
+- writes the reason to `/var/log/agent-egress.log`. A rule that was gone and could be restored is logged there too: up to 60 seconds were open.
+
+### Set up
+
+1. `dscl . -list /Users UniqueID | grep -w 551` and `dscl . -list /Groups PrimaryGroupID | grep -w 551` must print nothing. Over SSH the switch needs full disk access, as for [`worker`](#workers-from-fanind).
+2. `just switch`, then a password nobody knows, and the login over SSH:
+
+   ```bash
+   sudo passwd agent                                                         # long and random; it is never used
+   sudo dseditgroup -o edit -a agent -t user com.apple.access_ssh            # Remote Login is limited to chosen accounts
+   ```
+
+3. The public key and the addresses it may come from, both only on ammi; without either there is no login. The key runs commands, without a terminal or forwarding:
+
+   ```bash
+   sudo mkdir -p /etc/agent-account
+   echo '<public key>' | sudo tee /etc/agent-account/authorized-key
+   echo '<client-ip>' | sudo tee /etc/agent-account/allowed-clients
+   sudo chmod 644 /etc/agent-account/*
+   ```
+
+4. The Nix daemon builds for every account by default, as other users and with network, which would bypass the rule. Its settings are not in this repo. Look first at what is there, a second `allowed-users` line replaces the first:
+
+   ```bash
+   grep -rn allowed-users /etc/nix/
+   echo 'allowed-users = root andy worker' | sudo tee -a /etc/nix/nix.custom.conf
+   sudo launchctl kickstart -k system/systems.determinate.nix-daemon         # ends running builds
+   ```
+
+5. Check, as `andy`, with addresses that answer:
+
+   ```bash
+   agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>   # add [ipv6]:port targets where there is IPv6
+   ```
+
+   It tries each target as `andy` and `worker` first, so a dead network fails instead of passing as a wall, then as `agent`. It also checks the account, the Nix daemon, loopback, sshd for the other accounts and the model server. Then, from other machines: a new SSH login as `andy`, and a request to Ollama from a listed client.
+
+### What the rule does not cover
+
+pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only of the socket that sends them. Open therefore:
+
+- **ICMP** and every other protocol: `ping` works.
+- **Names**: programs ask macOS' resolver, a process of another user, which sends the query. A name can carry data out, although connecting to the result is refused.
+- **Services of other accounts** that act on request: whatever listens on loopback (Ollama pulls and pushes models to any registry named in the request; fanind's reverse tunnel leads to another machine), the Nix daemon until step 4 is done, and other macOS services.
+- **Setuid programs** such as `traceroute`: their sockets belong to root.
+- **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.
+- **Incoming packets** are not filtered, only the answers, and not even those on a port with an allowlist ([Ollama](#access), [node_exporter](#host-metrics)): when its service is not running, the account can listen there, and pf lets the answers to the listed clients out, because it allowed their connection in.
+
+**Loopback by user**: possible according to `pf.conf(5)`. `user` works on every interface, and pf filters `lo0` unless `set skip on lo0` is set, which the stock `/etc/pf.conf` does not do. So a rule could limit the account to single loopback ports. Not built and not tried.
+
+**Off**: `my.agentAccount.enable = false` in `hosts/ammi/default.nix`. The switch removes the job but neither the account nor its processes, so end them first:
+
+```bash
+sudo pkill -KILL -U agent
+just switch
+sudo dseditgroup -o edit -d agent -t user com.apple.access_ssh
+sudo sysadminctl -deleteUser agent         # with its home
+sudo dscl . -delete /Groups/agent
+sudo rm -r /etc/agent-account /var/run/agent-egress.loaded
+```
+
+The anchor stays until the next reboot, the entries in `/usr/lib/cron/*.deny` for good; both are harmless.
 
 ## Docker
 
