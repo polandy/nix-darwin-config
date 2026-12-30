@@ -39,7 +39,7 @@ expect() { # expect <name> <walled|open> <pattern in the log, "" = silent>
   cases=$((cases + 1))
   local bad="" rc=0 want=0
   env -i PATH="$T/bin:$PATH" F="$T" PFCTL="$T/bin/pfctl" PKILL="$T/bin/pkill" ANCHOR=com.apple/000-agent-egress AGENT_UID=551 LOADED_FILE="$T/loaded" \
-    bash -euo pipefail <(cat "$here/../../pf-allowlist/pf.sh" "$here/../egress-load.sh") >"$T/out" 2>&1 || rc=$?
+    bash -euo pipefail <(cat "$here/../../pf-allowlist/pf.sh" "$here/../egress-load.sh") >"$T/out" 2>"${LOG:-$T/out}" || rc=$?
   if [ "$2" = open ]; then
     want=1
     [ ! -e "$T/loaded" ] || bad="marker left"
@@ -76,6 +76,11 @@ standing; sed 's/551/5510/' <<<"$loaded" >"$T/lists"; expect "rule for another u
 standing; sed 's/! //' <<<"$loaded" >"$T/lists"; expect "rule for loopback instead" open "no tcp rule"
 setup; touch "$T/load_fails"; echo 1 >"$T/pkill_rc"; expect "nothing to end" open "open network"
 setup; touch "$T/load_fails"; echo 3 >"$T/pkill_rc"; expect "pkill fails: logged" open "pkill failed"
+
+# Nothing can be written to the log: the rule and the way out must not depend on it.
+standing; : >"$T/anchor"; LOG=/dev/full expect "log full, rule was flushed: back" walled ""
+standing; : >"$T/anchor"; touch "$T/load_fails"; LOG=/dev/full expect "log full, load fails" open ""
+setup; echo 3 >"$T/pkill_rc"; touch "$T/enable_fails"; LOG=/dev/full expect "log full, pf stays off, pkill fails" open ""
 
 echo "$cases cases, $fails failed"
 [ "$fails" = 0 ]

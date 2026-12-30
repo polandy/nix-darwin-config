@@ -30,7 +30,7 @@ case "$tool $*" in
   "nc "*" 127.0.0.1 22" | "nc "*" ::1 22") exit 0 ;;
   nc*) exit 1 ;;
   dig*) exit 9 ;;
-  nix*) exit 1 ;;
+  nix*) cat "$F/nix" >&2; exit 1 ;;
 esac
 FAKE
   ln -s net "$T/bin/nc"; ln -s net "$T/bin/dig"; ln -s net "$T/bin/curl"; ln -s net "$T/bin/nix"
@@ -56,6 +56,8 @@ FAKE
   echo "crontab: you (agent) are not allowed to use this program" >"$T/crontab"
   echo "at: you do not have permission to use this program" >"$T/at"
   printf 'AllowUsers andy\nAllowUsers worker\n' >"$T/sshd"
+  # What a refused client sees; the reason is only in the daemon's log.
+  echo "error: cannot open connection to remote store 'daemon': error: reading from file: Connection reset by peer" >"$T/nix"
   touch "$T/loaded"
   echo 2 >"$T/model"
 }
@@ -127,6 +129,8 @@ state "sudo" sudo-l "User agent may run the following commands" "may use sudo"
 state "home open" home "agent 750" "not mode 700"
 state "cron allowed" crontab "crontab: no crontab for agent" "may use cron"
 state "at allowed" at "" "may use at"
+state "nix.conf broken for the agent" nix "error: syntax error in configuration line 'x' in '/etc/nix/nix.conf'" "Nix daemon: the probe did not run as agent"
+state "no daemon socket for the agent" nix "error: cannot connect to socket at '/nix/var/nix/daemon-socket/socket': No such file or directory" "Nix daemon: the probe did not run as agent"
 state "sshd locks the worker out" sshd "AllowUsers andy" "sshd does not admit worker"
 state "allowlist empty" model 0 "allowlist not loaded"
 
