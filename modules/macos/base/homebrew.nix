@@ -4,10 +4,8 @@
   homebrew = {
     enable = true;
     onActivation.cleanup = "zap";
-    brews = [
-      "gemini-cli"
-    ];
     casks = [
+      "antigravity-cli"
       "claude-code"
     ];
   };
