@@ -1,4 +1,4 @@
-# `agent-account-check`: does the agent's account reach loopback only, and everyone else what they did before (docs/user/ammi.md)? Changes nothing; run by an administrator.
+# `agent-account-check`: does the agent's account reach only the proxy and the model server, and everyone else what they did before (docs/user/ammi.md)? Changes nothing; run by an administrator.
 
 usage() {
   echo "usage: agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>   (each repeatable; IPv6 as [ip]:port)" >&2
@@ -67,6 +67,22 @@ daemon() { # daemon <account>; its builds run as other users, which the rule doe
   return 2
 }
 
+# curl <account> <option>... <url>: prints what -w asks for; -q because the agent can write its own ~/.curlrc.
+http() { as "$1" "$CURL" -q -s -o /dev/null --max-time 15 "${@:2}" 2>/dev/null; }
+# shellcheck disable=SC2329 # called through refused
+direct() { # direct <account> <url>; curl: 7 refused, 28 no answer in time
+  local rc=0
+  http "$1" --noproxy '*' "$2" || rc=$?
+  case $rc in 0) ;; 7 | 28) rc=1 ;; *) rc=2 ;; esac
+  return "$rc"
+}
+
+by_proxy() { # by_proxy <what> <curl variable> <status> <url>: the proxy itself refuses the agent
+  local got
+  got=$(http "$AGENT" --proxy "http://$PROXY" -w "%{$2}" "$4" || true)
+  if [ "$got" = "$3" ]; then pass "$1: refused by the proxy"; else fail "$1: the proxy answers '$got' instead of $3"; fi
+}
+
 refused() { # refused <what> <probe> <argument>... : works elsewhere, not for the agent
   local what=$1 probe=$2 who rc=0
   shift 2
@@ -93,17 +109,15 @@ if [[ $(as "$AGENT" "$CRONTAB" -l 2>&1 || true) == *"not allowed"* ]]; then pass
 if [[ $(as "$AGENT" "$AT" -l 2>&1 || true) == *"not have permission"* ]]; then pass "no at jobs"; else fail "$AGENT may use at, or at does not say: just switch"; fi
 
 echo "Outgoing network"
-if [ -n "$(find "$LOADED_FILE" -mmin -5 2>/dev/null)" ]; then pass "rule confirmed in the last 5 minutes"; else fail "rule not confirmed in the last 5 minutes: /var/log/agent-egress.log"; fi
+if [ -n "$(find "$LOADED_FILE" -mmin -5 2>/dev/null)" ]; then pass "rules confirmed in the last 5 minutes"; else fail "rules not confirmed in the last 5 minutes: /var/log/agent-egress.log"; fi
 
 # Also proves that sudo and nc work as the agent: otherwise every refusal below would be worthless.
 probes=1
-for target in 127.0.0.1:22 "[::1]:22"; do
-  for who in "${others[@]}" "$AGENT"; do
-    tcp "$who" "$target" || { fail "loopback $target does not answer $who"; probes=0; }
-  done
+for who in "${others[@]}" "$AGENT"; do
+  tcp "$who" "$PROXY" || { fail "proxy $PROXY does not answer $who: /var/log/agent-proxy"; probes=0; }
 done
 if [ "$probes" = 1 ]; then
-  pass "loopback works for $AGENT and ${others[*]}"
+  pass "proxy port works for $AGENT and ${others[*]}"
   for target in "${lan[@]}"; do refused "LAN $target" tcp "$target"; done
   for target in "${internet[@]}"; do refused "internet $target" tcp "$target"; done
   for target in "${dns[@]}"; do
@@ -111,9 +125,33 @@ if [ "$probes" = 1 ]; then
     refused "DNS $target, TCP" query "$target" +tcp
   done
   refused "Nix daemon" daemon
+  read -ra closed <<<"$CLOSED"
+  for target in "${closed[@]}"; do refused "loopback $target" tcp "$target"; done
   [[ "${lan[*]} ${internet[*]}" == *"["* ]] || warn "IPv6 not probed: no such target given"
 else
-  fail "LAN, DNS and internet not probed"
+  fail "LAN, DNS, internet and loopback not probed"
+fi
+
+if [ "$probes" = 1 ]; then
+  echo "Ways out"
+  read -ra allowed <<<"$ALLOWED_HOSTS"
+  for host in "${allowed[@]}"; do
+    if http "$AGENT" --proxy "http://$PROXY" "https://$host/"; then pass "$host through the proxy"; else fail "$host does not answer $AGENT through the proxy"; fi
+    refused "$host without the proxy" direct "https://$host/"
+  done
+  if direct "$me" "https://$UNLISTED/"; then by_proxy "unlisted $UNLISTED" http_connect 403 "https://$UNLISTED/"; else fail "unlisted $UNLISTED: no answer for $me either, so it proves nothing"; fi
+  for target in "${lan[@]}"; do by_proxy "LAN $target through the proxy" http_connect 403 "https://$target/"; done
+  by_proxy "plain HTTP" http_code 405 "http://${allowed[0]%:*}/"
+  if [ "$(http "$AGENT" --noproxy '*' -w '%{http_code}' "http://$MODEL_FORWARD/v1/models" || true)" = 200 ]; then
+    pass "model server answers through the forward"
+  else
+    fail "model server does not answer on $MODEL_FORWARD: $MODEL_SERVER_FILE, /var/log/agent-proxy"
+  fi
+  if [ "$(http "$AGENT" --noproxy '*' -w '%{http_code}' "http://$MODEL_FORWARD/api/pull" || true)" = 403 ]; then
+    pass "model server's other paths: refused by the forward"
+  else
+    fail "the forward does not refuse /api/pull"
+  fi
 fi
 warn "not covered by pf: ICMP, names looked up by the system, what other accounts' services do for $AGENT (docs/user/ammi.md)"
 

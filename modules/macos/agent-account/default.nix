@@ -1,4 +1,4 @@
-# An account for a coding agent that reaches nothing but loopback. See docs/user/ammi.md.
+# An account for a coding agent whose only ways out are a proxy and a forward to the model server. See docs/user/ammi.md.
 { config, lib, pkgs, ... }:
 
 let
@@ -11,9 +11,23 @@ let
   loadedFile = "/var/run/agent-egress.loaded";
   # Sub-anchors of com.apple are evaluated by the stock /etc/pf.conf in alphabetical order: before any other `quick` rule.
   anchor = "com.apple/000-agent-egress";
+  # One range, so that one pf rule closes the rest of loopback; below macOS' ephemeral ports.
+  ports = {
+    proxy = 47100;
+    model = 47101;
+    # From 47102 on: servers that the agent starts itself.
+    last = 47199;
+  };
+  proxyAccount = {
+    name = "_agent-proxy";
+    uid = 552;
+  };
+  logDir = "/var/log/agent-proxy";
+  modelServerFile = "${hostDir}/model-server";
   primary = config.system.primaryUser;
   workerHost = lib.attrByPath [ "my" "workerHost" ] { enable = false; } config;
   ollama = lib.attrByPath [ "my" "ollama" ] { enable = false; } config;
+  nodeExporter = lib.attrByPath [ "my" "nodeExporter" ] { enable = false; } config;
 
   login = import ../worker-host/key-login.nix { inherit lib pkgs; } {
     name = "agent-authorized-keys";
@@ -35,9 +49,33 @@ let
       PKILL = "/usr/bin/pkill";
       ANCHOR = anchor;
       AGENT_UID = toString uid;
+      FIRST_PORT = toString ports.proxy;
+      LAST_PORT = toString ports.last;
       LOADED_FILE = loadedFile;
     };
     text = builtins.readFile ../pf-allowlist/pf.sh + builtins.readFile ./egress-load.sh;
+  };
+
+  agentProxy = pkgs.buildGoModule {
+    pname = "agent-proxy";
+    version = "1";
+    src = ./proxy;
+    vendorHash = null;
+    # The tests open ports on loopback.
+    __darwinAllowLocalNetworking = true;
+  };
+
+  proxyDaemon = job: args: {
+    command = lib.escapeShellArgs ([ "${agentProxy}/bin/agent-proxy" "-log" "${logDir}/${job}.log" ] ++ args);
+    serviceConfig = {
+      UserName = proxyAccount.name;
+      GroupName = proxyAccount.name;
+      RunAtLoad = true;
+      KeepAlive = true;
+      ThrottleInterval = 30;
+      # Only what the program cannot write to its own log, which has a size limit.
+      StandardErrorPath = "${logDir}/${job}.stderr.log";
+    };
   };
 
   check = pkgs.writeShellApplication {
@@ -52,6 +90,15 @@ let
       LOADED_FILE = loadedFile;
       MODEL_URL = lib.optionalString ollama.enable "http://127.0.0.1:${toString ollama.port}";
       MODEL_LOADED_FILE = lib.optionalString (ollama.enable && ollama.allowedClientsFile != null) config.my.pfAllowlist.ollama.loadedFile;
+      PROXY = "127.0.0.1:${toString ports.proxy}";
+      MODEL_FORWARD = "127.0.0.1:${toString ports.model}";
+      MODEL_SERVER_FILE = modelServerFile;
+      ALLOWED_HOSTS = toString cfg.allowedHosts;
+      UNLISTED = "github.com";
+      CLOSED = toString ([ "127.0.0.1:22" "[::1]:22" ]
+        ++ lib.optional ollama.enable "127.0.0.1:${toString ollama.port}"
+        ++ lib.optional nodeExporter.enable "127.0.0.1:${toString nodeExporter.port}");
+      CURL = "/usr/bin/curl";
       SUDO = "/usr/bin/sudo";
       NC = "/usr/bin/nc";
       DIG = "/usr/bin/dig";
@@ -65,7 +112,21 @@ let
   };
 in
 {
-  options.my.agentAccount.enable = lib.mkEnableOption "an account without administrator rights whose outgoing network is limited to loopback";
+  options.my.agentAccount = {
+    enable = lib.mkEnableOption "an account without administrator rights whose outgoing network is limited to a proxy and a model server";
+
+    allowedHosts = lib.mkOption {
+      type = lib.types.nonEmptyListOf (lib.types.strMatching "([a-z0-9-]+\\.)+[a-z][a-z0-9-]*:[0-9]+");
+      default = [ "proxy.golang.org:443" "sum.golang.org:443" "registry.npmjs.org:443" ];
+      description = "Exact `<name>:<port>` that the proxy connects to, TLS only.";
+    };
+
+    modelPaths = lib.mkOption {
+      type = lib.types.nonEmptyListOf (lib.types.strMatching "/[A-Za-z0-9/_-]+");
+      default = [ "/v1/models" "/v1/chat/completions" "/api/chat" "/api/show" "/api/tags" "/api/version" ];
+      description = "Exact paths of the model server that the forward passes. Not those that make it load or send models elsewhere.";
+    };
+  };
 
   config = lib.mkIf cfg.enable {
     assertions = [{
@@ -74,9 +135,18 @@ in
     }];
 
     # A group of its own: homes of other accounts are open to `staff`.
-    users.knownGroups = [ name ];
+    users.knownGroups = [ name proxyAccount.name ];
     users.groups.${name}.gid = uid;
-    users.knownUsers = [ name ];
+    users.groups.${proxyAccount.name}.gid = proxyAccount.uid;
+    users.knownUsers = [ name proxyAccount.name ];
+    users.users.${proxyAccount.name} = {
+      inherit (proxyAccount) uid;
+      gid = proxyAccount.uid;
+      home = "/var/empty";
+      shell = "/usr/bin/false";
+      description = "Agent proxy";
+      isHidden = true;
+    };
     users.users.${name} = {
       inherit home uid;
       gid = uid;
@@ -98,6 +168,14 @@ in
         StandardErrorPath = "/var/log/agent-egress.log";
       };
     };
+
+    launchd.daemons.agent-proxy = proxyDaemon "proxy" ([ "-port" (toString ports.proxy) ] ++ cfg.allowedHosts);
+    launchd.daemons.agent-model = proxyDaemon "model" ([ "-port" (toString ports.model) "-target" modelServerFile ] ++ cfg.modelPaths);
+
+    # After the account exists and before the daemons start.
+    system.activationScripts.launchd.text = lib.mkBefore ''
+      /usr/bin/install -d -m 750 -o ${proxyAccount.name} -g admin ${logDir}
+    '';
 
     system.activationScripts.postActivation.text = ''
       if /usr/bin/id -u ${name} >/dev/null 2>&1; then

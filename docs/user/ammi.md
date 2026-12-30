@@ -11,7 +11,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 | `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
 | `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM (currently off), `worker-check` ([Worker host](#worker-host), [Docker](#docker)), and an account for fanind's workers ([Workers from fanind](#workers-from-fanind)) |
-| `modules/macos/agent-account` | An account for a coding agent that reaches nothing but loopback ([Agent account](#agent-account)) |
+| `modules/macos/agent-account` | An account for a coding agent whose only ways out are a small proxy and a forward to the model server ([Agent account](#agent-account)) |
 | `modules/macos/node-exporter` | Host metrics for Prometheus on port 9100, with a pf allowlist ([Host metrics](#host-metrics)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
@@ -260,9 +260,17 @@ sudo rm -r /etc/worker-host
 
 ## Agent account
 
-`my.agentAccount` (`modules/macos/agent-account`) creates the hidden account `agent` (uid and group 551): no administrator, no sudo, no cron, a home with mode 700, no login or key for any service, no Docker. Its outgoing TCP and UDP, DNS included, is refused everywhere except on loopback, IPv4 and IPv6.
+`my.agentAccount` (`modules/macos/agent-account`) creates the hidden account `agent` (uid and group 551): no administrator, no sudo, no cron, a home with mode 700, no login or key for any service, no Docker. Its outgoing TCP and UDP, DNS included, is refused everywhere, IPv4 and IPv6, except TCP to the loopback ports 47100 to 47199:
 
-The job `org.nixos.agent-egress` loads the pf anchor `com.apple/000-agent-egress` at boot and every 60 seconds, then reads back whether the rule stands: pf on, the main rules still evaluate `com.apple/*`, both rules listed. A network change or a switch does not touch loaded rules. If the rule does not stand, the job
+| Port | What |
+|------|------|
+| 47100 | [Proxy](#proxy-and-model-server) to a few package hosts |
+| 47101 | [Forward](#proxy-and-model-server) to the model server |
+| 47102–47199 | Free, for test servers that the agent starts itself (TCP only) |
+
+Every other service on this Mac is closed to it, Ollama and sshd included, also on the Mac's own LAN address: that traffic goes through `lo0` too. The agent's servers may listen on any port, but the agent itself reaches them only in this range.
+
+The job `org.nixos.agent-egress` loads the pf anchor `com.apple/000-agent-egress` at boot and every 60 seconds, then reads back whether the rule stands: pf on, the main rules still evaluate `com.apple/*`, all rules listed, `lo0` not skipped. A network change or a switch does not touch loaded rules. If the rule does not stand, the job
 
 - removes `/var/run/agent-egress.loaded`; without that file, or when it is older than 5 minutes, SSH accepts no key for the account (`sudo -iu agent` does not look at it);
 - ends every process of the account;
@@ -280,14 +288,18 @@ Then it tries again up to four times, one second apart, and removes and ends as 
    sudo dseditgroup -o edit -a agent -t user com.apple.access_ssh            # Remote Login is limited to chosen accounts
    ```
 
-3. The public key and the addresses it may come from, both only on ammi; without either there is no login. The key runs commands, without a terminal or forwarding:
+3. The public key and the addresses it may come from, both only on ammi; without either there is no login. The key runs commands, without a terminal or forwarding. The third file holds the one address of the model server, as `<ip>:<port>` or `[<ipv6>]:<port>`:
 
    ```bash
    sudo mkdir -p /etc/agent-account
    echo '<public key>' | sudo tee /etc/agent-account/authorized-key
    echo '<client-ip>' | sudo tee /etc/agent-account/allowed-clients
+   echo '<ip>:<port>' | sudo tee /etc/agent-account/model-server
    sudo chmod 644 /etc/agent-account/*
+   sudo launchctl kickstart -k system/org.nixos.agent-model                  # after every change of model-server
    ```
+
+   The model server must admit ammi: add ammi's address to its `/etc/ollama/allowed-clients`, as for [any other client](#open-the-api-for-another-host).
 
 4. The Nix daemon builds for every account by default, as other users and with network, which would bypass the rule. Its settings are not in this repo. Look first at what is there, a second `allowed-users` line replaces the first:
 
@@ -303,22 +315,38 @@ Then it tries again up to four times, one second apart, and removes and ends as 
    agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>   # add [ipv6]:port targets where there is IPv6
    ```
 
-   It tries each target as `andy` and `worker` first, so a dead network fails instead of passing as a wall, then as `agent`. It also checks the account, the Nix daemon, loopback, sshd for the other accounts and the model server. Then, from other machines: a new SSH login as `andy`, and a request to Ollama from a listed client.
+   It tries each target as `andy` and `worker` first, so a dead network fails instead of passing as a wall, then as `agent`. The same goes for the loopback ports of sshd, Ollama and node_exporter. As `agent` it then tries every listed host through the proxy and directly, an unlisted host (`github.com`), the LAN targets and plain HTTP through the proxy, and the model server through the forward. It also checks the account, the Nix daemon, sshd for the other accounts and the local Ollama. Then, from other machines: a new SSH login as `andy`, and a request to Ollama from a listed client.
 
-### What the rule does not cover
+### Proxy and model server
+
+Both run as the hidden account `_agent-proxy` (uid 552, no login), as the jobs `org.nixos.agent-proxy` and `org.nixos.agent-model`. When one is down, its way out is closed; nothing opens instead.
+
+- **Proxy**, `http://127.0.0.1:47100`: only `CONNECT`, only to the exact `<name>:<port>` in `my.agentAccount.allowedHosts`. It refuses a listed name that resolves to a private, loopback or link-local address, and a tunnel that does not start with TLS for the listed name. Programs find it through `HTTPS_PROXY`, which is not set for the account yet.
+- **Forward**, `http://127.0.0.1:47101`: passes the paths in `my.agentAccount.modelPaths` to the address in `/etc/agent-account/model-server`. Other paths are refused, because Ollama's API also sends models to any registry. If the file is missing, not owned by root, writable by others, or anything but one address and port of another machine, the job does not listen, logs why and tries again every 30 seconds.
+
+**Add a host**: in `hosts/ammi/default.nix`, then `just switch`, then `agent-account-check`. The list replaces the default, so name those too:
+
+```nix
+my.agentAccount.allowedHosts = [ "proxy.golang.org:443" "sum.golang.org:443" "registry.npmjs.org:443" "<name>:443" ];
+```
+
+Whatever the agent can upload to a listed host leaves this Mac, so list no host where anyone can store data without need.
+
+**Logs**: `proxy.log` and `model.log` in `/var/log/agent-proxy`, readable for administrators. Refusals are logged with host and port, or with the path at the forward, never with content. Each log is kept twice at most, 5 MB each.
+
+### What the rules do not cover
 
 pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only of the socket that sends them. Open therefore:
 
 - **ICMP** and every other protocol: `ping` works.
 - **Names**: programs ask macOS' resolver, a process of another user, which sends the query. A name can carry data out, although connecting to the result is refused.
-- **Services of other accounts** that act on request: whatever listens on loopback (Ollama pulls and pushes models to any registry named in the request; fanind's reverse tunnel leads to another machine), the Nix daemon until step 4 is done, and other macOS services.
+- **Services of other accounts** that act on request without TCP or UDP: the Nix daemon until step 4 is done, and macOS services. A service of another account that listens on a port from 47100 to 47199 is reachable too; none here does.
+- **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them.
 - **Setuid programs** such as `traceroute`: their sockets belong to root.
 - **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.
 - **Incoming packets** are not filtered, only the answers, and not even those on a port with an allowlist ([Ollama](#access), [node_exporter](#host-metrics)): when its service is not running, the account can listen there, and pf lets the answers to the listed clients out, because it allowed their connection in.
 
-**Loopback by user**: possible according to `pf.conf(5)`. `user` works on every interface, and pf filters `lo0` unless `set skip on lo0` is set, which the stock `/etc/pf.conf` does not do. So a rule could limit the account to single loopback ports. Not built and not tried.
-
-**Off**: `my.agentAccount.enable = false` in `hosts/ammi/default.nix`. The switch removes the job but neither the account nor its processes, so end them first:
+**Off**: `my.agentAccount.enable = false` in `hosts/ammi/default.nix`. The switch removes the jobs but neither the two accounts nor the processes of `agent`, so end them first:
 
 ```bash
 sudo pkill -KILL -U agent
@@ -326,7 +354,9 @@ just switch
 sudo dseditgroup -o edit -d agent -t user com.apple.access_ssh
 sudo sysadminctl -deleteUser agent         # with its home
 sudo dscl . -delete /Groups/agent
-sudo rm -r /etc/agent-account /var/run/agent-egress.loaded
+sudo dscl . -delete /Users/_agent-proxy
+sudo dscl . -delete /Groups/_agent-proxy
+sudo rm -r /etc/agent-account /var/run/agent-egress.loaded /var/log/agent-proxy
 ```
 
 The anchor stays until the next reboot, the entries in `/usr/lib/cron/*.deny` for good; both are harmless.

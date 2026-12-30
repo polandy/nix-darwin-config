@@ -27,7 +27,13 @@ while read -r w t pattern rc; do
 done <"$F/broken"
 [ "$who" = agent ] || exit 0
 case "$tool $*" in
-  "nc "*" 127.0.0.1 22" | "nc "*" ::1 22") exit 0 ;;
+  "nc "*" 127.0.0.1 47100") exit 0 ;;
+  "curl -q "*"--proxy http://127.0.0.1:47100 "*) cat "$F/proxy" | while read -r pattern answer; do
+      [[ " $* " != *$pattern* ]] || { printf %s "$answer"; break; }
+    done; exit 0 ;;
+  "curl -q "*"/v1/models") cat "$F/models" ;;
+  "curl -q "*"/api/pull") cat "$F/pull" ;;
+  curl*) exit 7 ;;
   nc*) exit 1 ;;
   dig*) exit 9 ;;
   nix*) cat "$F/nix" >&2; exit 1 ;;
@@ -58,13 +64,18 @@ FAKE
   printf 'AllowUsers andy\nAllowUsers worker\n' >"$T/sshd"
   # What a refused client sees; the reason is only in the daemon's log.
   echo "error: cannot open connection to remote store 'daemon': error: reading from file: Connection reset by peer" >"$T/nix"
+  printf '%s\n' "https://open.example:443/ 200" "https://unlisted.example/ 403" "https://192.0.2.10:443/ 403" "https://[[]2001:db8::10[]]:443/ 403" "http://open.example/ 405" >"$T/proxy"
+  printf 200 >"$T/models"
+  printf 403 >"$T/pull"
   touch "$T/loaded"
   echo 2 >"$T/model"
 }
 
 run() {
   rc=0
-  env -i PATH="$T/bin:$PATH" F="$T" AGENT=agent AGENT_UID=551 AGENT_HOME=/Users/agent OTHERS="andy worker" LOADED_FILE="$T/loaded" \
+  env -i PATH="$T/bin:$PATH" F="$T" AGENT=agent AGENT_UID=551 AGENT_HOME=/Users/agent OTHERS="andy worker" CURL="$T/bin/curl" \
+    PROXY=127.0.0.1:47100 MODEL_FORWARD=127.0.0.1:47101 MODEL_SERVER_FILE=/etc/agent-account/model-server \
+    ALLOWED_HOSTS="open.example:443 second.example:443" UNLISTED=unlisted.example CLOSED="127.0.0.1:22 [::1]:22 127.0.0.1:11434" LOADED_FILE="$T/loaded" \
     MODEL_URL="${MODEL_URL-http://127.0.0.1:11434}" MODEL_LOADED_FILE="${MODEL_URL+}${MODEL_URL-$T/model}" SUDO="$T/bin/sudo" NC="$T/bin/nc" DIG="$T/bin/dig" \
     SSHD="$T/bin/sshd" CRONTAB="$T/bin/crontab" AT="$T/bin/at" NIX="$T/bin/nix" DSEDITGROUP="$T/bin/dseditgroup" \
     bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1 || rc=$?
@@ -86,9 +97,13 @@ expect() { # expect <name> <rc> <pattern in the output>...
 }
 
 setup; run "${targets[@]}"
-[ "$(grep -c '^agent .* 443$' "$T/calls")" = 3 ] || { echo "FAIL not every target was probed as the agent"; fails=$((fails + 1)); }
-expect "all good" 0 "loopback works for agent and andy worker" "LAN 192.0.2.10:443: refused for agent, works for andy worker" "LAN \[2001:db8::10\]:443: refused" \
-  "internet .*refused" "DNS 192.0.2.53, UDP: refused" "DNS 192.0.2.53, TCP: refused" "Nix daemon: refused for agent, works for andy worker" "sshd admits andy" "sshd admits worker" "2 client entries" "not covered by pf"
+[ "$(grep -c '^agent nc .* 443$' "$T/calls")" = 3 ] || { echo "FAIL not every target was probed as the agent"; fails=$((fails + 1)); }
+expect "all good" 0 "proxy port works for agent and andy worker" "LAN 192.0.2.10:443: refused for agent, works for andy worker" "LAN \[2001:db8::10\]:443: refused" \
+  "internet .*refused" "DNS 192.0.2.53, UDP: refused" "DNS 192.0.2.53, TCP: refused" "Nix daemon: refused for agent, works for andy worker" \
+  "loopback 127.0.0.1:22: refused for agent, works for andy worker" "loopback \[::1\]:22: refused" "loopback 127.0.0.1:11434: refused" \
+  "open.example:443 through the proxy" "second.example:443 through the proxy" "open.example:443 without the proxy: refused for agent, works for andy worker" \
+  "unlisted unlisted.example: refused by" "LAN 192.0.2.10:443 through the proxy: refused by" "LAN \[2001:db8::10\]:443 through the proxy: refused by" "plain HTTP: refused by" \
+  "answers through the forward" "other paths: refused" "sshd admits andy" "sshd admits worker" "2 client entries" "not covered by pf"
 
 setup; run --lan 192.0.2.10:443 --dns 192.0.2.53 --internet 198.51.100.1:443
 expect "no IPv6 target: said so" 0 "IPv6 not probed"
@@ -109,8 +124,16 @@ broken "dead network for the second account" "worker nc 192.0.2.10 1" "LAN .*no 
 broken "dead resolver" "andy dig 192.0.2.53 9" "DNS .*no answer for andy either"
 broken "nc does not run as the agent" "agent nc 443 126" "LAN .*the probe did not run as agent"
 broken "dig does not run as the agent" "agent dig 192.0.2.53 1" "DNS .*the probe did not run as agent"
-broken "loopback closed for the agent" "agent nc 127.0.0.1 1" "loopback 127.0.0.1:22 does not answer agent" "not probed"
-broken "IPv6 loopback closed for the agent" "agent nc ::1 1" "loopback \[::1\]:22 does not answer agent" "not probed"
+broken "proxy closed for the agent" "agent nc 47100 1" "proxy 127.0.0.1:47100 does not answer agent" "not probed"
+broken "proxy down" "andy nc 47100 1" "proxy 127.0.0.1:47100 does not answer andy" "not probed"
+broken "Ollama open on loopback" "agent nc 11434 0" "loopback 127.0.0.1:11434: agent REACHES IT"
+broken "IPv6 loopback open" "agent nc ::1 0" "loopback \[::1\]:22: agent REACHES IT"
+broken "Ollama down" "worker nc 11434 1" "loopback 127.0.0.1:11434: no answer for worker either"
+broken "listed host fails through the proxy" "agent curl https://second.example:443/ 56" "second.example:443 does not answer agent through the proxy"
+broken "listed host open without the proxy" "agent curl --noproxy 0" "open.example:443 without the proxy: agent REACHES IT"
+broken "listed host down" "worker curl https://open.example 7" "open.example:443 without the proxy: no answer for worker either"
+broken "curl does not run as the agent" "agent curl --noproxy 126" "without the proxy: the probe did not run as agent"
+broken "unlisted host down" "andy curl https://unlisted.example/ 7" "unlisted.example: no answer for andy either"
 broken "Nix daemon serves the agent" "agent nix daemon 0" "Nix daemon: agent REACHES IT"
 broken "Nix daemon down" "andy nix daemon 1" "Nix daemon: no answer for andy either"
 broken "nix does not run as the agent" "agent nix daemon 126" "Nix daemon: the probe did not run as agent"
@@ -119,9 +142,9 @@ broken "model server down" "andy curl api/version 7" "model server does not answ
 setup; echo "agent dig 192.0.2.53 10" >"$T/broken"; run "${targets[@]}"
 expect "dig cannot send: refused" 0 "UDP: refused"
 
-state() { # state <name> <file> <content> <pattern>
+state() { # state <name> <file> <content> <pattern>...
   setup; echo "$3" >"$T/$2"; run "${targets[@]}"
-  expect "$1" 1 "$4"
+  expect "$1" 1 "${@:4}"
 }
 state "account missing" uid "" "account agent missing"
 state "administrator" admin "yes agent is a member of admin" "is an administrator"
@@ -131,11 +154,17 @@ state "cron allowed" crontab "crontab: no crontab for agent" "may use cron"
 state "at allowed" at "" "may use at"
 state "nix.conf broken for the agent" nix "error: syntax error in configuration line 'x' in '/etc/nix/nix.conf'" "Nix daemon: the probe did not run as agent"
 state "no daemon socket for the agent" nix "error: cannot connect to socket at '/nix/var/nix/daemon-socket/socket': No such file or directory" "Nix daemon: the probe did not run as agent"
+state "proxy passes everything" proxy "https:// 200" "unlisted unlisted.example: the proxy answers '200'" "LAN 192.0.2.10:443 through the proxy: the proxy answers '200'"
+state "proxy passes plain HTTP" proxy "http://open.example/ 200" "plain HTTP: the proxy answers '200'"
+state "proxy says nothing" proxy "" "unlisted unlisted.example: the proxy answers ''"
+state "no model server" models 502 "model server does not answer on 127.0.0.1:47101"
+state "forward down" models "" "model server does not answer on 127.0.0.1:47101"
+state "forward passes every path" pull 200 "does not refuse /api/pull"
 state "sshd locks the worker out" sshd "AllowUsers andy" "sshd does not admit worker"
 state "allowlist empty" model 0 "allowlist not loaded"
 
-setup; rm "$T/loaded"; run "${targets[@]}"; expect "rule never loaded" 1 "rule not confirmed"
-setup; touch -d '6 minutes ago' "$T/loaded"; run "${targets[@]}"; expect "rule not confirmed lately" 1 "rule not confirmed"
+setup; rm "$T/loaded"; run "${targets[@]}"; expect "rule never loaded" 1 "rules not confirmed"
+setup; touch -d '6 minutes ago' "$T/loaded"; run "${targets[@]}"; expect "rule not confirmed lately" 1 "rules not confirmed"
 setup; touch -d '11 minutes ago' "$T/model"; run "${targets[@]}"; expect "allowlist stale" 1 "allowlist not loaded"
 setup; printf 'allowusers andy\nallowusers worker\n' >"$T/sshd"; run "${targets[@]}"; expect "older sshd in lower case" 0 "sshd admits andy" "sshd admits worker"
 setup; MODEL_URL="" run "${targets[@]}"; expect "no model server" 0 "a new ssh login here$"
