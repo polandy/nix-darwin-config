@@ -177,7 +177,7 @@ JIT-Pack in detail, measured in a VM with 6 CPUs:
 
 ### Go build cache
 
-Go has no size limit for its build cache: a `go` command only drops entries unused for about five days, at most once a day. `org.nixos.go-cache-limit-andy` and `-worker` (`my.workerHost.goCacheLimit`) therefore run daily at 04:00, also while the workers are off, and empty an account's cache (`go clean -cache`) once it is above `limitGb` (60 GiB), unless a `go`, `compile` or `link` process of that account runs; each run is logged to the account's `~/Library/Logs/go-cache-limit.log`. It turns on with `cd ~/nix-darwin-config && git pull && just switch` on ammi; `sudo launchctl kickstart system/org.nixos.go-cache-limit-worker` runs it at once.
+Go has no size limit for its build cache: a `go` command only drops entries unused for about five days, at most once a day. `org.nixos.go-cache-limit-andy` and `-worker` (`my.workerHost.goCacheLimit`) therefore run daily at 04:00, also while the workers are off, and empty an account's cache (`go clean -cache`) once it is above `limitGb` (60 GiB), unless a `go`, `compile` or `link` process of that account runs; each run is logged to the account's `~/Library/Logs/go-cache-limit.log`. It turns on with `cd ~/nix-darwin-config && git pull && just switch` on ammi; `sudo launchctl kickstart system/org.nixos.go-cache-limit-worker` runs it at once. Off: `my.workerHost.goCacheLimit.enable = false` in `hosts/ammi/default.nix`, then `just switch`.
 
 ### Steps only you can do
 
