@@ -16,13 +16,22 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
-func newForward(file string, owner uint32, paths []string, logger *log.Logger) (http.Handler, error) {
-	target, err := readTarget(file, owner)
-	if err != nil {
-		return nil, err
+var recheck = 30 * time.Second
+
+// watchTarget returns once the file no longer gives the address in use.
+func watchTarget(file string, owner uint32, inUse netip.AddrPort) error {
+	for range time.Tick(recheck) {
+		if now, err := readTarget(file, owner); err != nil || now != inUse {
+			return fmt.Errorf("address in use no longer valid: %s changed (%v)", file, err)
+		}
 	}
+	return nil
+}
+
+func newForward(target netip.AddrPort, paths []string, logger *log.Logger) (http.Handler, error) {
 	if len(paths) == 0 {
 		return nil, errors.New("no allowed path")
 	}
@@ -56,6 +65,10 @@ func forward(target netip.AddrPort, paths []string, logger *log.Logger) http.Han
 			logger.Printf("refused path %.100q", r.URL.Path)
 			http.Error(w, "agent-proxy: path not on the list", http.StatusForbidden)
 			return
+		}
+		// Otherwise the server may close the request body when the answer starts, and the transport then cuts the answer off.
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			logger.Printf("full duplex: %v", err)
 		}
 		upstream.ServeHTTP(w, r)
 	})

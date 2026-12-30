@@ -117,7 +117,7 @@ in
 
     allowedHosts = lib.mkOption {
       type = lib.types.nonEmptyListOf (lib.types.strMatching "([a-z0-9-]+\\.)+[a-z][a-z0-9-]*:[0-9]+");
-      default = [ "proxy.golang.org:443" "sum.golang.org:443" "registry.npmjs.org:443" ];
+      default = [ "registry.npmjs.org:443" ];
       description = "Exact `<name>:<port>` that the proxy connects to, TLS only.";
     };
 

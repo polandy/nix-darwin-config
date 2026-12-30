@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 )
@@ -43,9 +44,12 @@ func run(args []string, owner uint32) error {
 
 func serve(port uint, target string, owner uint32, allowed []string, logger *log.Logger) error {
 	var handler http.Handler
+	var addr netip.AddrPort
 	var err error
 	if target != "" {
-		handler, err = newForward(target, owner, allowed, logger)
+		if addr, err = readTarget(target, owner); err == nil {
+			handler, err = newForward(addr, allowed, logger)
+		}
 	} else {
 		handler, err = newProxy(allowed, logger)
 	}
@@ -58,5 +62,11 @@ func serve(port uint, target string, owner uint32, allowed []string, logger *log
 	}
 	logger.Print("listening on ", listener.Addr())
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: logger}
-	return server.Serve(listener)
+	defer server.Close()
+	ended := make(chan error, 2)
+	go func() { ended <- server.Serve(listener) }()
+	if target != "" {
+		go func() { ended <- watchTarget(target, owner, addr) }()
+	}
+	return <-ended
 }

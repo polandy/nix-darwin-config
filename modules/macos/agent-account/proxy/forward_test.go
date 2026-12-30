@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func targetFile(t *testing.T, content string) string {
@@ -89,6 +90,38 @@ func TestRunWithoutTarget(t *testing.T) {
 	}
 }
 
+// A running forward ends once its file no longer passes.
+func TestRunEndsWhenTargetChanges(t *testing.T) {
+	recheck = time.Millisecond
+	defer func() { recheck = 30 * time.Second }()
+	for name, change := range map[string]func(string) error{
+		"removed":       os.Remove,
+		"another":       func(f string) error { return os.WriteFile(f, []byte("192.0.2.8:80"), 0o644) },
+		"emptied":       func(f string) error { return os.Truncate(f, 0) },
+		"open to group": func(f string) error { return os.Chmod(f, 0o664) },
+	} {
+		file := targetFile(t, "192.0.2.7:80")
+		logFile := filepath.Join(t.TempDir(), "log")
+		ended := make(chan error, 1)
+		go func() { ended <- run([]string{"-log", logFile, "-target", file, "/v1/models"}, me) }()
+		for listening := false; !listening; {
+			select {
+			case err := <-ended:
+				t.Fatalf("%s: ended before the change: %v", name, err)
+			default:
+			}
+			got, _ := os.ReadFile(logFile)
+			listening = strings.Contains(string(got), "listening on ")
+		}
+		if err := change(file); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-ended; err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
 // forwardTo runs a forward whose connections end at the given test server.
 func forwardTo(t *testing.T, server *httptest.Server) (string, *syncBuffer) {
 	t.Helper()
@@ -123,8 +156,8 @@ func TestForwardStreams(t *testing.T) {
 		t.Fatalf("first part %q, %v", first, err)
 	}
 	close(next)
-	if rest, _ := io.ReadAll(resp.Body); string(rest) != "two\n" {
-		t.Errorf("second part %q", rest)
+	if rest, err := io.ReadAll(resp.Body); err != nil || string(rest) != "two\n" {
+		t.Errorf("second part %q, %v; log %s", rest, err, out)
 	}
 	if out.String() != "" {
 		t.Errorf("logged: %s", out)

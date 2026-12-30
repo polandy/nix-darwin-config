@@ -264,7 +264,7 @@ sudo rm -r /etc/worker-host
 
 | Port | What |
 |------|------|
-| 47100 | [Proxy](#proxy-and-model-server) to a few package hosts |
+| 47100 | [Proxy](#proxy-and-model-server) to the package hosts on its list |
 | 47101 | [Forward](#proxy-and-model-server) to the model server |
 | 47102–47199 | Free, for test servers that the agent starts itself (TCP only) |
 
@@ -296,7 +296,7 @@ Then it tries again up to four times, one second apart, and removes and ends as 
    echo '<client-ip>' | sudo tee /etc/agent-account/allowed-clients
    echo '<ip>:<port>' | sudo tee /etc/agent-account/model-server
    sudo chmod 644 /etc/agent-account/*
-   sudo launchctl kickstart -k system/org.nixos.agent-model                  # after every change of model-server
+   sudo launchctl kickstart -k system/org.nixos.agent-model                  # a change of model-server at once, not within a minute
    ```
 
    The model server must admit ammi: add ammi's address to its `/etc/ollama/allowed-clients`, as for [any other client](#open-the-api-for-another-host).
@@ -321,13 +321,13 @@ Then it tries again up to four times, one second apart, and removes and ends as 
 
 Both run as the hidden account `_agent-proxy` (uid 552, no login), as the jobs `org.nixos.agent-proxy` and `org.nixos.agent-model`. When one is down, its way out is closed; nothing opens instead.
 
-- **Proxy**, `http://127.0.0.1:47100`: only `CONNECT`, only to the exact `<name>:<port>` in `my.agentAccount.allowedHosts`. It refuses a listed name that resolves to a private, loopback or link-local address, and a tunnel that does not start with TLS for the listed name. Programs find it through `HTTPS_PROXY`, which is not set for the account yet. `proxy.golang.org` redirects some large modules (seen with `github.com/aws/aws-sdk-go`) to `storage.googleapis.com`, which is not listed, so their download fails; listing it would open every bucket there.
-- **Forward**, `http://127.0.0.1:47101`: passes the paths in `my.agentAccount.modelPaths` to the address in `/etc/agent-account/model-server`. Other paths are refused, because Ollama's API also sends models to any registry. If the file is missing, not owned by root, writable by others, or anything but one address and port of another machine, the job does not listen, logs why and tries again every 30 seconds.
+- **Proxy**, `http://127.0.0.1:47100`: only `CONNECT`, only to the exact `<name>:<port>` in `my.agentAccount.allowedHosts`. It refuses a listed name that resolves to a private, loopback or link-local address, and a tunnel that does not start with TLS for the listed name. Programs find it through `HTTPS_PROXY`, which is not set for the account yet. Only npm's registry is listed. The Go hosts are not: their front end serves other Google services for another `Host` header, which the proxy cannot see, so listing them opens those. Go modules need a forward that sets the `Host` itself, later.
+- **Forward**, `http://127.0.0.1:47101`: passes the paths in `my.agentAccount.modelPaths` to the address in `/etc/agent-account/model-server`. Other paths are refused, because Ollama's API also sends models to any registry. If the file is missing, not owned by root, writable by others, or anything but one address and port of another machine, the job does not listen, logs why and tries again every 30 seconds. While it runs it checks the file every 30 seconds too, and closes when the file or the address no longer passes.
 
-**Add a host**: in `hosts/ammi/default.nix`, then `just switch`, then `agent-account-check`. The list replaces the default, so name those too:
+**Add a host**: in `hosts/ammi/default.nix`, then `just switch`, then `agent-account-check`. The list replaces the default, so name that too. Check first that the host refuses a foreign `Host` header: `curl -i -H 'Host: <another site of its CDN>' https://<name>/`.
 
 ```nix
-my.agentAccount.allowedHosts = [ "proxy.golang.org:443" "sum.golang.org:443" "registry.npmjs.org:443" "<name>:443" ];
+my.agentAccount.allowedHosts = [ "registry.npmjs.org:443" "<name>:443" ];
 ```
 
 Whatever the agent sends to a listed host leaves this Mac, so add only what it needs ([limits](#what-the-rules-do-not-cover)).
@@ -341,7 +341,7 @@ pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only o
 - **ICMP** and every other protocol: `ping` works.
 - **Names**: programs ask macOS' resolver, a process of another user, which sends the query. A name can carry data out, although connecting to the result is refused.
 - **Services of other accounts** that act on request without TCP or UDP: the Nix daemon until step 4 is done, and macOS services. A service of another account that listens on a port from 47100 to 47199 is reachable too; none here does.
-- **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them. The Go proxy fetches any module path from its server, so a path can carry data to a third party; npm lets anyone with a token of their own publish. The proxy sees the TLS name but not the `Host` header inside the tunnel, so a host's CDN may serve another of its sites.
+- **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them. npm lets anyone with a token of their own publish. The proxy sees the TLS name but not the `Host` header inside the tunnel, so a host's CDN may serve another of its sites.
 - **Setuid programs** such as `traceroute`: their sockets belong to root.
 - **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.
 - **Incoming packets** are not filtered, only the answers, and not even those on a port with an allowlist ([Ollama](#access), [node_exporter](#host-metrics)): when its service is not running, the account can listen there, and pf lets the answers to the listed clients out, because it allowed their connection in.
