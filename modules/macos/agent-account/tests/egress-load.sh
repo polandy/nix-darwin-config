@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/agent-account/tests/egress-load.sh — runs egress-load.sh against a fake pfctl and pkill.
+# Usage: modules/macos/agent-account/tests/egress-load.sh — runs egress-load.sh against a fake pfctl, pkill, rm and sleep.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
@@ -12,7 +12,9 @@ setup() { # the state after a boot: pf off, no rule
   cat >"$T/bin/pfctl" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
-  "-a com.apple/000-agent-egress -f -") cat >"$F/sent"; [ ! -e "$F/load_fails" ] || { echo busy >&2; exit 1; }; cp "$F/lists" "$F/anchor" ;;
+  "-a com.apple/000-agent-egress -f -") cat >"$F/sent"; [ ! -e "$F/load_fails" ] || { echo busy >&2; exit 1; }
+    # Fails as often as the file says.
+    left=$(cat "$F/busy"); [ "$left" = 0 ] || { echo $((left - 1)) >"$F/busy"; echo busy >&2; exit 1; }; cp "$F/lists" "$F/anchor" ;;
   "-a com.apple/000-agent-egress -s rules") [ ! -e "$F/list_fails" ] && cat "$F/anchor" ;;
   "-s rules") cat "$F/main" ;;
   "-s info") echo "Status: $(cat "$F/status")" ;;
@@ -23,30 +25,45 @@ FAKE
   # Also notes whether the login was still open.
   cat >"$T/bin/pkill" <<'FAKE'
 #!/usr/bin/env bash
-echo "$* marker=$([ -e "$F/loaded" ] && echo yes || echo no)" >>"$F/killed"
+echo "$* marker=$([ -e "$F/loaded" ] && echo yes || echo no)" >>"$F/events"
 exit "$(cat "$F/pkill_rc")"
 FAKE
+  printf '#!/usr/bin/env bash\necho sleep >>"$F/events"\n' >"$T/bin/sleep"
+  printf '#!/usr/bin/env bash\n[ ! -e "$F/rm_fails" ] || exit 1\nexec /bin/rm "$@"\n' >"$T/bin/rm"
   chmod +x "$T/bin/"*
   echo "$loaded" >"$T/lists"
   : >"$T/anchor"
   printf 'scrub-anchor "com.apple/*" all fragment reassemble\nanchor "com.apple/*" all\n' >"$T/main"
   echo Disabled >"$T/status"
   echo 0 >"$T/pkill_rc"
+  echo 0 >"$T/busy"
 }
 standing() { setup; echo "$loaded" >"$T/anchor"; echo Enabled >"$T/status"; touch -d '2 minutes ago' "$T/loaded"; }
 
-expect() { # expect <name> <walled|open> <pattern in the log, "" = silent>
+rounds() { # rounds <n> <marker>: the kill comes before any pause and again after it
+  local i
+  for ((i = 0; i < $1; i++)); do
+    [ "$i" = 0 ] || echo sleep
+    echo "-KILL -U 551 marker=$2"
+  done
+}
+
+expect() { # expect <name> <walled|open|late: walled after one retry> <pattern in the log, "" = silent>
   cases=$((cases + 1))
   local bad="" rc=0 want=0
   env -i PATH="$T/bin:$PATH" F="$T" PFCTL="$T/bin/pfctl" PKILL="$T/bin/pkill" ANCHOR=com.apple/000-agent-egress AGENT_UID=551 LOADED_FILE="$T/loaded" \
     bash -euo pipefail <(cat "$here/../../pf-allowlist/pf.sh" "$here/../egress-load.sh") >"$T/out" 2>"${LOG:-$T/out}" || rc=$?
   if [ "$2" = open ]; then
     want=1
-    [ ! -e "$T/loaded" ] || bad="marker left"
-    [ "$(cat "$T/killed" 2>/dev/null)" = "-KILL -U 551 marker=no" ] || bad="$bad; killed: $(cat "$T/killed" 2>/dev/null)"
+    local marker=no
+    [ ! -e "$T/rm_fails" ] || marker=yes
+    [ "$marker" = yes ] || [ ! -e "$T/loaded" ] || bad="marker left"
+    [ "$(cat "$T/events" 2>/dev/null)" = "$(rounds 5 "$marker")" ] || bad="$bad; events: $(cat "$T/events" 2>/dev/null)"
   else
     [ -n "$(find "$T/loaded" -mmin -1 2>/dev/null)" ] || bad="marker not renewed"
-    [ ! -e "$T/killed" ] || bad="$bad; killed"
+    local events=""
+    [ "$2" = walled ] || events=$(rounds 1 no; echo sleep)
+    [ "$(cat "$T/events" 2>/dev/null)" = "$events" ] || bad="$bad; events: $(cat "$T/events" 2>/dev/null)"
   fi
   [ "$rc" = "$want" ] || bad="$bad; rc=$rc (want $want)"
   [ "$(cat "$T/sent")" = "block return out quick on ! lo0 proto { tcp udp } all user 551" ] || bad="$bad; sent: $(cat "$T/sent")"
@@ -65,6 +82,10 @@ standing; echo Disabled >"$T/status"; expect "pf was switched off: back on and l
 standing; : >"$T/anchor"; expect "rule was flushed: back and logged" walled "had open network.*no tcp rule"
 standing; touch "$T/load_fails"; expect "load fails, the old rule stands: logged" walled "failed to load .*busy"
 
+setup; echo 1 >"$T/busy"; expect "busy at boot: shut out at once, then loaded by the same run" late "loaded com.apple/000-agent-egress for uid 551"
+standing; : >"$T/anchor"; echo 1 >"$T/busy"; expect "busy after a flush: the same" late "open network: no tcp rule"
+standing; echo 1 >"$T/busy"; expect "busy, the old rule stands: no pause, no kill" walled "failed to load .*busy"
+
 setup; touch "$T/load_fails"; expect "load fails at boot" open "open network: pf is off"
 standing; : >"$T/anchor"; touch "$T/load_fails"; expect "load fails after a flush" open "open network: no tcp rule"
 setup; touch "$T/enable_fails"; expect "pf cannot be switched on" open "open network: pf is off"
@@ -76,6 +97,9 @@ standing; sed 's/551/5510/' <<<"$loaded" >"$T/lists"; expect "rule for another u
 standing; sed 's/! //' <<<"$loaded" >"$T/lists"; expect "rule for loopback instead" open "no tcp rule"
 setup; touch "$T/load_fails"; echo 1 >"$T/pkill_rc"; expect "nothing to end" open "open network"
 setup; touch "$T/load_fails"; echo 3 >"$T/pkill_rc"; expect "pkill fails: logged" open "pkill failed"
+
+standing; : >"$T/anchor"; touch "$T/load_fails" "$T/rm_fails"; expect "marker cannot be removed: processes ended all the same" open "open network: no tcp rule"
+standing; : >"$T/anchor"; touch "$T/load_fails" "$T/rm_fails"; expect "... and logged" open "loaded not removed"
 
 # Nothing can be written to the log: the rule and the way out must not depend on it.
 standing; : >"$T/anchor"; LOG=/dev/full expect "log full, rule was flushed: back" walled ""
