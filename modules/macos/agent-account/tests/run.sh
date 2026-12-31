@@ -99,11 +99,12 @@ setup; run install t; expect "no lock file" 70 "no bun lock file" "!bun install"
 touch "$T/tasks/t/s/bun.lock"; run install t; expect "install" 0 "bun install --frozen-lockfile --ignore-scripts"
 check "install through the proxy" grep -qx HTTPS_PROXY=http://127.0.0.1:47100 "$T/env-bun"
 
-setup; run vibe t "$S/prompt"
+setup; touch "$T/tasks/t/vibe/"{.env,trusted_folders.toml,hooks.toml}; run vibe t "$S/prompt"
 expect "vibe" 0 "curl .*http://127.0.0.1:47101/v1/models" "vibe -p --approval-policy auto-approve --model qwen --max-turns 150 --max-tokens 10000000 --time-limit 3600 --output-dir $T/tasks/t/out/"
 check "vibe: prompt" cmp -s "$S/prompt" "$T/prompt"
 check "vibe: no proxy" [ "$(grep -c HTTPS_PROXY "$T/env-vibe")" = 0 ]
 check "vibe: config" [ "$(readlink "$T/tasks/t/vibe/config.toml")" = /nix/store/vibe.toml ]
+check "vibe: nothing left from earlier runs" [ "$(ls -A "$T/tasks/t/vibe")" = config.toml ]
 run vibe --model nano --max-turns 2 --max-tokens 3 --time-limit 4 t "$S/prompt"; expect "vibe options" 0 "--model nano --max-turns 2 --max-tokens 3 --time-limit 4"
 run vibe --max-turns 0 t "$S/prompt"; expect "bad limit" 70 "not a positive number"
 run vibe t "$S/none"; expect "no prompt" 70 "no prompt in"
@@ -117,6 +118,7 @@ run result t "$T/r"; expect "result" 0
 git -C "$S/repo" fetch -q "$T/r" agent/t
 check "result holds the commit" [ "$(git -C "$S/repo" log -1 --format=%s FETCH_HEAD)" = work ]
 run result t "$T/r"; expect "result exists" 70 "exists already"
+ln -s "$T/elsewhere" "$T/link"; run result t "$T/link"; expect "result is a dangling link" 70 "exists already"
 
 touch "$T/tasks/t/s/bun.lock"
 rm "$T/sandbox-exec"
@@ -137,6 +139,7 @@ probe "tool missing" "bun --version 1 broken" "does not work: bun: broken"
 one() { setup; echo "$2" >"$T/broken"; run exec t -- jq x; expect "$1" 70 "$3" "nothing started" "!jq x"; }
 one "ro writable" "touch /ro/ 0" "OPEN: write in .*/ro"
 one "config replaceable" "ln config.toml 0" "OPEN: replace Vibe's config"
+one "Vibe's .env writable" "touch vibe/.env 0" "OPEN: write Vibe's .env"
 one "internet open" "nc 1.1.1.1 0" "OPEN: internet"
 one "dead address is no proof" "nc 1.1.1.1 1 Connection refused" "internet: failed, but not refused: Connection refused"
 one "missing file is no proof" "ls /etc/agent-account 1 No such file or directory" "failed, but not refused"

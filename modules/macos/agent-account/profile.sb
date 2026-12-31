@@ -19,8 +19,8 @@
   (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/var") (literal "/tmp") (literal "/etc") (literal "/nix"))
 (allow file-read* file-write* (subpath (param "T")))
 (deny file-write* (subpath (string-append (param "T") "/ro")))
-; agent-run links the config here from outside the sandbox: neither name may be replaced
-(deny file-write* (literal (string-append (param "T") "/vibe")) (literal (string-append (param "T") "/vibe/config.toml")))
+; agent-run links the config here from outside the sandbox: no name may be replaced, and .env would override it
+(deny file-write* (literal (string-append (param "T") "/vibe")) (literal (string-append (param "T") "/vibe/config.toml")) (literal (string-append (param "T") "/vibe/.env")))
 (allow file-read* file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))
 (allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))
 (allow pseudo-tty)

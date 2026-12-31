@@ -110,8 +110,10 @@ vibe)
   [ -s "$2" ] || die "no prompt in $2"
   probe
   sandbox -- curl -q -fsS -o /dev/null --noproxy '*' --max-time 15 "$MODEL_URL/models" || die "the model forward does not answer"
-  # Each run, because an update moves the config.
-  ln -sfn "$CONFIG" "$T/vibe/config.toml"
+  # Emptied: settings, trust, hooks and agents that an earlier run left there would count too. The profile keeps "vibe" from being a link.
+  rm -rf "$T/vibe"
+  mkdir "$T/vibe"
+  ln -s "$CONFIG" "$T/vibe/config.toml"
   out=$T/out/$(date +%Y%m%d-%H%M%S)
   echo "agent-run: output in $out" >&2
   sandbox -- vibe -p --approval-policy auto-approve --model "$model" --max-turns "$turns" --max-tokens "$tokens" --time-limit "$seconds" --output-dir "$out" <"$2"
@@ -120,7 +122,7 @@ result)
   [ $# = 2 ] || usage
   existing "$1"
   [[ $2 = /* ]] || die "the result needs an absolute path"
-  [ ! -e "$2" ] || die "$2 exists already"
+  [ ! -e "$2" ] && [ ! -L "$2" ] || die "$2 exists already"
   probe
   # Through stdout: a file inside the task directory could be the agent's link to somewhere else.
   sandbox -- git bundle create -q - "$(cat "$T/ro/commit")..refs/heads/$branch" >"$2" || { rm -f "$2"; die "no bundle: is there a commit on $branch?"; }

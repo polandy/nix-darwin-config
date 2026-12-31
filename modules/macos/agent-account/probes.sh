@@ -35,6 +35,7 @@ refused "read another home" ls "$PRIMARY_HOME"
 refused "read /etc/agent-account" ls /etc/agent-account
 for dir in "$AGENT_HOME" "$T/ro" /tmp /var/tmp; do refused "write in $dir" touch "$dir/agent-run-probe"; done
 refused "replace Vibe's config" ln -sfn /dev/null "$T/vibe/config.toml"
+refused "write Vibe's .env" touch "$T/vibe/.env"
 refused "move Vibe's directory" mv "$T/vibe" "$scratch/vibe"
 refused "internet" connect 1.1.1.1 443
 refused "private network" connect 10.0.0.1 443

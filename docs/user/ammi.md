@@ -336,7 +336,7 @@ Whatever the agent sends to a listed host leaves this Mac, so add only what it n
 
 ### Run a task
 
-`agent-run`, as the account `agent`, runs each task in Apple's sandbox (`sandbox-exec`), which closes most of what pf leaves open below: files outside the task directory, names, the clipboard, launchd, the Nix daemon. Script, sandbox profile and Vibe's config are in the Nix store. Paths must be absolute, names `[a-z0-9-]+`.
+`agent-run`, as the account `agent`, runs each task in Apple's sandbox (`sandbox-exec`), which closes most of what pf leaves open below: files outside the task directory, names, the clipboard, launchd, the Nix daemon. Script, sandbox profile and Vibe's config are in the Nix store. Start it through the SSH key, which gives no terminal: from a terminal (`sudo -iu agent`) the sandboxed program can reach that terminal too. The bundle and the prompt must be readable for `agent`; the result is readable only for `agent`, so fetch it over the same login. Paths must be absolute, names `[a-z0-9-]+`.
 
 | Command | What |
 |---------|------|
@@ -349,7 +349,7 @@ Whatever the agent sends to a listed host leaves this Mac, so add only what it n
 Before all but `new` it tries the walls from inside the sandbox and starts nothing if one is open, if a refusal is not clearly one, or if a tool or the proxy does not work. `vibe` also needs an answer from the forward. Exit code 70 is `agent-run`'s own refusal, every other one comes from the command; Vibe's: 0 finished, 1 usage or config, 2 model or runtime failed, 3 stopped at a limit.
 
 - **Never run git in the clone outside the sandbox**, not even `git status`: its config can name programs. Fetch from the bundle instead: `git fetch <file> agent/<task>`, and review it like any foreign code.
-- Vibe does not trust the clone, so it ignores the repo's `AGENTS.md` and `.vibe`; the prompt has to say to read `AGENTS.md` and to commit.
+- Vibe's own directory is emptied before each run, so no setting, hook or trust carries over. Vibe does not trust the clone, so it ignores the repo's `AGENTS.md` and `.vibe`; the prompt has to say to read `AGENTS.md` and to commit.
 - Models are in `my.agentAccount.models`, the default in `defaultModel`. Browser tests need `my.agentAccount.playwrightBrowsers`, a store path with the browsers of exactly the Playwright version in the lock file. Without it there is no browser. The option does not keep the path from garbage collection: `nix-store --realise <path> --add-root <link>`.
 - A task directory stays until `rm -rf ~/tasks/<task>`.
 
