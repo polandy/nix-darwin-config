@@ -122,7 +122,8 @@ vibe)
   # Emptied: settings, trust, hooks and agents that an earlier run left there would count too. The profile keeps "vibe" from being a link.
   # Vibe leaves read-only folders; inside, and one by one, so that each opens before find enters it.
   sandbox -- find "$T/vibe" -mindepth 1 -type d ! -perm -700 -exec chmod u+rwx {} \; || die "$T/vibe cannot be emptied"
-  rm -rf "$T/vibe" && mkdir "$T/vibe" || die "$T/vibe cannot be emptied"
+  rm -rf "$T/vibe" || die "$T/vibe cannot be emptied"
+  mkdir "$T/vibe" || die "$T/vibe cannot be created"
   # Vibe's skills; inside, because the agent can make its home a link.
   sandbox -- rm -rf "$T/home/.agents" || die "$T/home/.agents cannot be removed"
   ln -s "$CONFIG" "$T/vibe/config.toml"
