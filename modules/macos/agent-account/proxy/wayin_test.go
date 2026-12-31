@@ -223,27 +223,34 @@ func TestWayInNeedsFilter(t *testing.T) {
 	}
 }
 
-func TestWayInEndsWithFilter(t *testing.T) {
+func TestWayInEndsWithFilterOrPassword(t *testing.T) {
 	recheck = time.Millisecond
 	defer func() { recheck = 30 * time.Second }()
-	outside, server := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.server)
-	file, logFile := marker(t, "1\n", 0), filepath.Join(t.TempDir(), "log")
-	ended := make(chan error, 1)
-	go func() {
-		ended <- run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server}, me)
-	}()
-	for listening := false; !listening; {
-		select {
-		case err := <-ended:
-			t.Fatal("ended before the change: ", err)
-		default:
+	for what, change := range map[string]func(marker, outside string) error{
+		"no filter":    func(marker, _ string) error { return os.Remove(marker) },
+		"new password": func(_, outside string) error { return os.WriteFile(outside, []byte("another-password-1234"), 0o640) },
+	} {
+		outside, server := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.server)
+		file, logFile := marker(t, "1\n", 0), filepath.Join(t.TempDir(), "log")
+		ended := make(chan error, 1)
+		go func() {
+			ended <- run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server}, me)
+		}()
+		for listening := false; !listening; {
+			select {
+			case err := <-ended:
+				t.Fatal("ended before the change: ", err)
+			default:
+			}
+			got, _ := os.ReadFile(logFile)
+			listening = strings.Contains(string(got), "listening on 0.0.0.0:")
 		}
-		got, _ := os.ReadFile(logFile)
-		listening = strings.Contains(string(got), "listening on 0.0.0.0:")
-	}
-	os.Remove(file)
-	if err := <-ended; err == nil {
-		t.Error("no error")
+		if err := change(file, outside); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-ended; err == nil {
+			t.Errorf("%s: no error", what)
+		}
 	}
 }
 

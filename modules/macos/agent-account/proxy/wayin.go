@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,9 +23,6 @@ const samePageOnly = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blo
 
 // Headers that reach other sites whatever the policy says.
 var elsewhere = []string{"Content-Security-Policy-Report-Only", "Reporting-Endpoints", "Report-To", "NEL", "Link", "Refresh", "Speculation-Rules", "Alt-Svc", "Clear-Site-Data"}
-
-// opencode's session, with the port when the address has one (sessionCookieName in its server/src/auth.ts).
-var ownCookie = regexp.MustCompile(`^opencode_session(_[0-9]+)?$`)
 
 // finalOnly drops interim answers such as 103: they pass ModifyResponse by.
 type finalOnly struct{ http.ResponseWriter }
@@ -61,33 +57,22 @@ func filtered(marker string) error {
 	return nil
 }
 
-// newWayIn passes everything to target, the agent's server: that one can be the agent itself, so the browser is protected here.
-func newWayIn(target netip.AddrPort, logger *log.Logger) http.Handler {
+// newWayIn passes what has the password to target, the agent's server: that one can be the agent itself, so password and browser are protected here.
+func newWayIn(target netip.AddrPort, k keys, logger *log.Logger) http.Handler {
 	upstream := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(&url.URL{Scheme: "http", Host: target.String()})
 			// opencode compares it with Origin.
 			r.Out.Host = r.In.Host
-			// The browser also sends cookies of the parent domain, such as a single sign-on's.
+			r.Out.SetBasicAuth(user, k.server)
+			// The session, and those of the parent domain, such as a single sign-on's.
 			r.Out.Header.Del("Cookie")
-			for _, cookie := range r.In.Cookies() {
-				if ownCookie.MatchString(cookie.Name) {
-					r.Out.AddCookie(cookie)
-				}
-			}
 		},
 		ModifyResponse: func(r *http.Response) error {
 			for _, name := range elsewhere {
 				r.Header.Del(name)
 			}
-			cookies := r.Cookies()
 			r.Header.Del("Set-Cookie")
-			for _, cookie := range cookies {
-				// Written anew, so a browser cannot read a Domain in it that Go did not.
-				if ownCookie.MatchString(cookie.Name) && cookie.Domain == "" {
-					r.Header.Add("Set-Cookie", cookie.String())
-				}
-			}
 			own := slices.DeleteFunc(r.Header.Values("Content-Security-Policy"), func(policy string) bool {
 				return strings.Contains(strings.ToLower(policy), "report-")
 			})
@@ -113,6 +98,9 @@ func newWayIn(target netip.AddrPort, logger *log.Logger) http.Handler {
 		if err := unwanted(r); err != nil {
 			logger.Printf("refused: %v", err)
 			http.Error(w, "agent-proxy: "+err.Error(), http.StatusForbidden)
+			return
+		}
+		if !k.admit(w, r) {
 			return
 		}
 		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {

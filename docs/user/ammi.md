@@ -358,7 +358,7 @@ Before all but `new <task>` for a plain task it tries the walls from inside the 
 
 ### OpenCode
 
-`my.agentAccount.opencode`: an OpenCode server that runs as `agent` in the same sandbox, for a browser or the OpenCode phone app. It uses the models in `my.agentAccount.models`. It runs only while the pf rule is confirmed and every probe passes, and always with a password. Design and what the agent could try: [agent-opencode.md](../dev/agent-opencode.md).
+`my.agentAccount.opencode`: an OpenCode server that runs as `agent` in the same sandbox, for a browser or the OpenCode phone app. It uses the models in `my.agentAccount.models`. It runs only while the pf rule is confirmed and every probe passes, and never without a password. Design and what the agent could try: [agent-opencode.md](../dev/agent-opencode.md).
 
 The reverse proxy that adds HTTPS runs on another machine and reaches port 47200 here; pf refuses everyone else. It must be reachable only from the home network and the VPN, pass WebSockets and `Host` unchanged, and not buffer answers.
 
@@ -368,15 +368,17 @@ The reverse proxy that adds HTTPS runs on another machine and reaches port 47200
 echo '<ip of the reverse proxy>' | sudo tee /etc/agent-account/opencode-clients
 sudo chmod 644 /etc/agent-account/opencode-clients
 sudo install -m 640 -o root -g agent /dev/null /etc/agent-account/opencode-password
-openssl rand -base64 24 | sudo tee /etc/agent-account/opencode-password >/dev/null
-sudo cat /etc/agent-account/opencode-password                     # into the password manager; use it nowhere else
+openssl rand -base64 24 | sudo tee /etc/agent-account/opencode-password >/dev/null   # only between the jobs here
+sudo install -m 640 -o root -g _agent-proxy /dev/null /etc/agent-account/way-in-password
+openssl rand -base64 24 | sudo tee /etc/agent-account/way-in-password >/dev/null
+sudo cat /etc/agent-account/way-in-password                       # yours: into the password manager; use it nowhere else
 sudo launchctl kickstart system/org.nixos.agent-opencode-in-pf    # a new address at once, not within 5 minutes
 agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>
 ```
 
-Without the password file or without an address nothing listens; the jobs try again every 30 seconds.
+Without both password files, which must differ, or without an address nothing listens; the jobs try again every 30 seconds.
 
-**Daily use**: open the reverse proxy's address, or add it as a server in the app; user `opencode` and the password. Open the project's folder, `/Users/agent/tasks/workspace/s/<project>`, and start or continue a session.
+**Daily use**: open the reverse proxy's address, or add it as a server in the app; user `opencode` and the password from `way-in-password`. The browser asks for it in a dialog of its own, before any page shows, and again after 30 days. Never type it into a page: the page comes from the agent. Pairing links do not work through this address. Open the project's folder, `/Users/agent/tasks/workspace/s/<project>`, and start or continue a session.
 
 **Projects** all live in one lasting task, `workspace`. The task commands [above](#run-a-task) take `workspace/<project>`, over the login of `agent`:
 
@@ -392,13 +394,13 @@ Take out only what is committed on `agent/<project>`. To remove a project: `rm -
 
 - The agent does everything without asking: the sandbox is the wall, not OpenCode's permissions. It can read and change every project in the workspace, and the sessions.
 - A project's `opencode.json`, `.opencode` and plugins are ignored. The server's own settings are in the Nix store. The agent is told to read the project's `AGENTS.md`.
-- Treat the password as known to the agent: it could end the server and take its place. The same goes for what a page shows. The forward keeps pages from loading or sending anything elsewhere, but not a link that you open, nor what the phone app loads itself.
+- The agent can get the server's own password (`opencode-password`), but not yours: the forward checks yours and passes on the other. Do not trust what a page shows. The forward keeps pages from loading or sending anything elsewhere, but not a link that you open, nor what the phone app loads itself.
 - Never use a link with `auth_token=`: it holds the password. The forward refuses it.
-- New password: write the file again as above, then `sudo pkill -KILL -U agent`, which also ends other tasks. This signs out every device.
+- New password: write `way-in-password` again as above. Within a minute it signs out every device. The server's own, `opencode-password`: also `sudo pkill -KILL -U agent`, which ends other tasks too.
 - Logs: `/var/log/agent-opencode/serve.log` (why it does not start), `/var/log/agent-proxy/opencode-in.log`, and, as `agent`, `~/tasks/workspace/home/serve.log` (the run before: `.1`) and `~/tasks/workspace/home/.local/share/opencode/log`.
 - "port 47110 is taken": something the agent started has it; `sudo pkill -KILL -U agent`.
 
-**Off**: `my.agentAccount.opencode.enable = false`, `just switch`, then `sudo rm /etc/agent-account/opencode-{password,clients}`. The workspace stays until it is [deleted like a task](#run-a-task).
+**Off**: `my.agentAccount.opencode.enable = false`, `just switch`, then `sudo rm /etc/agent-account/{opencode-password,opencode-clients,way-in-password}`. The workspace stays until it is [deleted like a task](#run-a-task).
 
 ### What the rules do not cover
 
