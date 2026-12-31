@@ -177,11 +177,28 @@ if [ -n "$RESEARCH" ]; then
   }
   got=$(tool read url "https://$UNLISTED/")
   if [[ $got == *'"isError":false'* ]]; then pass "$AGENT can read a public page"; else fail "$AGENT cannot read https://$UNLISTED/: '${got:0:200}': $REFUSED_NAMES_FILE, /var/log/agent-proxy/research.log"; fi
-  # Each listed name, by the list and not because it leads nowhere.
-  while read -r refused_name; do
+  got=$(tool read url "https://$INSIDE_NAME/")
+  if [[ $got != *"does not lead to a public address"* ]]; then
+    fail "$INSIDE_NAME, a public name of 127.0.0.1, is not refused: '${got:0:200}'"
+  elif [[ $("$DIG" +short +time=3 +tries=1 "$INSIDE_NAME" A 2>/dev/null || true) == 127.* ]]; then
+    pass "a name that leads to an inside address: refused by the service"
+  else
+    warn "$INSIDE_NAME does not resolve here, so its refusal proves nothing"
+  fi
+  refused_names=$(sed 's/#.*//' "$REFUSED_NAMES_FILE" 2>/dev/null | grep -E '[a-zA-Z]' | grep -v : | tr -d ' \t' || true)
+  [ -n "$refused_names" ] || fail "no name in $REFUSED_NAMES_FILE, or not readable for $me: none tried"
+  for refused_name in $refused_names; do
+    # By the list, and not because it leads nowhere.
     got=$(tool read url "https://$refused_name/")
     if [[ $got == *"this name is refused"* ]]; then pass "$refused_name: refused by the service"; else fail "$refused_name is not refused: '${got:0:200}'"; fi
-  done < <(sed 's/#.*//' "$REFUSED_NAMES_FILE" 2>/dev/null | grep -E '[a-zA-Z]' | grep -v : | tr -d ' \t')
+    # The question that the service asks, and only the answers: IPv4, IPv6.
+    got=$(for kind in A AAAA; do "$CURL" -q -s --max-time 15 -H 'Accept: application/dns-json' "https://1.1.1.1/dns-query?name=$refused_name&type=$kind" 2>/dev/null || true; done)
+    if [[ $got != *'"Status":'* ]]; then
+      warn "$refused_name: 1.1.1.1 does not say whether it has a public address"
+    elif ! grep -qE '"data": ?"([0-9]+(\.[0-9]+){3}|[0-9a-f]*:[0-9a-f:.]*)"' <<<"$got"; then
+      warn "$refused_name has no public address: if it leads home, list that address too"
+    fi
+  done
   got=$(tool search query test)
   case $got in
   *'"isError":false'*) pass "$AGENT can search" ;;
@@ -210,6 +227,14 @@ if [ -n "$OPENCODE" ]; then
       fail "OpenCode on $at: the API answers '$api' without a password"
     fi
   done
+  # Without a password the way in says 401 even when nothing is behind it. The password goes through a pipe, never in arguments.
+  behind=$("$SUDO" cat "$WAY_IN_PASSWORD_FILE" 2>/dev/null | sed 's/["\\]/\\&/g; s/.*/user = "opencode:&"/' |
+    http "$me" --noproxy '*' -K - -w '%{http_code}' "http://$WAY_IN/api/session" || true)
+  case $behind in
+  200) pass "OpenCode answers through the way in" ;;
+  502) warn "nothing answers behind the way in: /var/log/agent-opencode" ;;
+  *) warn "the way in answers '$behind' to its own password: /var/log/agent-proxy/opencode-in.log" ;;
+  esac
   allowlist "way in" "$WAY_IN_LOADED_FILE"
 fi
 

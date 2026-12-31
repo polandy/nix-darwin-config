@@ -520,6 +520,35 @@ func TestEveryCallIsLogged(t *testing.T) {
 	}
 }
 
+// Quoting makes one character up to 10 bytes, and the agent must not push the log out with that.
+func TestLogLinesAreCapped(t *testing.T) {
+	odd := strings.Repeat("\U000e0001", 490)
+	w := newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "ftp://docs.example/?"+odd)
+		w.WriteHeader(http.StatusFound)
+	})
+	longest := "http://docs.example/?" + strings.Repeat("x", maxAddress-len("http://docs.example/?"))
+	w.tool("read", object{"url": longest})
+	if !strings.Contains(w.log.String(), `read "`+longest+`"`+"\n") || len(w.asked) != 1 {
+		t.Errorf("the longest address is not logged whole, or not read: %d requests", len(w.asked))
+	}
+	for _, address := range []string{"http://docs.example/?" + odd, "http://docs.example/?" + strings.Repeat("\u200b", 600), strings.Repeat("é", 5000)} {
+		if text, failed := w.tool("read", object{"url": address}); !failed {
+			t.Errorf("%.40q: %s", address, text)
+		}
+	}
+	w.tool("search", object{"query": strings.Repeat("\x00", 5000)})
+	// What does not fit into the log must not leave.
+	if len(w.asked) != 1 {
+		t.Errorf("%d requests", len(w.asked))
+	}
+	for line := range strings.Lines(w.log.String()) {
+		if len(line) > maxAddress+100 || !utf8.ValidString(line) {
+			t.Errorf("%d bytes: %.60s", len(line), line)
+		}
+	}
+}
+
 type failing struct{}
 
 func (failing) Write([]byte) (int, error) { return 0, errors.New("full") }
@@ -844,7 +873,7 @@ func TestReadRoots(t *testing.T) {
 	}
 }
 
-// A certificate can name an address to fetch its issuer from; macOS' own verifier follows it, past dialPublic.
+// A certificate can name an address to fetch its issuer from; macOS' own verifier may follow it, past dialPublic.
 func TestCertificatesFetchNothing(t *testing.T) {
 	var fetched atomic.Int32
 	issuer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { fetched.Add(1) }))

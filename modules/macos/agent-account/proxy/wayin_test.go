@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -193,6 +195,55 @@ func TestWayInRefuses(t *testing.T) {
 	}
 }
 
+// A page in a sandboxed frame, of any site, must not get a shell; apps send no Origin.
+func TestWayInRefusesSocketsFromUnknownSites(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	url, _ := wayInTo(t, server)
+	for origin, want := range map[string]int{"null": 403, "": 200} {
+		req, _ := http.NewRequest("GET", url+"/api/pty", nil)
+		req.Header = http.Header{"Authorization": {basic(testKeys.outside)}, "Connection": {"Upgrade"}, "Upgrade": {"websocket"}}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("origin %q: %d", origin, resp.StatusCode)
+		}
+	}
+}
+
+// ReverseProxy copies trailers after ModifyResponse, announced or not.
+func TestWayInDropsTrailers(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := http.TrailerPrefix + "Set-Cookie"
+		if r.URL.Path == "/announced" {
+			name = "Set-Cookie"
+			w.Header().Set("Trailer", name)
+		}
+		io.WriteString(w, "page")
+		w.(http.Flusher).Flush()
+		w.Header().Set(name, "planted=evil")
+	}))
+	defer server.Close()
+	url, _ := wayInTo(t, server)
+	for _, path := range []string{"/announced", "/sudden"} {
+		resp, err := get(url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || string(body) != "page" || len(resp.Trailer) != 0 {
+			t.Errorf("%s: %q, %v, trailers %v", path, body, err, resp.Trailer)
+		}
+	}
+}
+
 func marker(t *testing.T, content string, age time.Duration) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "pf.loaded")
@@ -214,7 +265,7 @@ func TestWayInNeedsFilter(t *testing.T) {
 		"no option":  "",
 	} {
 		logFile := filepath.Join(t.TempDir(), "log")
-		if err := run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server}, me); err == nil {
+		if err := run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server, "-agent-group", anotherGroup(t, outside)}, me); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 		if got, _ := os.ReadFile(logFile); strings.Contains(string(got), "listening") {
@@ -234,7 +285,7 @@ func TestWayInEndsWithFilterOrPassword(t *testing.T) {
 		file, logFile := marker(t, "1\n", 0), filepath.Join(t.TempDir(), "log")
 		ended := make(chan error, 1)
 		go func() {
-			ended <- run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server}, me)
+			ended <- run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server, "-agent-group", anotherGroup(t, outside)}, me)
 		}()
 		for listening := false; !listening; {
 			select {
@@ -252,6 +303,20 @@ func TestWayInEndsWithFilterOrPassword(t *testing.T) {
 			t.Errorf("%s: no error", what)
 		}
 	}
+}
+
+func groupOf(t *testing.T, file string) uint32 {
+	t.Helper()
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Sys().(*syscall.Stat_t).Gid
+}
+
+func anotherGroup(t *testing.T, file string) string {
+	t.Helper()
+	return fmt.Sprint(groupOf(t, file) + 1)
 }
 
 func passwordFile(t *testing.T, content string) string {
@@ -344,7 +409,8 @@ func TestWayInKeepsPassword(t *testing.T) {
 
 func TestReadKeys(t *testing.T) {
 	good, other := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.server)
-	if got, err := readKeys(good, other, me); err != nil || got != testKeys {
+	agents := groupOf(t, good) + 1
+	if got, err := readKeys(good, other, me, agents); err != nil || got != testKeys {
 		t.Fatalf("%v, %v", got, err)
 	}
 	open, writable := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.outside)
@@ -361,12 +427,17 @@ func TestReadKeys(t *testing.T) {
 		"everyone reads":   {open, other},
 		"its group writes": {writable, other},
 	} {
-		if _, err := readKeys(files[0], files[1], me); err == nil || strings.Contains(err.Error(), testKeys.outside) {
+		if _, err := readKeys(files[0], files[1], me, agents); err == nil || strings.Contains(err.Error(), testKeys.outside) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := readKeys(good, other, me+1); err == nil {
+	if _, err := readKeys(good, other, me+1, agents); err == nil {
 		t.Error("another owner passes")
+	}
+	for _, group := range []uint32{groupOf(t, good), 0} {
+		if _, err := readKeys(good, other, me, group); err == nil {
+			t.Errorf("the agent's group %d passes", group)
+		}
 	}
 }
 
@@ -374,6 +445,7 @@ func TestReadKeys(t *testing.T) {
 func TestWayInDropsInterimAnswers(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Link", "<https://elsewhere.example>")
+		w.Header().Set("Set-Cookie", "planted=evil")
 		w.WriteHeader(http.StatusEarlyHints)
 	}))
 	defer server.Close()
@@ -386,6 +458,10 @@ func TestWayInDropsInterimAnswers(t *testing.T) {
 	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: "+basic(testKeys.outside)+"\r\n\r\n")
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil || resp.StatusCode != 200 {
-		t.Errorf("%v, %v", resp, err)
+		t.Fatalf("%v, %v", resp, err)
+	}
+	// ReverseProxy clears all headers after an interim answer.
+	if cookies := resp.Cookies(); len(cookies) != 1 || cookies[0].Name != sessionCookie {
+		t.Errorf("cookies %v", cookies)
 	}
 }

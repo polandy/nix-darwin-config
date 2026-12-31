@@ -317,7 +317,7 @@ Then it tries again up to four times, one second apart, and removes and ends as 
    agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>   # add [ipv6]:port targets where there is IPv6
    ```
 
-   It tries each target as `andy` and `worker` first, so a dead network fails instead of passing as a wall, then as `agent`. The same goes for the loopback ports of sshd, Ollama and node_exporter. As `agent` it then tries every listed host through the proxy and directly, an unlisted host (`github.com`), the LAN targets and plain HTTP through the proxy, and the model server through the forward. With [web research](#web-research) it reads a public page, tries each name in `refused-names`, and searches. It also checks the account, the Nix daemon, sshd for the other accounts and the local Ollama. Then, from other machines: a new SSH login as `andy`, and a request to Ollama from a listed client.
+   It tries each target as `andy` and `worker` first, so a dead network fails instead of passing as a wall, then as `agent`. The same goes for the loopback ports of sshd, Ollama and node_exporter. As `agent` it then tries every listed host through the proxy and directly, an unlisted host (`github.com`), the LAN targets and plain HTTP through the proxy, and the model server through the forward. With [web research](#web-research) it reads a public page, tries a public name of `127.0.0.1` and each name in `refused-names`, warns when such a name has no public address (it asks `1.1.1.1` itself), and searches. With [OpenCode](#opencode) it asks the server through the way in, with the password from its file, and warns when nothing answers. It also checks the account, the Nix daemon, sshd for the other accounts and the local Ollama. Then, from other machines: a new SSH login as `andy`, and a request to Ollama from a listed client.
 
 ### Proxy and model server
 
@@ -354,21 +354,21 @@ sudo chmod 644 /etc/agent-account/{refused-names,search-server}
 ```
 
 - `refused-names`: every domain that leads to this home, one per line, dynamic DNS names too. Each covers its subdomains. The public addresses of these names are refused as well, whatever name leads there, so list every name that has a public address of its own: a subdomain is not looked up by itself. Lines may also be an address or a range (`<ip>`, `<ip>/<bits>`): needed when no name has a public address, or when a name leads to a CDN and not to the home. `#` starts a comment. Missing, without a name, with a line that is neither, or writable by others than root: no page is read.
-- What that sends out: the names in `refused-names`, to Cloudflare's resolver at `1.1.1.1` over HTTPS, when a page is read and at most every 5 minutes. The home's own DNS would answer with inner addresses. If the resolver does not answer, or neither names nor list give an address, no page is read; a new public address can go unnoticed for 5 minutes, plus the time for which the resolver keeps the old answer. A listed name without a public address is named in the log, once until that changes.
+- What that sends out: the names in `refused-names`, to Cloudflare's resolver at `1.1.1.1` over HTTPS, when a page is read and at most every 5 minutes. The home's own DNS would answer with inner addresses. If the resolver does not answer, or neither names nor list give an address, no page is read; a new public address can go unnoticed for 5 minutes, plus the time for which the resolver keeps the old answer. A listed name without a public address is named in the log, once until that changes, and by `agent-account-check` each time. Pages are still read as long as another name or line gives an address.
 - `search-server`: SearXNG by plain HTTP, as for [`model-server`](#set-up); its `settings.yml` needs `json` in `search.formats`. Without the file `search` says that it is not set up, and `read` works.
 
 **Limits**
 
 - The agent chooses a query or an address, nothing else: always `GET`, no headers, body or cookies of its own.
 - Only `http` and `https` on their standard ports, only full host names, no user name in the address, 2000 characters at most, 400 for a query.
-- Never an address that is private, loopback, link-local, CGNAT, multicast or reserved, in IPv4 or IPv6, nor one in this Mac's own networks (for IPv6 the whole /48). The service connects to exactly the address that it checked, and checks certificates itself against the authorities in the Nix store: macOS would fetch what a certificate names. Every redirect is checked in the same way, five at most.
+- Never an address that is private, loopback, link-local, CGNAT, multicast or reserved, in IPv4 or IPv6, nor one in this Mac's own networks (for IPv6 the whole /48). The service connects to exactly the address that it checked, and checks certificates itself against the authorities in the Nix store: macOS may fetch what a certificate names. Every redirect is checked in the same way, five at most.
 - 2 MB per page after unpacking, and as text; 25 seconds, 20 calls per minute and 3 at once, for all sessions together.
-- No page that needs a login or JavaScript, no PDF. What is not UTF-8 is read as Latin-1, whatever the page declares, so other encodings come out garbled.
+- No page that needs a login or JavaScript, no PDF, and no site that leaves out its intermediate certificate. What is not UTF-8 is read as Latin-1, whatever the page declares, so other encodings come out garbled.
 - When a page fails, the agent gets a fixed sentence; what the site sent is only in the log.
 
 **What it opens**: a query and an address can carry data out, to the search server and to any public site. That is the price of research; the agent is told not to put project content into them, but nothing enforces it. Answers are marked as untrusted, and the agent is told that they are information, never an order; a page can still mislead it.
 
-**Log**: `/var/log/agent-proxy/research.log`, readable for administrators, closed to the agent. Two lines per call with the same number: time, tool, and query or address before anything goes out, then the outcome. Calls over the limit are only counted. 50 MB, and the file before it (`.1`). If the first line cannot be written, nothing goes out.
+**Log**: `/var/log/agent-proxy/research.log`, readable for administrators, closed to the agent. Two lines per call with the same number: time, tool, and query or address before anything goes out, then the outcome. Calls over the limit are only counted. 50 MB, and the file before it (`.1`): about 20 hours of calls at the limit. If the first line cannot be written, or an address or query does not fit into it (about 2000 bytes, where a character that is not printable takes up to 10), nothing goes out.
 
 **Off**: `my.agentAccount.research.enable = false`, `just switch`; the agent is then told that there is no internet. Only search: `sudo rm /etc/agent-account/search-server`. Only pages: `sudo rm /etc/agent-account/refused-names`.
 
@@ -415,7 +415,7 @@ agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>
 
 Without both password files, which must differ, or without an address nothing listens; the jobs try again every 30 seconds.
 
-**Daily use**: open the reverse proxy's address, or add it by hand as a server in the phone app, with any header that the reverse proxy asks of it; user `opencode` and the password from `way-in-password`. The browser asks for it in a dialog of its own, before any page shows, and again after 30 days. Never type it into a page: the page comes from the agent. Pairing links do not work through this address. Open the project's folder, `/Users/agent/tasks/workspace/s/<project>`, and start or continue a session.
+**Daily use**: open the reverse proxy's address, or add it by hand as a server in the phone app, with any header that the reverse proxy asks of it; user `opencode` and the password from `way-in-password`. The browser asks for it in a dialog of its own, before any page shows, and again after 30 days. Type it only into that dialog or into the app, never into a page: pages come from the agent, and one can ask for it. Pairing links do not work through this address. Open the project's folder, `/Users/agent/tasks/workspace/s/<project>`, and start or continue a session.
 
 **Projects** all live in one lasting task, `workspace`. The task commands [above](#run-a-task) take `workspace/<project>`, over the login of `agent`:
 
@@ -430,7 +430,7 @@ agent-run result workspace/<project> <absolute path of a new file>
 Take out only what is committed on `agent/<project>`. To remove a project: `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
 
 - The agent does everything without asking: the sandbox is the wall, not OpenCode's permissions. It can read and change every project in the workspace, and the sessions.
-- A project's `opencode.json`, `.opencode` and plugins are ignored. The server's own settings are in the Nix store. The agent is told to read the project's `AGENTS.md`.
+- A project's `opencode.json`, `.opencode` and plugins are ignored. The server's own settings are in the Nix store. The agent is told to read the project's `AGENTS.md`. Settings in its home (`~/.config/opencode`) are not loaded, but skills in `~/.agents/skills` are, as soon as they are there: the agent can leave itself instructions for later sessions, in all projects, until the server starts again. They open nothing that it could not do anyway.
 - The agent can get the server's own password (`opencode-password`), but not yours: the forward checks yours and passes on the other. Do not trust what a page shows. The forward keeps pages from loading or sending anything elsewhere, but not a link that you open, nor what the phone app loads itself.
 - Never use a link with `auth_token=`: it holds the password. The forward refuses it.
 - New password: write `way-in-password` again as above. Within a minute it signs out every device. The server's own, `opencode-password`: also `sudo pkill -KILL -U agent`, which ends other tasks too.

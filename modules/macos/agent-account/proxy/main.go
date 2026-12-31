@@ -28,10 +28,11 @@ func run(args []string, owner uint32) error {
 	port := flags.Uint("port", 0, "port on 127.0.0.1")
 	logFile := flags.String("log", "", "log file")
 	target := flags.String("target", "", "forward HTTP to the address in this file; the arguments are the allowed paths. Without it: CONNECT proxy, the arguments are the allowed host:port")
-	server := flags.String("server", "", "pass everything to this <ip>:<port>, listening on every IPv4 address; needs the next three")
+	server := flags.String("server", "", "pass everything to this <ip>:<port>, listening on every IPv4 address; needs the next four")
 	ready := flags.String("ready", "", "marker of the pf job that limits the port")
 	outsideFile := flags.String("password", "", "file with the password that -server's clients need")
 	insideFile := flags.String("server-password", "", "file with the password of -server itself")
+	agentGroup := flags.Uint("agent-group", 0, "gid that must not own the file of -password")
 	names := flags.String("refused-names", "", "read the web for the agent, but no name in this file; needs the next two")
 	search := flags.String("search", "", "file with the address of the search server")
 	rootsFile := flags.String("roots", "", "PEM file with the certificate authorities")
@@ -50,7 +51,7 @@ func run(args []string, owner uint32) error {
 	defer out.Close()
 	logger := log.New(out, "", log.LstdFlags)
 
-	err = serve(options{*port, *target, owner, *server, *ready, *outsideFile, *insideFile, *names, *search, *rootsFile, flags.Args()}, logger)
+	err = serve(options{*port, *target, owner, *server, *ready, *outsideFile, *insideFile, uint32(*agentGroup), *names, *search, *rootsFile, flags.Args()}, logger)
 	logger.Print("not running: ", err)
 	return err
 }
@@ -63,6 +64,7 @@ type options struct {
 	ready       string
 	outsideFile string
 	insideFile  string
+	agentGroup  uint32
 	names       string
 	search      string
 	rootsFile   string
@@ -82,12 +84,12 @@ func serve(o options, logger *log.Logger) error {
 		if addr, err = netip.ParseAddrPort(o.server); err != nil {
 			break
 		}
-		if k, err = readKeys(o.outsideFile, o.insideFile, o.owner); err == nil {
+		if k, err = readKeys(o.outsideFile, o.insideFile, o.owner, o.agentGroup); err == nil {
 			handler = newWayIn(addr, k, logger)
 		}
 		network, host = "tcp4", "0.0.0.0"
 		condition = func() error {
-			if now, err := readKeys(o.outsideFile, o.insideFile, o.owner); err != nil || now != k {
+			if now, err := readKeys(o.outsideFile, o.insideFile, o.owner, o.agentGroup); err != nil || now != k {
 				return errors.Join(errors.New("a password changed"), err)
 			}
 			return filtered(o.ready)

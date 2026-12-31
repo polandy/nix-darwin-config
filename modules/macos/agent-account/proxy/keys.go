@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -25,9 +26,20 @@ const (
 // keys are the password of the way in, which the agent must never see, and that of its server, which it can read.
 type keys struct{ outside, server string }
 
-func readKeys(outside, server string, owner uint32) (k keys, err error) {
+// readKeys refuses a password of the way in that agentGroup could read.
+func readKeys(outside, server string, owner, agentGroup uint32) (k keys, err error) {
 	if k.outside, err = readPassword(outside, owner); err != nil {
 		return keys{}, err
+	}
+	if agentGroup == 0 {
+		return keys{}, errors.New("the agent's group is not given")
+	}
+	info, err := os.Stat(outside)
+	if err != nil {
+		return keys{}, err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Gid == agentGroup {
+		return keys{}, fmt.Errorf("%s belongs to the agent's group %d", outside, agentGroup)
 	}
 	if k.server, err = readPassword(server, owner); err != nil {
 		return keys{}, err
