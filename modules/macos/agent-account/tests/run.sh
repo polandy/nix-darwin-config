@@ -42,7 +42,7 @@ case "$tool $*" in
   # Above 128 for a stdin that is open and silent, 1 at its end.
   opencode*) read -r -t 0.1 _; echo $? >"$F/stdin" ;;
   "nc "*" 47110") echo "Connection refused" >&2; exit 1 ;;
-  "nc "*" 47100" | bun* | "node --version" | rg* | jq* | curl* | "vibe --version") exit 0 ;;
+  "nc "*" 47100" | bun* | "node --version" | zsh* | rg* | jq* | curl* | "vibe --version") exit 0 ;;
   vibe*) cat >"$F/prompt" ;;
   "mv "*"/vibe "*) echo "mv: Operation not permitted" >&2; exit 1 ;;
   mv*) exec /bin/mv "$@" ;;
@@ -54,8 +54,9 @@ esac
 FAKE
   chmod +x "$T/sandbox-exec" "$T/bin/tool"
   cp "$T/bin/tool" "$T/bin/nix"
-  for tool in nc ls touch ln mv bun node rg jq curl vibe opencode security osascript open screencapture pbpaste launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
+  for tool in nc ls touch ln mv zsh task-new bun node rg jq curl vibe opencode security osascript open screencapture pbpaste launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
   : >"$T/broken"
+  echo "if shopt -q login_shell; then PATH=$T/bin:\$PATH; fi" >"$T/login-env"
   run new t "$S/in.bundle" "$base"
   : >"$T/calls"
 }
@@ -63,7 +64,7 @@ FAKE
 run() {
   rc=0
   env AGENT="${WHO-$(id -un)}" AGENT_HOME=/Users/agent PRIMARY_HOME=/Users/andy TASKS="$T/tasks" SANDBOX_EXEC="$T/sandbox-exec" PROFILE=/profile.sb \
-    PROBES="$here/../probes.sh" CONFIG=/nix/store/vibe.toml BOX_PATH="$T/bin:$PATH" BROWSERS="${BROWSERS-}" PROXY_PORT=47100 \
+    PROBES="$here/../probes.sh" CONFIG=/nix/store/vibe.toml BOX_PATH="$T/bin:$PATH" BROWSERS="${BROWSERS-}" PROXY_PORT=47100 ZSH="$T/bin/zsh" LOGIN_ENV="$T/login-env" \
     OPENCODE_CONFIG="${OPENCODE_CONFIG-/nix/store/opencode}" OPENCODE_PORT=47110 LOADED_FILE="$T/loaded" PASSWORD_FILE="$T/password" \
     MODEL_URL=http://127.0.0.1:47101/v1 DEFAULT_MODEL=qwen NIX="$T/bin/nix" SECRET=leak HTTPS_PROXY=http://leak \
     ${VIA:+python3 "$VIA"} bash -euo pipefail "$here/../run.sh" "$@" >"$T/out" 2>&1 || rc=$?
@@ -111,6 +112,7 @@ expect "exec" 0 "jq a  b x" "sandbox-exec -D T=$T/tasks/t -f /profile.sb"
 check "Nix probe: no settings from the task" [ "$(grep -cxE "NIX_CONF_DIR=$T/tasks/t/ro|NIX_USER_CONF_FILES=" "$T/env-nix")" = 2 ]
 check "exec: clean environment" [ "$(grep -cE 'SECRET|HTTPS_PROXY' "$T/env-jq")" = 0 ]
 check "exec: home, tmp and browsers" [ "$(grep -cxE "HOME=$T/tasks/t/home|TMPDIR=$T/tasks/t/tmp|PLAYWRIGHT_BROWSERS_PATH=/nix/store/browsers|PWD=$T/tasks/t/s" "$T/env-jq")" = 4 ]
+check "exec: nix-darwin's /etc files keep the PATH" [ "$(grep -cxE "__NIX_DARWIN_SET_ENVIRONMENT_DONE=1|BASH_ENV=$T/login-env" "$T/env-jq")" = 2 ]
 echo "jq fail 9" >"$T/broken"; run exec t -- jq fail; expect "exit code of exec" 9
 
 setup; run install t; expect "no lock file" 70 "no bun lock file" "!bun install"
@@ -249,7 +251,8 @@ check "plain task: new base" [ "$(cat "$T/tasks/t/ro/commit")" = "$next" ]
 ready() { setup; touch "$T/loaded"; echo hush-hush >"$T/password"; chmod 440 "$T/password"; }
 ready; run serve; expect "serve" 0 "opencode serve --stdio --hostname 127.0.0.1 --port 47110" "!hush-hush"
 check "serve: password in the environment" grep -qx OPENCODE_PASSWORD=hush-hush "$T/env-opencode"
-check "serve: read-only config, none from clones" [ "$(grep -cxE "OPENCODE_CONFIG_DIR=/nix/store/opencode|OPENCODE_CONFIG_PROJECT_DISABLE=1|OPENCODE_DISABLE_[A-Z_]+=1" "$T/env-opencode")" = 5 ]
+check "serve: read-only config, none from clones" [ "$(grep -cxE "OPENCODE_CONFIG_DIR=/nix/store/opencode|OPENCODE_CONFIG_PROJECT_DISABLE=1|OPENCODE_DISABLE_[A-Z_]+=1" "$T/env-opencode")" = 6 ]
+check "serve: no file watcher" grep -qx OPENCODE_DISABLE_FILEWATCHER=1 "$T/env-opencode"
 check "serve: in the workspace" grep -qx "PWD=$(W s)" "$T/env-opencode"
 check "serve: only the password reached one tool" [ "$(grep -l hush-hush "$T"/env-* "$T/calls" "$T/out")" = "$T/env-opencode" ]
 check "serve: stdin does not end" [ "$(cat "$T/stdin")" -gt 128 ]
@@ -265,6 +268,9 @@ ready; rm "$T/loaded"; refuses "pf not loaded" "pf rule not confirmed"
 ready; touch -d '6 minutes ago' "$T/loaded"; refuses "pf not confirmed lately" "pf rule not confirmed"
 ready; echo "nc 1.1.1.1 0" >"$T/broken"; refuses "open wall" "OPEN: internet"
 ready; echo "nc 47110 0" >"$T/broken"; refuses "port taken" "47110 is taken"
+ready; echo "zsh task-new 1" >"$T/broken"; refuses "tools lost in zsh" "zsh -c does not find task-new"
+check "serve: the shells read nothing of the agent's" grep -qx "HOME=$(W ro)" "$T/env-zsh"
+ready; echo "if shopt -q login_shell; then PATH=/usr/bin:/bin; fi" >"$T/login-env"; refuses "tools lost in a login bash" "bash -lc does not find task-new"
 ready; OPENCODE_CONFIG="" refuses "not switched on" "not switched on"
 ready; run serve x; expect "serve takes nothing" 70 "usage:"
 

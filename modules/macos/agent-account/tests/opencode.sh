@@ -11,7 +11,8 @@ up() { curl -fsS -o /dev/null --retry 90 --retry-connrefused --retry-all-errors 
 password=$(openssl rand -hex 16)
 outside=$(openssl rand -hex 16)
 signed_in() { curl -sS -u "opencode:$outside" "$@"; }
-way_in_up() { up -u "opencode:$outside" http://127.0.0.1:47200/; }
+# Not /: that answers while the API still says 503 "service_starting".
+way_in_up() { up -u "opencode:$outside" http://127.0.0.1:47200/api/session; }
 
 sudo dseditgroup -o create agent
 sudo sysadminctl -addUser _agent-proxy
@@ -119,10 +120,11 @@ as_agent grep "Operation not permitted" "$C/way-in"
 as_agent test ! -e "$C/rewritten"
 as_agent test ! -e "$W/tmp/plugin-ran"
 
-# Tasks, as the app makes them: a worktree each, with task-start as the project's start command, in macOS' login shell.
+# Tasks, as the app makes them: a worktree each, with task-start as the project's start command.
 api() { signed_in -H 'content-type: application/json' "$@"; }
 project=$(api http://127.0.0.1:47200/api/project | jq -er --arg d "$C" '.[] | select(.canonical == $d).id')
-api -f -o /dev/null -X PATCH -d '{"commands":{"start":"task-start"}}' "http://127.0.0.1:47200/api/project/$project"
+start_command() { api -f -o /dev/null -X PATCH -d "$(jq -n --arg c "$1" '{commands: {start: $c}}')" "http://127.0.0.1:47200/api/project/$project"; }
+start_command task-start
 new_task() { api -d "{\"projectID\":\"$project\"}" http://127.0.0.1:47200/api/worktree; }
 remove_task() { api -o "$S/removed" -w '%{http_code}' -X DELETE -d "{\"projectID\":\"$project\",\"directory\":\"$1\",\"force\":$2}" http://127.0.0.1:47200/api/worktree; }
 main=$(git -C "$S/repo" rev-parse HEAD)
@@ -133,6 +135,19 @@ own=$W/wt/own-task
 session=$(api -f -d "{\"location\":{\"directory\":\"$C\"}}" http://127.0.0.1:47200/api/session | jq -er '.id // .data.id')
 in_session() { api -f -o /dev/null -d "$(jq -n --arg c "$1" '{command: $c}')" "http://127.0.0.1:47200/api/session/$session/shell"; }
 move() { api -f -o /dev/null -d "{\"directory\":\"$1\"}" "http://127.0.0.1:47200/api/session/$session/move"; }
+# Both shells of opencode, a session's `zsh -c` and the start command's `bash -lc`, keep the sandbox's tools beside the system's /etc files, which the job put there, and get no worker limits.
+# shellcheck disable=SC2016 # expands in the agent's shell
+look='for tool in task-new task-remove task-start bun node rg git; do command -v $tool; done; env'
+start_command "{ $look; } >\$TMPDIR/start-shell; exit 1"
+new_task
+start_command task-start
+in_session "{ $look; } >session-shell; touch looked"
+until as_agent test -e "$C/looked"; do :; done
+as_agent cat "$W/tmp/start-shell" "$C/session-shell"
+for shell in "$W/tmp/start-shell" "$C/session-shell"; do
+  [ "$(as_agent grep -c '^/nix/store/' "$shell")" = 7 ]
+  if as_agent grep -E '^(GOMAXPROCS|NODE_OPTIONS|NIX_PROFILES)=' "$shell"; then exit 1; fi
+done
 in_session 'task-new own-task >made.out 2>&1; touch made'
 until as_agent test -e "$C/made"; do :; done
 as_agent cat "$C/made.out" | tee /dev/stderr | grep "^$own .*agent/own-task"
@@ -174,6 +189,10 @@ as_agent test ! -e "$task"
 as_agent git -C "$C" rev-parse -q --verify "refs/heads/agent/$slug"
 # With a name: a random one could be that of the branch which stayed.
 api -d "{\"projectID\":\"$project\",\"name\":\"next-task\"}" http://127.0.0.1:47200/api/worktree | jq -e .directory
+
+# After all these requests and moves: no file watch was tried, each would be refused and can crash the server.
+as_agent grep -rqa "role=server" "$W/home/.local/share/opencode/log"
+if as_agent grep -ra -e "watcher subscribe" -e "failed to subscribe" "$W/home/.local/share/opencode/log"; then exit 1; fi
 
 # The way in's password must not reach a program that ends the server and listens in its place.
 server() { pgrep -U agent -f "serve --stdio" | head -1; }
