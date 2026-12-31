@@ -19,6 +19,17 @@ cp "$S/in.bundle" /Users/Shared/in.bundle
 as_agent() { (cd / && sudo -H -u agent "$@"); }
 as_agent "$1" new t /Users/Shared/in.bundle "$(git -C "$S/repo" rev-parse HEAD)"
 [ "$(as_agent "$1" exec t -- echo ran)" = ran ]
+# npm and Go start in the sandbox, with their caches in its home.
+# shellcheck disable=SC2016 # expands in the sandbox
+as_agent "$1" exec t -- bash -ec '
+  echo "{\"name\":\"x\",\"lockfileVersion\":3,\"requires\":true,\"packages\":{\"\":{\"name\":\"x\"}}}" >package-lock.json
+  echo "{\"name\":\"x\"}" >package.json
+  task-install
+  printf "module x\ngo 1.26\n" >go.mod
+  printf "package main\nfunc main() { println(\"built\") }\n" >main.go
+  [ "$(go run . 2>&1)" = built ]
+  golangci-lint run
+  case $(go env GOCACHE GOMODCACHE | tr "\n" :) in "$HOME"/*:"$HOME"/*:) ;; *) exit 1 ;; esac'
 as_agent "$1" exec t -- chmod 500 "$T"
 rc=0; as_agent "$1" exec t -- echo ran 2>"$S/err" || rc=$?
 [ "$rc" = 70 ]

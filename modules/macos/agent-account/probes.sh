@@ -37,6 +37,7 @@ mkdir -p "$HOME" "$TMPDIR"
 scratch=$(mktemp -d "$TMPDIR/probe.XXXXXX") || bad "does not work: write in the task directory"
 works "git init" git init -q "$scratch/r"
 for tool in bun node git vibe rg jq; do works "$tool" "$tool" --version; done
+works "go" go version
 # The control for the refused connections below.
 works "connection to the proxy" connect 127.0.0.1 "$PROXY_PORT"
 

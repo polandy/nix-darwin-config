@@ -5,6 +5,8 @@
   3. From then on every command, and every file that you read or edit, is in the new folder.
   4. When you finish, tell the user the task's name and its branch, `agent/<short-name>`: they need it to take the work out.
 - A question that changes nothing needs no worktree. A session that is in `@worktrees@/<project>/<name>` already has one. Do not make worktrees in another way, neither with `git worktree` nor with OpenCode's own tool.
+- A new worktree has the packages of the lock file in its root. For a lock file in another folder (`bun.lock`, `package-lock.json`), run `task-install` there. Never add install scripts or another way to load packages.
+- Go works with the modules in a project's `vendor` folder; others cannot be loaded here. If `go build` misses modules, say so and leave the Go checks to the user. Tests that listen on a random port (`httptest`, `127.0.0.1:0`) cannot connect here: only 47100 to 47199 are open.
 - Commit your work on the branch that is checked out in your worktree, `agent/<name>`: only commits on it are taken out. Do not switch branches.
 - Work only in your own worktree. Others belong to other tasks, and all of them share one git repository: leave their branches, and git's settings, alone.
 - Only when the user asks to remove a task: move the session to `@projects@/<project>`, then run `task-remove <name>` there. The branch stays. If it refuses because of uncommitted or untracked work, ask before you use `--force`, which deletes that work.

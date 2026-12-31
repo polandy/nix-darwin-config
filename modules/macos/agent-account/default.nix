@@ -187,13 +187,19 @@ let
     mcp_servers = [{ name = "web"; transport = "streamable-http"; url = researchUrl; }];
   });
 
+  taskInstall = pkgs.writeShellApplication {
+    name = "task-install";
+    runtimeInputs = [ pkgs.bun pkgs.nodejs_24 ];
+    runtimeEnv.PROXY_PORT = toString ports.proxy;
+    text = builtins.readFile ./task-install.sh;
+  };
+
   taskStart = pkgs.writeShellApplication {
     name = "task-start";
-    runtimeInputs = [ pkgs.coreutils pkgs.gnused pkgs.git pkgs.bun pkgs.flock ];
+    runtimeInputs = [ pkgs.coreutils pkgs.gnused pkgs.git pkgs.flock taskInstall ];
     runtimeEnv = {
       FIRST_PORT = toString ports.tasks;
       SLOTS = "4";
-      PROXY_PORT = toString ports.proxy;
     } // projectFolders;
     text = builtins.readFile ./task-start.sh;
   };
@@ -270,7 +276,7 @@ let
       (builtins.readFile ./opencode-agents.md));
   };
 
-  boxPath = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ] ++ lib.optionals cfg.opencode.enable [ pkgs.opencode taskStart (taskCommand "task-new") (taskCommand "task-remove") ])}:/usr/bin:/bin";
+  boxPath = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq pkgs.go pkgs.golangci-lint taskInstall ] ++ lib.optionals cfg.opencode.enable [ pkgs.opencode taskStart (taskCommand "task-new") (taskCommand "task-remove") ])}:/usr/bin:/bin";
 
   # Read by each bash that is not interactive, after its login files: macOS' /etc/profile puts the system's directories first.
   loginEnv = pkgs.writeText "agent-login-env" ''

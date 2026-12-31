@@ -44,7 +44,7 @@ case "$tool $*" in
   # Above 128 for a stdin that is open and silent, 1 at its end.
   opencode*) read -r -t 0.1 _; echo $? >"$F/stdin" ;;
   "nc "*" 47110") echo "Connection refused" >&2; exit 1 ;;
-  "nc "*" 47100" | bun* | "node --version" | zsh* | rg* | jq* | curl* | "vibe --version") exit 0 ;;
+  "nc "*" 47100" | bun* | npm* | "go version" | "node --version" | zsh* | rg* | jq* | curl* | "vibe --version") exit 0 ;;
   vibe*) cat >"$F/prompt" ;;
   "mv "*"/vibe-home "* | "mv "*"/base-commits "*) echo "mv: Operation not permitted" >&2; exit 1 ;;
   mv*) exec /bin/mv "$@" ;;
@@ -57,7 +57,9 @@ esac
 FAKE
   chmod +x "$T/sandbox-exec" "$T/bin/tool"
   cp "$T/bin/tool" "$T/bin/nix"
-  for tool in nc ls touch ln mv zsh task-new bun node rg jq curl vibe opencode security osascript open screencapture pbpaste launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
+  for tool in npm go nc ls touch ln mv zsh task-new bun node rg jq curl vibe opencode security osascript open screencapture pbpaste launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
+  { printf '#!/usr/bin/env -S bash -euo pipefail\nPROXY_PORT=47100\n'; cat "$here/../task-install.sh"; } >"$T/bin/task-install"
+  chmod +x "$T/bin/task-install"
   : >"$T/broken"
   echo "if shopt -q login_shell; then PATH=$T/bin:\$PATH; fi" >"$T/login-env"
   run new t "$S/in.bundle" "$base"
@@ -119,9 +121,16 @@ check "exec: home, tmp and browsers" [ "$(grep -cxE "HOME=$T/experiments/t/home|
 check "exec: nix-darwin's /etc files keep the PATH" [ "$(grep -cxE "__NIX_DARWIN_SET_ENVIRONMENT_DONE=1|BASH_ENV=$T/login-env" "$T/env-jq")" = 2 ]
 echo "jq fail 9" >"$T/broken"; run exec t -- jq fail; expect "exit code of exec" 9
 
-setup; run install t; expect "no lock file" 70 "no bun lock file" "!bun install"
+setup; run install t; expect "no lock file" 70 "no lock file" "!bun install"
 touch "$T/experiments/t/code/bun.lock"; run install t; expect "install" 0 "bun install --frozen-lockfile --ignore-scripts"
 check "install through the proxy" grep -qx HTTPS_PROXY=http://127.0.0.1:47100 "$T/env-bun"
+touch "$T/experiments/t/code/package-lock.json"; run install t; expect "install: two lock files" 0 "bun's counts" "!npm ci"
+rm "$T/experiments/t/code/bun.lock"; : >"$T/calls"; run install t; expect "install with npm" 0 "npm ci --ignore-scripts" "!bun install"
+check "npm through the proxy" grep -qx HTTPS_PROXY=http://127.0.0.1:47100 "$T/env-npm"
+echo "npm ci 5 broken" >"$T/broken"; run install t; expect "npm fails" 5 "broken"; : >"$T/broken"
+rm "$T/experiments/t/code/package-lock.json"; touch "$T/experiments/t/code/go.mod"; run install t; expect "Go modules to load" 70 "cannot be loaded in the sandbox"
+mkdir "$T/experiments/t/code/vendor"; touch "$T/experiments/t/code/vendor/modules.txt"; run install t; expect "Go modules in vendor" 0 "nothing to load"
+check "Go: no other toolchain, no downloads" [ "$(grep -cxE "GOTOOLCHAIN=local|GOPROXY=off" "$T/env-go")" = 2 ]
 
 setup; touch "$T/experiments/t/vibe-home/"{.env,trusted_folders.toml,hooks.toml}; mkdir -p "$T/experiments/t/home/.agents/skills"; run vibe t "$S/prompt"
 expect "vibe" 0 "curl .*http://127.0.0.1:47101/v1/models" "vibe -p --approval-policy auto-approve --model qwen --max-turns 150 --max-tokens 10000000 --time-limit 3600 --output-dir $T/experiments/t/results/"

@@ -31,7 +31,7 @@ sandbox() {
   # The marker keeps nix-darwin's /etc/zshenv and /etc/bashrc from replacing PATH and adding the workers' limits; BASH_ENV undoes path_helper in a login bash.
   # --norc: with a socket as stdin, bash -c reads the task's ~/.bashrc.
   # shellcheck disable=SC2016 # expands inside
-  ${launch:+"$launch"} /usr/bin/env -i HOME="$H" TMPDIR="$T/$SCRATCH" LANG=en_US.UTF-8 PATH="$BOX_PATH" __NIX_DARWIN_SET_ENVIRONMENT_DONE=1 BASH_ENV="$LOGIN_ENV" "${vars[@]}" \
+  ${launch:+"$launch"} /usr/bin/env -i HOME="$H" TMPDIR="$T/$SCRATCH" LANG=en_US.UTF-8 PATH="$BOX_PATH" __NIX_DARWIN_SET_ENVIRONMENT_DONE=1 BASH_ENV="$LOGIN_ENV" GOTOOLCHAIN=local GOPROXY=off "${vars[@]}" \
     "$SANDBOX_EXEC" -D "T=$T" -D "ABOVE=${T%/*}" -D "BASE_COMMITS=$T/$BASE_COMMITS" -D "VIBE=$T/$VIBE" -f "$PROFILE" /bin/bash --norc -c 'cd "$0" && exec "$@"' "$D" "$@"
 }
 
@@ -228,10 +228,7 @@ install)
   [ $# = 1 ] || usage
   existing "$1"
   probe
-  # shellcheck disable=SC2016 # expands inside
-  sandbox HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" -- /bin/bash --norc -c '
-    [ -f bun.lock ] || [ -f bun.lockb ] || { echo "agent-run: no bun lock file" >&2; exit 70; }
-    exec bun install --frozen-lockfile --ignore-scripts'
+  sandbox -- task-install
   ;;
 exec)
   [ $# -ge 3 ] && [ "$2" = -- ] || usage
