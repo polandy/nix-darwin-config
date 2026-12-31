@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -69,7 +70,7 @@ func run(args []string, out io.Writer, allowed *regexp.Regexp) int {
 	if flags.Parse(args[1:]) != nil {
 		return 2
 	}
-	valid := flags.NArg() == arguments
+	valid := flags.NArg() == arguments && (command != "check" || filepath.IsAbs(flags.Arg(0)))
 	flags.VisitAll(func(f *flag.Flag) {
 		switch value := f.Value.(type) {
 		case *pathFlag:
@@ -107,6 +108,9 @@ func checkCommand(flags *flag.FlagSet) action {
 	flags.Var((*pathFlag)(&o.clones), "clones", "directory with the door's bare clone of each project, <project>.git")
 	flags.Var((*pathFlag)(&o.quarantine), "quarantine", "bare repository to make for the request; must not exist, stays for the caller")
 	flags.Func("words", "file with private words, one per line; may be given more than once", func(file string) error {
+		if !filepath.IsAbs(file) {
+			return errors.New("not an absolute path")
+		}
 		o.words = append(o.words, file)
 		return nil
 	})

@@ -29,7 +29,7 @@ func TestSetupOnce(t *testing.T) {
 func TestWrongUse(t *testing.T) {
 	dir := t.TempDir()
 	fetch := func(url string) []string {
-		return []string{"fetch", "-projects", dir + "/none", "-clones", dir, "-git", "/git", "-git-url", url, "demo"}
+		return []string{"fetch", "-projects", dir + "/none", "-clones", dir, "-git", "/git", "-off", dir + "/off", "-git-url", url, "demo"}
 	}
 	check := []string{"check", "-projects", "/p", "-clones", "/c", "-quarantine", "/q", "-git", "/git", "-off", "/none/off", "/request"}
 	for want, calls := range map[int][][]string{
@@ -37,8 +37,9 @@ func TestWrongUse(t *testing.T) {
 		1: {fetch("https://example.org"), check},
 		2: {
 			{}, {"other"}, {"setup"}, {"setup", "-state", "relative"}, {"setup", "-state", dir + "/state", "more"},
-			fetch(""), fetch("http://example.org"), fetch("file:///tmp"), fetch("https://user@example.org"), fetch("https://example.org/?x"), fetch("https://example.org/"), fetch("https://example.org")[:9],
+			fetch(""), fetch("http://example.org"), fetch("file:///tmp"), fetch("https://user@example.org"), fetch("https://example.org/?x"), fetch("https://example.org/"), fetch("https://example.org")[:11],
 			append([]string{"check", "-key", "/key"}, check[1:]...), append([]string{"check", "-git-url", "https://example.org"}, check[1:]...), check[:11],
+			append(check[:11:11], "request"), append(check[:11:11], "-words", "words", "/request"),
 		},
 	} {
 		for _, args := range calls {
@@ -54,7 +55,7 @@ func TestFetch(t *testing.T) {
 	os.RemoveAll(f.clone)
 	fetch := func(want string) {
 		t.Helper()
-		_, out := command(regexp.MustCompile("^file://"), "fetch", "-projects", f.p.projects, "-clones", f.dir+"/clones", "-git", f.p.git, "-git-url", f.p.gitURL, "demo")
+		_, out := command(regexp.MustCompile("^file://"), "fetch", "-projects", f.p.projects, "-clones", f.dir+"/clones", "-git", f.p.git, "-git-url", f.p.gitURL, "-off", f.p.off, "demo")
 		if out != want+"\n" {
 			t.Errorf("got  %swant %s", out, want)
 		}
@@ -87,4 +88,6 @@ func TestFetch(t *testing.T) {
 
 	f.write("projects.json", "{}")
 	fetch("refused: project: it is not on the list")
+	f.write("door-off", "")
+	fetch("refused: off: the door is switched off")
 }

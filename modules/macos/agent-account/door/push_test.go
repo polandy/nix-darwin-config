@@ -176,6 +176,18 @@ func TestTimeIsNamed(t *testing.T) {
 		f.answer = func(http.ResponseWriter, *http.Request) { cancel() }
 		expect(t, f.push(), want)
 	})
+	t.Run("API, half an answer", func(t *testing.T) {
+		f := newPush(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.ctx = ctx
+		f.answer = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(201)
+			io.WriteString(w, grant[:50])
+			http.NewResponseController(w).Flush()
+			cancel()
+		}
+		expect(t, f.push(), want)
+	})
 }
 
 func TestPushIsRefused(t *testing.T) {

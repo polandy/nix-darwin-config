@@ -53,7 +53,7 @@ The door is to be the only way from a finished task to GitHub. It believes nobod
 | Command | Gets | Does |
 |---------|------|------|
 | `setup` | The state folder | Makes the state, once; refuses when the folder exists |
-| `fetch <project>` | The list of projects, the clones, GitHub's address for git | Brings the door's clone to GitHub's main before the checks, and makes a missing clone. No token, so the project must be public. When main cannot be fetched or was rewritten: `refused: fetch`, and the caller must not go on |
+| `fetch <project>` | The list of projects, the clones, the off file, GitHub's address for git | Brings the door's clone to GitHub's main before the checks, and makes a missing clone. No token, so the project must be public. When main cannot be fetched or was rewritten: `refused: fetch`, and the caller must not go on. A lock file that a killed git left in the clone does the same until the clone is deleted; the next `fetch` makes it anew |
 | `check <request file>` | The request, the lists, the clones, the off file, a new quarantine repository | The rules below, without network and key |
 
 Every path must be absolute and every address `https`, without user, query or slash at the end; else nothing runs and the exit code is 2. A refusal has exit code 1.
@@ -91,7 +91,7 @@ A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), th
 
 The owner's uid, the lists, the clones, git, the off file and the new repository are arguments. The repository stays for the caller, who is to push from it and to remove it. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
 
-**Checks and push stay apart.** The checks get the request, the lists, the clone of main and the off file; their command has no flag for a key and no code path to one or to a connection. The push gets the checks' result, the quarantine repository, the key and the state, never the request file. Its separate command follows with the PR; it must take the commit only from the checks' result and only with the quarantine of that same check.
+**Checks and push stay apart.** The checks get the request, the lists, the clone of main and the off file; their command has no flag for a key and no code path to one or to a connection. The push gets the checks' result, the quarantine repository, the key and the state, never the request file. Its separate command comes in a later step, together with creating the PR; it must take the commit only from the checks' result and only with the quarantine of that same check.
 
 **Push** (`door/push.go`, `door/github.go`; only tests call it yet). In this order, one push at a time (the lock is on the key file); after a refusal it can be run again:
 

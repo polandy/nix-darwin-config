@@ -111,18 +111,21 @@ func (g github) call(ctx context.Context, method, path string, status int, in, o
 	request.Header.Set("User-Agent", "agent-door")
 	request.Header.Set("X-GitHub-Api-Version", "2026-03-10")
 	response, err := client.Do(request)
-	if ctx.Err() != nil {
-		return refuse("time", tooLong)
+	fail := func(format string, args ...any) error {
+		if ctx.Err() != nil {
+			return refuse("time", tooLong)
+		}
+		return refuse("github", format, args...)
 	}
 	if err != nil {
-		return refuse("github", "it did not answer")
+		return fail("it did not answer")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != status {
-		return refuse("github", "it answered %d, not %d", response.StatusCode, status)
+		return fail("it answered %d, not %d", response.StatusCode, status)
 	}
 	if json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(out) != nil {
-		return refuse("github", "its answer cannot be read")
+		return fail("its answer cannot be read")
 	}
 	return nil
 }
