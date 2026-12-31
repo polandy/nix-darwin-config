@@ -251,7 +251,8 @@ check "plain task: new base" [ "$(cat "$T/tasks/t/ro/commit")" = "$next" ]
 ready() { setup; touch "$T/loaded"; echo hush-hush >"$T/password"; chmod 440 "$T/password"; }
 ready; run serve; expect "serve" 0 "opencode serve --stdio --hostname 127.0.0.1 --port 47110" "!hush-hush"
 check "serve: password in the environment" grep -qx OPENCODE_PASSWORD=hush-hush "$T/env-opencode"
-check "serve: read-only config, none from clones" [ "$(grep -cxE "OPENCODE_CONFIG_DIR=/nix/store/opencode|OPENCODE_CONFIG_PROJECT_DISABLE=1|OPENCODE_DISABLE_[A-Z_]+=1" "$T/env-opencode")" = 5 ]
+check "serve: read-only config, none from clones" [ "$(grep -cxE "OPENCODE_CONFIG_DIR=/nix/store/opencode|OPENCODE_CONFIG_PROJECT_DISABLE=1|OPENCODE_DISABLE_[A-Z_]+=1" "$T/env-opencode")" = 6 ]
+check "serve: no file watcher" grep -qx OPENCODE_DISABLE_FILEWATCHER=1 "$T/env-opencode"
 check "serve: in the workspace" grep -qx "PWD=$(W s)" "$T/env-opencode"
 check "serve: only the password reached one tool" [ "$(grep -l hush-hush "$T"/env-* "$T/calls" "$T/out")" = "$T/env-opencode" ]
 check "serve: stdin does not end" [ "$(cat "$T/stdin")" -gt 128 ]
