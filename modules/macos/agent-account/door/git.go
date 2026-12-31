@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -68,11 +67,9 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 // online allows the one protocol of the URL. The token goes through the environment, because everyone can read arguments.
 func (r repo) online(base, token string, args ...string) ([]byte, error) {
 	scheme, _, _ := strings.Cut(base, "://")
-	config := []string{"protocol." + scheme + ".allow", "always", "http.followRedirects", "false",
-		"http." + base + ".extraHeader", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))}
-	r.env = []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(config)/2)}
-	for i, text := range config {
-		r.env = append(r.env, fmt.Sprintf("GIT_CONFIG_%s_%d=%s", []string{"KEY", "VALUE"}[i%2], i/2, text))
+	r.env = []string{
+		"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_0=protocol." + scheme + ".allow", "GIT_CONFIG_VALUE_0=always", "GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false",
+		"GIT_CONFIG_KEY_2=http." + base + ".extraHeader", "GIT_CONFIG_VALUE_2=Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)),
 	}
 	return r.run(nil, args...)
 }

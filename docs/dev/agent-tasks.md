@@ -85,12 +85,12 @@ The owner's uid, the lists, the clones, git, the off file and the new repository
 
 **Checks and push stay apart.** The checks get the request, the lists, the clone of main and the off file; their command has no flag for a key and no code path to one or to a connection. The push gets the checks' result, the quarantine repository, the key and the state, never the request file. Its separate command is still to be written.
 
-**Push** (`door/push.go`, `door/github.go`; only tests call it yet). In this order; a refusal changes nothing that keeps a later run from going on:
+**Push** (`door/push.go`, `door/github.go`; only tests call it yet). In this order, one push at a time (the lock is on the key file); after a refusal it can be run again:
 
 1. Off file, project, task and commit once more.
 2. With the App's key, which must not be open to everyone, a token for this one repository with exactly `contents: write` and `pull_requests: write` (GitHub adds `metadata: read`). A reply with other rights or another repository is refused. So is every unexpected answer, a redirect included; none is followed.
 3. The attempt is counted, see the limits.
-4. GitHub is asked where `agent/<task>` is. It must be where the door left it, or at the commit that an interrupted push was about to set; not there if the door never pushed it. Else the branch is someone else's, or was deleted: refused.
+4. GitHub is asked where `agent/<task>` is. It must be where the door left it, or at the commit that an interrupted push was about to set; not there if the door never pushed it. Else the branch is someone else's, or was deleted: refused. Only one deleted before the door saw its first push confirmed is made again. A push that GitHub carries out only after a later run has begun is refused from then on, too: the owner has to look at it.
 5. The commit is written down, the off file looked at again, then `git push --force-with-lease` from the quarantine, with the place from step 4 as the lease. If the branch already is at the commit, only the state is brought up to date.
 
 Git gets the token through its environment, never as an argument, for the one address of GitHub and with only that address's protocol allowed. The errors of git and of the connection are dropped, because they could repeat it. Still missing: the commands for push and setup, the fetch of main before the checks, the PR itself with the refusal of a closed one, and freeing the place of a task that has none.

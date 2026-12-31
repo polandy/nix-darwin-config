@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -91,7 +92,6 @@ func TestPushTwice(t *testing.T) {
 	expect(t, f.push(), "")
 	expect(t, f.p.push(t.Context(), request{Project: "demo", Task: "kind-panda"}), "refused: branch: the commit is not a hash")
 	f.expectBranch(f.tip)
-	// The second one replaces the first commit instead of adding to it.
 	f.offer(f.commit("fix: other text", f.base))
 	expect(t, f.push(), "")
 	f.expectBranch(f.tip)
@@ -99,7 +99,6 @@ func TestPushTwice(t *testing.T) {
 
 func TestTokenRequest(t *testing.T) {
 	f := newPush(t)
-	good := f.answer
 	f.answer = func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if got, want := r.Method+" "+r.URL.Path+" "+string(body), `POST /app/installations/7/access_tokens {"permissions":{"contents":"write","pull_requests":"write"},"repositories":["demo"]}`; got != want {
@@ -109,13 +108,11 @@ func TestTokenRequest(t *testing.T) {
 		claims, _ := base64.RawURLEncoding.DecodeString(parts[1])
 		signature, _ := base64.RawURLEncoding.DecodeString(parts[2])
 		hash := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-		if err := rsa.VerifyPKCS1v15(&testKey().PublicKey, crypto.SHA256, hash[:], signature); err != nil {
-			t.Error(err)
+		if err := rsa.VerifyPKCS1v15(&testKey().PublicKey, crypto.SHA256, hash[:], signature); err != nil || string(claims) != fmt.Sprintf(`{"iat":%d,"exp":%d,"iss":"client"}`, noon.Unix()-60, noon.Unix()+480) {
+			t.Errorf("claims %s, %v", claims, err)
 		}
-		if want := fmt.Sprintf(`{"iat":%d,"exp":%d,"iss":"client"}`, noon.Unix()-60, noon.Unix()+480); string(claims) != want {
-			t.Errorf("claims %s, not %s", claims, want)
-		}
-		good(w, r)
+		w.WriteHeader(201)
+		io.WriteString(w, grant)
 	}
 	expect(t, f.push(), "")
 }
@@ -126,7 +123,7 @@ func TestTokenStaysHidden(t *testing.T) {
 	header := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + secret))
 	for name, want := range map[string]bool{f.dir + "/environment": true, f.dir + "/arguments": false, f.p.ledger.file(): false, f.p.quarantine + "/config": false} {
 		data, err := os.ReadFile(name)
-		if err != nil || bytes.Contains(data, []byte(header)) != want || bytes.Contains(data, []byte(secret)) {
+		if err != nil || bytes.Contains(data, []byte(header)) != want || bytes.Contains(data, []byte("http."+f.p.gitURL+".extraHeader")) != want || bytes.Contains(data, []byte(secret)) {
 			t.Errorf("%s: %v, or the token is there: not %v", name, err, want)
 		}
 	}
@@ -147,10 +144,8 @@ func TestTokenGoesToOneHost(t *testing.T) {
 
 func TestPushIsRefused(t *testing.T) {
 	const (
-		token  = "refused: token: GitHub gave one with other rights, or for another repository"
-		moved  = "refused: branch: on GitHub it is not where the door left it"
-		failed = "refused: github: the push failed, or its answer was lost"
-		off    = "refused: off: the door is switched off"
+		token = "refused: token: GitHub gave one with other rights, or for another repository"
+		off   = "refused: off: the door is switched off"
 	)
 	reply := func(status int, text string) func(f *pushFixture) {
 		return func(f *pushFixture) {
@@ -165,7 +160,7 @@ func TestPushIsRefused(t *testing.T) {
 		want   string
 		change func(f *pushFixture)
 	}{
-		"off":                 {off, func(f *pushFixture) { f.p.off = f.dir + "/words" }},
+		"off":                 {off, func(f *pushFixture) { f.p.off, f.p.app.key = f.dir+"/words", "" }},
 		"off before the push": {off, func(f *pushFixture) { f.onGit(`case "$*" in *ls-remote*) : > ` + f.p.off + `;; esac`) }},
 		"key for everyone":    {"refused: key: it is missing, or everyone can use it", func(f *pushFixture) { f.p.app.key = f.dir + "/words" }},
 		"more rights":         {token, reply(201, strings.Replace(grant, `"metadata":"read"`, `"workflows":"write"`, 1))},
@@ -179,9 +174,14 @@ func TestPushIsRefused(t *testing.T) {
 		"no answer": {"refused: github: it did not answer", func(f *pushFixture) {
 			f.answer = func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 		}},
+		"another push": {"refused: push: another one is running", func(f *pushFixture) {
+			key, _ := os.Open(f.p.app.key)
+			syscall.Flock(int(key.Fd()), syscall.LOCK_EX)
+			f.Cleanup(func() { key.Close() })
+		}},
 		"limit":          {"refused: limits: 0 attempts in 24 hours", func(f *pushFixture) { f.p.ledger.perDay = 0 }},
-		"foreign branch": {moved, func(f *pushFixture) { f.run(f.remote, "", "update-ref", ref, f.base) }},
-		"branch made meanwhile": {failed, func(f *pushFixture) {
+		"foreign branch": {"refused: branch: on GitHub it is not where the door left it", func(f *pushFixture) { f.run(f.remote, "", "update-ref", ref, f.base) }},
+		"branch made meanwhile": {"refused: github: the push failed, or its answer was lost", func(f *pushFixture) {
 			f.onGit(`case "$*" in *" push "*) ` + f.git + " --git-dir=" + f.remote + " update-ref " + ref + " " + f.base + ";; esac")
 		}},
 	} {

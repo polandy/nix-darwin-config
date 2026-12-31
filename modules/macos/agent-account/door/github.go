@@ -89,7 +89,7 @@ func (a app) connect(ctx context.Context, repo string, now time.Time) (github, e
 }
 
 func (g github) call(ctx context.Context, method, path string, status int, in, out any) error {
-	body, _ := json.Marshal(in) // Only maps of strings.
+	body, _ := json.Marshal(in) // Cannot fail: strings, in maps and lists.
 	request, err := http.NewRequestWithContext(ctx, method, g.api+path, bytes.NewReader(body))
 	if err != nil {
 		return refuse("github", "the request cannot be made")

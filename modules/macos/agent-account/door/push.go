@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -31,6 +33,12 @@ func (p publisher) push(ctx context.Context, req request) error {
 	if err != nil {
 		return err
 	}
+	// One push at a time, or the state could miss where the branch is. Every push has the key file, so that is the lock.
+	lock, err := os.Open(p.app.key)
+	if err != nil || syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return refuse("push", "another one is running")
+	}
+	defer lock.Close()
 	if err := p.ledger.attempt(req.Project, req.Task, p.now()); err != nil {
 		return err
 	}
@@ -41,14 +49,9 @@ func (p publisher) pushBranch(ctx context.Context, gh github, req request) error
 	git := repo{ctx: ctx, git: p.git, dir: p.quarantine}
 	key, url, ref := req.Project+"/"+req.Task, p.gitURL+"/"+gh.repo+".git", "refs/heads/agent/"+req.Task
 	out, err := git.online(p.gitURL, gh.token, "ls-remote", url, ref)
-	if err != nil {
+	there, _, _ := strings.Cut(string(out), "\t")
+	if err != nil || len(out) != 0 && string(out) != there+"\t"+ref+"\n" {
 		return refuse("github", "it cannot be asked for the branch")
-	}
-	there := ""
-	for line := range strings.Lines(string(out)) {
-		if hash, name, _ := strings.Cut(strings.TrimSpace(line), "\t"); name == ref {
-			there = hash
-		}
 	}
 	known, err := p.ledger.branch(key, nil)
 	if err != nil {
