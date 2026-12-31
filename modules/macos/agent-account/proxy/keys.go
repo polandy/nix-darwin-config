@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -85,8 +86,7 @@ func (k keys) admit(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	name, password, _ := r.BasicAuth()
-	got, want := sha256.Sum256([]byte(name+":"+password)), sha256.Sum256([]byte(user+":"+k.outside))
-	if hmac.Equal(got[:], want[:]) {
+	if name == user && subtle.ConstantTimeCompare([]byte(password), []byte(k.outside)) == 1 {
 		// Browsers do not repeat the password on every WebSocket.
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: k.session(time.Now().Add(sessionFor)), Path: "/",
 			MaxAge: int(sessionFor.Seconds()), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
