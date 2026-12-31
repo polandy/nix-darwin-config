@@ -35,7 +35,7 @@ esac'
 }
 
 run_env() { # replaces the shell, so $! is the script itself; call it in a subshell
-  exec env -i PATH="$T/bin:$PATH" F="$T" HOME="$T/home" COLIMA_HOME="$T/home/.colima" PROFILE=default INSTANCE=colima \
+  exec env -i ${HOOK:+BASH_ENV="$HOOK"} PATH="$T/bin:$PATH" F="$T" HOME="$T/home" COLIMA_HOME="$T/home/.colima" PROFILE=default INSTANCE=colima \
     COLIMA_CONFIG="$T/colima.yaml" LIMA_OVERRIDE="$T/override.yaml" MOUNTS="$T/home/dev:$T/home/.worktrees" LOG_FILE="$T/log" \
     POLL_SECONDS=0.1 MAX_MISSES=3 PROBE_SECONDS=5 START_SECONDS=5 STOP_SECONDS=5 KEEP_HOURS=168 \
     bash -euo pipefail "$@" >"$T/out" 2>&1
@@ -83,6 +83,13 @@ expect "restarts a VM that outlived its job" 0 "colima stop,$start,colima stop"
 
 setup; touch "$T/up" "$T/stop_hangs"; WHEN="stopping it" run_job TERM
 expect "a signal interrupts the stop of an old VM" 0 "colima stop,colima stop"
+
+# `misses=0` runs right after the probe's `wait`; a builtin such as `kill` there, outside $(), would hide the bug.
+setup
+# shellcheck disable=SC2016 # expands in the script
+echo 'trap '\''[[ $BASH_COMMAND != misses=0 || -z ${misses:-} ]] || x=$(kill -TERM $$)'\'' DEBUG' >"$T/hook"
+HOOK="$T/hook" run_job
+expect "a signal right after a wait does not force the stop" 0 "$start,colima stop"
 
 setup; touch "$T/start_fails"; run_job
 [ "$(grep -E '^(log-rotate|colima start)' "$T/calls" | head -1)" = "log-rotate $T/log" ] ||
