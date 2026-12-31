@@ -20,10 +20,11 @@ import (
 
 const (
 	connectTimeout = 20 * time.Second
-	helloTimeout   = 10 * time.Second
 	// Encrypted Client Hello: the name in the clear is not the one asked for.
 	extensionECH = 0xfe0d
 )
+
+var helloTimeout = 10 * time.Second
 
 type proxy struct {
 	allowed map[string]bool
@@ -86,7 +87,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.refuse(w, http.StatusForbidden, target, "resolves to an address that is not public")
 		return
 	}
-	upstream := p.connect(ctx, addrs, port)
+	upstream := connect(ctx, p.dial, addrs, port)
 	if upstream == nil {
 		p.refuse(w, http.StatusBadGateway, target, "no connection")
 		return
@@ -127,10 +128,10 @@ func (p *proxy) refuse(w http.ResponseWriter, status int, target, why string) {
 	http.Error(w, "agent-proxy: "+why, status)
 }
 
-func (p *proxy) connect(ctx context.Context, addrs []netip.Addr, port string) net.Conn {
+func connect(ctx context.Context, dial func(context.Context, netip.AddrPort) (net.Conn, error), addrs []netip.Addr, port string) net.Conn {
 	n, _ := strconv.ParseUint(port, 10, 16)
 	for _, a := range addrs {
-		if conn, err := p.dial(ctx, netip.AddrPortFrom(a.Unmap(), uint16(n))); err == nil {
+		if conn, err := dial(ctx, netip.AddrPortFrom(a.Unmap(), uint16(n))); err == nil {
 			return conn
 		}
 	}

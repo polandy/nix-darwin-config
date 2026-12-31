@@ -1,4 +1,4 @@
-# An account for a coding agent whose only ways out are a proxy and a forward to the model server. See docs/user/ammi.md.
+# An account for a coding agent whose only ways out are services of another account: a proxy, a forward to the model server and one that reads the web. See docs/user/ammi.md.
 { config, lib, pkgs, ... }:
 
 let
@@ -15,6 +15,7 @@ let
   ports = {
     proxy = 47100;
     model = 47101;
+    research = 47102;
     # The rest: servers that the agent starts itself.
     opencode = 47110;
     last = 47199;
@@ -32,6 +33,9 @@ let
   opencodeLogDir = "/var/log/agent-opencode";
   # Also the name of the pf anchor.
   wayIn = "agent-opencode-in";
+  researchUrl = "http://127.0.0.1:${toString ports.research}/mcp";
+  searchServerFile = "${hostDir}/search-server";
+  refusedNamesFile = "${hostDir}/refused-names";
   modelUrl = "http://127.0.0.1:${toString ports.model}/v1";
   nix = "/nix/var/nix/profiles/default/bin/nix";
   modelServerFile = "${hostDir}/model-server";
@@ -71,7 +75,7 @@ let
     pname = "agent-proxy";
     version = "1";
     src = ./proxy;
-    vendorHash = null;
+    vendorHash = "sha256-gcnowoXyMKEBIkGNGbtpRI9uIDTKefmFHhLKP4meqhg=";
     # The tests open ports on loopback.
     __darwinAllowLocalNetworking = true;
   };
@@ -91,7 +95,7 @@ let
 
   check = pkgs.writeShellApplication {
     name = "agent-account-check";
-    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.findutils pkgs.gnugrep ];
+    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.findutils pkgs.gnugrep pkgs.gnused ];
     runtimeEnv = {
       AGENT = name;
       AGENT_UID = toString uid;
@@ -111,6 +115,10 @@ let
         ++ lib.optional cfg.opencode.enable "127.0.0.1:${toString ports.wayIn}"
         ++ lib.optional nodeExporter.enable "127.0.0.1:${toString nodeExporter.port}");
       OPENCODE = lib.optionalString cfg.opencode.enable "127.0.0.1:${toString ports.opencode}";
+      RESEARCH = lib.optionalString cfg.research.enable researchUrl;
+      REFUSED_NAMES_FILE = refusedNamesFile;
+      SEARCH_SERVER_FILE = searchServerFile;
+      LIMIT_SECONDS = "61";
       WAY_IN = "127.0.0.1:${toString ports.wayIn}";
       WAY_IN_LOADED_FILE = lib.optionalString cfg.opencode.enable config.my.pfAllowlist.${wayIn}.loadedFile;
       PASSWORD_FILE = passwordFile;
@@ -129,7 +137,7 @@ let
     text = builtins.readFile ./check.sh;
   };
 
-  vibeConfig = (pkgs.formats.toml { }).generate "agent-vibe.toml" {
+  vibeConfig = (pkgs.formats.toml { }).generate "agent-vibe.toml" ({
     active_model = cfg.defaultModel;
     default_approval_policy = "auto-approve";
     enable_telemetry = false;
@@ -140,19 +148,27 @@ let
       api_key_env_var = "";
     }];
     models = lib.mapAttrsToList (alias: m: { inherit alias; provider = "ollama"; } // m) cfg.models;
-  };
+    # Goes out directly, which cannot work.
+    disabled_tools = [ "web_fetch" ];
+  } // lib.optionalAttrs cfg.research.enable {
+    mcp_servers = [{ name = "web"; transport = "streamable-http"; url = researchUrl; }];
+  });
 
   # Everything opencode reads as its own settings; read-only, because it is in the store.
   opencodeConfig = pkgs.linkFarm "agent-opencode-config" {
-    "opencode.json" = (pkgs.formats.json { }).generate "opencode.json" {
+    "opencode.json" = (pkgs.formats.json { }).generate "opencode.json" ({
       update = "disable";
       share = "disabled";
       # Prompts on a timer would outlive the session that made them.
       automations = false;
       websearch = false;
       model = "studio/${cfg.defaultModel}";
-      # The sandbox and pf are the wall.
-      permissions = [{ action = "*"; resource = "*"; effect = "allow"; }];
+      # The sandbox and pf are the wall. Denied is only what goes out directly, which cannot work: a tool that is always denied is not offered.
+      permissions = [
+        { action = "*"; resource = "*"; effect = "allow"; }
+        { action = "webfetch"; resource = "*"; effect = "deny"; }
+        { action = "websearch"; resource = "*"; effect = "deny"; }
+      ];
       policies = [
         { action = "provider.use"; resource = "*"; effect = "deny"; }
         { action = "provider.use"; resource = "studio"; effect = "allow"; }
@@ -176,8 +192,19 @@ let
           })
           cfg.models;
       };
-    };
-    "AGENTS.md" = ./opencode-agents.md;
+    } // lib.optionalAttrs cfg.research.enable {
+      mcp.servers.web = {
+        type = "remote";
+        url = researchUrl;
+        oauth = false;
+        protocol = "legacy";
+        # As tools of their own, not through one that runs code.
+        codemode = false;
+      };
+    });
+    "AGENTS.md" = pkgs.writeText "AGENTS.md" (builtins.replaceStrings [ "@internet@" ]
+      [ (lib.trim (if cfg.research.enable then builtins.readFile ./opencode-web.md else "- There is no internet.")) ]
+      (builtins.readFile ./opencode-agents.md));
   };
 
   agentRun = pkgs.writeShellApplication {
@@ -245,6 +272,8 @@ in
 
     opencode.enable = lib.mkEnableOption "an OpenCode server in the sandbox, reachable from the addresses in ${hostDir}/opencode-clients";
 
+    research.enable = lib.mkEnableOption "web search and pages as text for the agent, through a service outside of the sandbox";
+
     playwrightBrowsers = lib.mkOption {
       type = lib.types.nullOr lib.types.pathInStore;
       default = null;
@@ -299,6 +328,17 @@ in
 
     launchd.daemons.agent-proxy = proxyDaemon "proxy" ([ "-port" (toString ports.proxy) ] ++ cfg.allowedHosts);
     launchd.daemons.agent-model = proxyDaemon "model" ([ "-port" (toString ports.model) "-target" modelServerFile ] ++ cfg.modelPaths);
+
+    launchd.daemons.agent-research = lib.mkIf cfg.research.enable (proxyDaemon "research" [
+      "-port"
+      (toString ports.research)
+      "-refused-names"
+      refusedNamesFile
+      "-search"
+      searchServerFile
+      "-roots"
+      "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+    ]);
 
     launchd.daemons.agent-opencode = lib.mkIf cfg.opencode.enable {
       command = "${agentRun}/bin/agent-run serve";

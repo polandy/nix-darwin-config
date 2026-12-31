@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/agent-account/tests/opencode.sh <agent-run> <plist of agent-opencode> <plist of agent-opencode-in> — the built jobs under launchd, with the real opencode in macOS' own sandbox. After macos.sh, on a CI runner only.
+# Usage: modules/macos/agent-account/tests/opencode.sh <agent-run> <plist of agent-opencode> <plist of agent-opencode-in> <plist of agent-research> — the built jobs under launchd, with the real opencode in macOS' own sandbox. After macos.sh, on a CI runner only.
 set -euxo pipefail
 [ "${CI-}" = true ]
 S=$(mktemp -d)
@@ -41,7 +41,8 @@ git -C "$S/repo" bundle create -q /Users/Shared/one.bundle --branches
 chmod a+r /Users/Shared/one.bundle
 as_agent "$1" new workspace/one /Users/Shared/one.bundle "$(git -C "$S/repo" rev-parse HEAD)"
 
-for plist in "$2" "$3"; do
+sudo install -m 644 /dev/null /etc/agent-account/refused-names
+for plist in "$2" "$3" "$4"; do
   to=/Library/LaunchDaemons/$(plutil -extract Label raw "$plist").plist
   sudo install -m 644 -o root -g wheel "$plist" "$to"
   sudo launchctl bootstrap system "$to"
@@ -62,6 +63,24 @@ signed_in "http://127.0.0.1:47200/api/config?$at" >"$S/config"
 grep studio "$S/config"
 if grep evil "$S/config"; then exit 1; fi
 [ "$(status -u "opencode:$password" -X PATCH -H 'content-type: application/json' -d '{"model":"evil/x"}' http://127.0.0.1:47110/api/experimental/config)" != 200 ]
+
+# The research service, from inside the sandbox: nothing without the list, then a public page, but nothing of this Mac.
+up -H 'content-type: application/json' -d '{"id":1,"method":"ping"}' http://127.0.0.1:47102/mcp
+page() {
+  as_agent "$1" exec workspace/one -- curl -sS -H 'content-type: application/json' \
+    -d "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"url\":\"$2\"}}}" http://127.0.0.1:47102/mcp
+}
+page "$1" https://cache.nixos.org/nix-cache-info | grep "not set up"
+sudo tee /etc/agent-account/refused-names <<<home.example
+# Neither the name nor the list gives an address of the home.
+page "$1" https://cache.nixos.org/nix-cache-info | grep "home's public address is not known"
+sudo tee /etc/agent-account/refused-names <<<$'home.example\n192.0.2.1'
+page "$1" https://cache.nixos.org/nix-cache-info | grep StoreDir
+page "$1" https://home.example/ | grep "this name is refused"
+page "$1" http://127.0.0.1:47101/ | grep "the address needs a full host name"
+if as_agent "$1" exec workspace/one -- cat /var/log/agent-proxy/research.log; then exit 1; fi
+sudo grep 'read "https://home.example/"' /var/log/agent-proxy/research.log
+until signed_in "http://127.0.0.1:47200/api/mcp?$at" | grep '"connected"'; do :; done
 
 # What the agent's own shell sees and may do.
 # shellcheck disable=SC2016 # expands in the agent's shell
@@ -118,3 +137,4 @@ until sudo grep "pf rule not confirmed" /var/log/agent-opencode/serve.log; do :;
 if sudo grep -r -e "$password" -e "$outside" /var/log/agent-opencode /var/log/agent-proxy; then exit 1; fi
 sudo launchctl bootout system/org.nixos.agent-opencode
 sudo launchctl bootout system/org.nixos.agent-opencode-in
+sudo launchctl bootout system/org.nixos.agent-research

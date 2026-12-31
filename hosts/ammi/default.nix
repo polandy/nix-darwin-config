@@ -80,6 +80,7 @@
   my.agentAccount = {
     enable = true;
     opencode.enable = true;
+    research.enable = true;
     playwrightBrowsers = pkgs.callPackage ../../pkgs/playwright-browsers.nix { };
   };
 

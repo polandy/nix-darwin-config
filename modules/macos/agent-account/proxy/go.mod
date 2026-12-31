@@ -1,3 +1,5 @@
 module agent-proxy
 
-go 1.24
+go 1.26.0
+
+require golang.org/x/net v0.65.0

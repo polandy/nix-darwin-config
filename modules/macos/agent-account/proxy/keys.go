@@ -11,7 +11,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -40,12 +39,8 @@ func readKeys(outside, server string, owner uint32) (k keys, err error) {
 }
 
 func readPassword(file string, owner uint32) (string, error) {
-	info, err := os.Stat(file)
-	if err != nil {
+	if err := ownedBy(file, owner, 0o027); err != nil {
 		return "", err
-	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != owner || info.Mode().Perm()&0o027 != 0 {
-		return "", fmt.Errorf("%s must be owned by uid %d, with mode 640", file, owner)
 	}
 	content, err := os.ReadFile(file)
 	if err != nil {
