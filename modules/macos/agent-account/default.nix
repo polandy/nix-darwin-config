@@ -336,6 +336,8 @@ in
       refusedNamesFile
       "-search"
       searchServerFile
+      "-roots"
+      "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
     ]);
 
     launchd.daemons.agent-opencode = lib.mkIf cfg.opencode.enable {

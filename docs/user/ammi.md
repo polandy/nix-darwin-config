@@ -354,14 +354,14 @@ sudo chmod 644 /etc/agent-account/{refused-names,search-server}
 ```
 
 - `refused-names`: every domain that leads to this home, one per line, dynamic DNS names too. Each covers its subdomains. The public addresses of these names are refused as well, whatever name leads there, so list every name that has a public address of its own: a subdomain is not looked up by itself. Lines may also be an address or a range (`<ip>`, `<ip>/<bits>`): needed when no name has a public address, or when a name leads to a CDN and not to the home. `#` starts a comment. Missing, without a name, with a line that is neither, or writable by others than root: no page is read.
-- What that sends out: the names in `refused-names`, to Cloudflare's resolver at `1.1.1.1` over HTTPS, when a page is read and at most every 5 minutes. The home's own DNS would answer with inner addresses. If the resolver does not answer, or neither names nor list give an address, no page is read; a new public address can go unnoticed for 5 minutes.
+- What that sends out: the names in `refused-names`, to Cloudflare's resolver at `1.1.1.1` over HTTPS, when a page is read and at most every 5 minutes. The home's own DNS would answer with inner addresses. If the resolver does not answer, or neither names nor list give an address, no page is read; a new public address can go unnoticed for 5 minutes. A listed name without a public address is named in the log, once until that changes.
 - `search-server`: SearXNG by plain HTTP, as for [`model-server`](#set-up); its `settings.yml` needs `json` in `search.formats`. Without the file `search` says that it is not set up, and `read` works.
 
 **Limits**
 
 - The agent chooses a query or an address, nothing else: always `GET`, no headers, body or cookies of its own.
 - Only `http` and `https` on their standard ports, only full host names, no user name in the address, 2000 characters at most, 400 for a query.
-- Never an address that is private, loopback, link-local, CGNAT, multicast or reserved, in IPv4 or IPv6, nor one in this Mac's own networks (for IPv6 the whole /48). The service connects to exactly the address that it checked. Every redirect is checked in the same way, five at most.
+- Never an address that is private, loopback, link-local, CGNAT, multicast or reserved, in IPv4 or IPv6, nor one in this Mac's own networks (for IPv6 the whole /48). The service connects to exactly the address that it checked, and checks certificates itself against the authorities in the Nix store: macOS would fetch what a certificate names. Every redirect is checked in the same way, five at most.
 - 2 MB per page after unpacking, and as text; 25 seconds, 20 calls per minute and 3 at once, for all sessions together.
 - No page that needs a login or JavaScript, no PDF. What is not UTF-8 is read as Latin-1, whatever the page declares, so other encodings come out garbled.
 - When a page fails, the agent gets a fixed sentence; what the site sent is only in the log.

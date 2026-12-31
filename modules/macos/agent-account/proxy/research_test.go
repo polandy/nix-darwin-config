@@ -58,7 +58,7 @@ func ownedFile(t *testing.T, content string) string {
 
 func newWeb(t *testing.T, site http.HandlerFunc) *web {
 	t.Helper()
-	w := &web{t: t, log: &syncBuffer{}, addrs: map[string][]string{}, clock: time.Unix(1e9, 0)}
+	w := &web{t: t, log: &syncBuffer{}, addrs: map[string][]string{}, public: map[string][]string{"home.example": {"7.7.7.7"}}, clock: time.Unix(1e9, 0)}
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
 		w.asked = append(w.asked, r)

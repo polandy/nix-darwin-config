@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,9 +63,10 @@ type research struct {
 // home keeps the public addresses of the listed names for a while.
 type home struct {
 	sync.Mutex
-	list  refusedNames
-	addrs []netip.Addr
-	until time.Time
+	list   refusedNames
+	addrs  []netip.Addr
+	silent []string // names without an address
+	until  time.Time
 }
 
 // said is an error for the agent. All others can quote the site, so they go only to the log.
@@ -71,15 +74,29 @@ type said string
 
 func (s said) Error() string { return string(s) }
 
-func newResearch(namesFile, searchFile string, owner uint32, logger *log.Logger) *research {
+// readRoots gives a pool of its own: with the system's, macOS verifies, and may fetch what a certificate names.
+func readRoots(file string) (*x509.CertPool, error) {
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(content) {
+		return nil, fmt.Errorf("%s holds no certificate", file)
+	}
+	return roots, nil
+}
+
+func newResearch(namesFile, searchFile string, owner uint32, roots *x509.CertPool, logger *log.Logger) *research {
 	r := &research{namesFile: namesFile, searchFile: searchFile, owner: owner, log: logger, dial: dialAddr, own: net.InterfaceAddrs, now: time.Now, slots: make(chan struct{}, maxAtOnce)}
 	r.publicly = r.askPublicly
 	r.resolver = r.to(netip.MustParseAddrPort("1.1.1.1:443"))
+	r.resolver.TLSClientConfig = &tls.Config{RootCAs: roots}
 	r.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	}
 	// No proxy from the environment and no connection kept: every request dials, and every dial is checked.
-	r.transport = &http.Transport{DialContext: r.dialPublic, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 256 << 10}
+	r.transport = &http.Transport{DialContext: r.dialPublic, TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 256 << 10}
 	return r
 }
 
@@ -229,12 +246,20 @@ func (r *research) atHome(ctx context.Context, list refusedNames) ([]netip.Addr,
 		return r.home.addrs, nil
 	}
 	var all []netip.Addr
+	var silent []string
 	for _, name := range list.names {
 		addrs, err := r.publicly(ctx, name)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", errHome, name, err)
 		}
+		if len(addrs) == 0 {
+			silent = append(silent, name)
+		}
 		all = append(all, addrs...)
+	}
+	if !slices.Equal(silent, r.home.silent) {
+		r.log.Printf("listed names with no public address: %q", silent)
+		r.home.silent = silent
 	}
 	if len(all)+len(list.prefixes) == 0 {
 		return nil, errHome
@@ -243,7 +268,10 @@ func (r *research) atHome(ctx context.Context, list refusedNames) ([]netip.Addr,
 	return all, nil
 }
 
-const errHome = said("the home's public address is not known, so no page is read")
+const (
+	errHome      = said("the home's public address is not known, so no page is read")
+	errNotPublic = said("the name does not lead to a public address")
+)
 
 // askPublicly asks a public resolver by its address and over HTTPS, so nothing at home can answer in its place.
 func (r *research) askPublicly(ctx context.Context, name string) (addrs []netip.Addr, err error) {
@@ -295,10 +323,6 @@ func (r *research) dialPublic(ctx context.Context, _, address string) (net.Conn,
 	// The transport hands on no deadline.
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
-	addrs, err := r.lookup(ctx, target)
-	if err != nil || len(addrs) == 0 {
-		return nil, said("name not resolved")
-	}
 	list, err := r.refused()
 	if err != nil {
 		return nil, err
@@ -311,12 +335,17 @@ func (r *research) dialPublic(ctx context.Context, _, address string) (net.Conn,
 	if err != nil {
 		return nil, err
 	}
+	// Last, so that no other error tells an inner name from a missing one.
+	addrs, err := r.lookup(ctx, target)
+	if err != nil || len(addrs) == 0 {
+		return nil, fmt.Errorf("%w: not resolved: %v", errNotPublic, err)
+	}
 	refused := func(a netip.Addr) bool {
 		a = a.Unmap()
 		return nearOwn(a, own) || slices.Contains(home, a) || slices.ContainsFunc(slices.Concat(reserved, list.prefixes), func(p netip.Prefix) bool { return p.Contains(a) })
 	}
 	if !allPublic(addrs) || slices.ContainsFunc(addrs, refused) {
-		return nil, said("the name leads to an address that is not public")
+		return nil, fmt.Errorf("%w: %v", errNotPublic, addrs)
 	}
 	if conn := connect(ctx, r.dial, addrs, port); conn != nil {
 		return conn, nil

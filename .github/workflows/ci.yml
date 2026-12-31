@@ -186,6 +186,10 @@ jobs:
           way_in=$(plist agent-opencode-in)
           research=$(plist agent-research)
           bash modules/macos/agent-account/tests/opencode.sh "$run" "$server" "$way_in" "$research"
+      - name: Test that certificates fetch nothing
+        if: matrix.name == 'ammi'
+        # Only macOS' own verifier would; the log says how often it does.
+        run: nix shell --inputs-from . nixpkgs#go --command go -C modules/macos/agent-account/proxy test -count=1 -v -run TestCertificatesFetchNothing .
       - name: Test the agent account's browsers
         if: matrix.name == 'ammi'
         # Evaluation never fetches them; building checks the hashes.

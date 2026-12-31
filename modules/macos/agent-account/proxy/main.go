@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,8 +32,9 @@ func run(args []string, owner uint32) error {
 	ready := flags.String("ready", "", "marker of the pf job that limits the port")
 	outsideFile := flags.String("password", "", "file with the password that -server's clients need")
 	insideFile := flags.String("server-password", "", "file with the password of -server itself")
-	names := flags.String("refused-names", "", "read the web for the agent, but no name in this file; needs -search")
+	names := flags.String("refused-names", "", "read the web for the agent, but no name in this file; needs the next two")
 	search := flags.String("search", "", "file with the address of the search server")
+	rootsFile := flags.String("roots", "", "PEM file with the certificate authorities")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -48,7 +50,7 @@ func run(args []string, owner uint32) error {
 	defer out.Close()
 	logger := log.New(out, "", log.LstdFlags)
 
-	err = serve(options{*port, *target, owner, *server, *ready, *outsideFile, *insideFile, *names, *search, flags.Args()}, logger)
+	err = serve(options{*port, *target, owner, *server, *ready, *outsideFile, *insideFile, *names, *search, *rootsFile, flags.Args()}, logger)
 	logger.Print("not running: ", err)
 	return err
 }
@@ -63,6 +65,7 @@ type options struct {
 	insideFile  string
 	names       string
 	search      string
+	rootsFile   string
 	allowed     []string
 }
 
@@ -96,7 +99,10 @@ func serve(o options, logger *log.Logger) error {
 		}
 		condition = func() error { return sameTarget(o.target, o.owner, addr) }
 	case o.names != "":
-		handler = newResearch(o.names, o.search, o.owner, logger)
+		var roots *x509.CertPool
+		if roots, err = readRoots(o.rootsFile); err == nil {
+			handler = newResearch(o.names, o.search, o.owner, roots, logger)
+		}
 	default:
 		handler, err = newProxy(o.allowed, logger)
 	}
