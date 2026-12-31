@@ -85,6 +85,8 @@ jobs:
         run: bash modules/macos/agent-account/tests/egress-load.sh
       - name: Test agent-account-check
         run: bash modules/macos/agent-account/tests/check.sh
+      - name: Test agent-run
+        run: bash modules/macos/agent-account/tests/run.sh
       - name: Test colima-run and colima-prune
         run: bash modules/macos/worker-host/tests/colima.sh
       - name: Test amst's bootstrap script
@@ -164,11 +166,12 @@ jobs:
         if: matrix.name == 'ammi'
         run: |
           nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.prometheus-node-exporter.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.node-exporter-pf.plist".source'
-      - name: Build the agent account's jobs and check
+      - name: Build the agent account's jobs, check and agent-run
         if: matrix.name == 'ammi'
         run: |
           nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-egress.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-proxy.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-model.plist".source'
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-account-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+          nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
       - name: Build the Go cache jobs
         if: matrix.name == 'ammi'
         run: |

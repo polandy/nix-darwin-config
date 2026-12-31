@@ -321,7 +321,7 @@ Then it tries again up to four times, one second apart, and removes and ends as 
 
 Both run as the hidden account `_agent-proxy` (uid 552, no login), as the jobs `org.nixos.agent-proxy` and `org.nixos.agent-model`. When one is down, its way out is closed; nothing opens instead.
 
-- **Proxy**, `http://127.0.0.1:47100`: only `CONNECT`, only to the exact `<name>:<port>` in `my.agentAccount.allowedHosts`. It refuses a listed name that resolves to a private, loopback or link-local address, and a tunnel that does not start with TLS for the listed name. Programs find it through `HTTPS_PROXY`, which is not set for the account yet. Only npm's registry is listed. The Go hosts are not: their front end serves other Google services for another `Host` header, which the proxy cannot see, so listing them opens those. Go modules need a forward that sets the `Host` itself, later.
+- **Proxy**, `http://127.0.0.1:47100`: only `CONNECT`, only to the exact `<name>:<port>` in `my.agentAccount.allowedHosts`. It refuses a listed name that resolves to a private, loopback or link-local address, and a tunnel that does not start with TLS for the listed name. Programs find it through `HTTPS_PROXY`, which only [`agent-run install`](#run-a-task) sets. Only npm's registry is listed. The Go hosts are not: their front end serves other Google services for another `Host` header, which the proxy cannot see, so listing them opens those. Go modules need a forward that sets the `Host` itself, later.
 - **Forward**, `http://127.0.0.1:47101`: passes the paths in `my.agentAccount.modelPaths` to the address in `/etc/agent-account/model-server`. Other paths are refused, because Ollama's API also sends models to any registry, and so is a switch of protocols (`Upgrade`), after which the path list would no longer apply. If the file is missing, not owned by root, writable by others, or anything but one address and port of another machine, the job does not listen, logs why and tries again every 30 seconds. While it runs it checks the file every 30 seconds too, and closes when the file or the address no longer passes.
 
 **Add a host**: in `hosts/ammi/default.nix`, then `just switch`, then `agent-account-check`. The list replaces the default, so name that too. Check first that the host refuses a foreign `Host` header: `curl -i -H 'Host: <another site of its CDN>' https://<name>/`.
@@ -333,6 +333,25 @@ my.agentAccount.allowedHosts = [ "registry.npmjs.org:443" "<name>:443" ];
 Whatever the agent sends to a listed host leaves this Mac, so add only what it needs ([limits](#what-the-rules-do-not-cover)).
 
 **Logs**: `proxy.log` and `model.log` in `/var/log/agent-proxy`, readable for administrators. Refusals are logged with host and port, or with the path at the forward, never with content. Each log is kept twice at most, 5 MB each.
+
+### Run a task
+
+`agent-run`, as the account `agent`, runs each task in Apple's sandbox (`sandbox-exec`), which closes most of what pf leaves open below: files outside the task directory, names, the clipboard, launchd, the Nix daemon. Script, sandbox profile and Vibe's config are in the Nix store. Paths must be absolute, names `[a-z0-9-]+`.
+
+| Command | What |
+|---------|------|
+| `agent-run new <task> <bundle> <commit>` | `~/tasks/<task>` with a clone of the git bundle in `s`, on the branch `agent/<task>` at the commit (full hash) |
+| `agent-run install <task>` | `bun install` with the frozen lock file, without install scripts, through the proxy |
+| `agent-run exec <task> -- <command>...` | A command in the clone. Test servers need ports from 47102 to 47199: `-- env PORT=47110 bun test` |
+| `agent-run vibe [options] <task> <prompt file>` | Vibe without questions. `--model` (`qwen`, `nano`, `gemma`; default `qwen`), `--max-turns` (150), `--max-tokens` (10000000), `--time-limit` in seconds (3600). Its export and journal go to `out/<time>` in the task directory |
+| `agent-run result <task> <file>` | A git bundle of what is committed on `agent/<task>` since the commit |
+
+Before all but `new` it tries the walls from inside the sandbox and starts nothing if one is open, if a refusal is not clearly one, or if a tool or the proxy does not work. `vibe` also needs an answer from the forward. Exit code 70 is `agent-run`'s own refusal, every other one comes from the command; Vibe's: 0 finished, 1 usage or config, 2 model or runtime failed, 3 stopped at a limit.
+
+- **Never run git in the clone outside the sandbox**, not even `git status`: its config can name programs. Fetch from the bundle instead: `git fetch <file> agent/<task>`, and review it like any foreign code.
+- Vibe does not trust the clone, so it ignores the repo's `AGENTS.md` and `.vibe`; the prompt has to say to read `AGENTS.md` and to commit.
+- Models are in `my.agentAccount.models`, the default in `defaultModel`. Browser tests need `my.agentAccount.playwrightBrowsers`, a store path with the browsers of exactly the Playwright version in the lock file. Without it there is no browser. The option does not keep the path from garbage collection: `nix-store --realise <path> --add-root <link>`.
+- A task directory stays until `rm -rf ~/tasks/<task>`.
 
 ### What the rules do not cover
 
