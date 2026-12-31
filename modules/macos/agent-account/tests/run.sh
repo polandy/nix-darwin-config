@@ -109,6 +109,13 @@ check "vibe: config" [ "$(readlink "$T/tasks/t/vibe/config.toml")" = /nix/store/
 check "vibe: nothing left from earlier runs" [ "$(ls -A "$T/tasks/t/vibe")" = config.toml ]
 check "vibe: no skills from earlier runs" [ ! -e "$T/tasks/t/home/.agents" ]
 run vibe --model nano --max-turns 2 --max-tokens 3 --time-limit 4 t "$S/prompt"; expect "vibe options" 0 "--model nano --max-turns 2 --max-tokens 3 --time-limit 4"
+# Vibe leaves read-only folders behind.
+leftover() { mkdir -p "$T/tasks/t/vibe/logs/a/b"; touch "$T/tasks/t/vibe/logs/a/b/f"; ln -s "$T/away" "$T/tasks/t/vibe/link"; chmod 500 "$T/tasks/t/vibe/logs/a/b" "$T/tasks/t/vibe/logs/a"; }
+mkdir -m 500 "$T/away"; leftover; run vibe t "$S/prompt"; expect "read-only folders from an earlier run" 0 "vibe -p"
+check "read-only folders are gone" [ "$(ls -A "$T/tasks/t/vibe")" = config.toml ]
+check "no link followed" [ "$(stat -c %a "$T/away")" = 500 ]
+leftover; : >"$T/calls"; printf '#!/bin/sh\n' >"$T/bin/chmod"; chmod +x "$T/bin/chmod"; run vibe t "$S/prompt"; expect "Vibe's directory cannot be emptied" 70 "cannot be emptied" "!vibe -p"
+chmod -R u+w "$T/tasks/t/vibe"; rm "$T/bin/chmod"
 run vibe --max-turns 0 t "$S/prompt"; expect "bad limit" 70 "not a positive number"
 run vibe t "$S/none"; expect "no prompt" 70 "no readable prompt in"
 echo "vibe -p 3 limit" >"$T/broken"; run vibe t "$S/prompt"; expect "dirty exit of Vibe" 3 "limit"
