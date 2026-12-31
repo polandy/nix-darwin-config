@@ -319,6 +319,7 @@ func TestRules(t *testing.T) {
 		{"message of another type", message, func(f *fixture) { f.offer(f.commit("ci: change the text", f.base)) }},
 		{"title", `refused: title: it is not one line like "fix(scope): what it does", in plain letters, without a sign such as # or @`, func(f *fixture) { f.req["title"] = "fix: closes #1" }},
 		{"title with GH-1", "refused: title: it contains GH- before a digit", func(f *fixture) { f.req["title"] = "fix: closes gh-1" }},
+		{"title with a long scope", `refused: title: it is not one line like "fix(scope): what it does", in plain letters, without a sign such as # or @`, func(f *fixture) { f.req["title"] = "fix(" + strings.Repeat("a", 41) + "): x" }},
 		{"title with www", "refused: title: it contains www.", func(f *fixture) { f.req["title"] = "fix: see Www.example.org" }},
 		{"message with GH-1", "refused: commits: TIP has a message that contains GH- before a digit", func(f *fixture) { f.offer(f.commit("fix: closes GH-1", f.base)) }},
 		{"message with www", "refused: commits: TIP has a message that contains www.", func(f *fixture) { f.offer(f.commit("fix: see www.example.org", f.base)) }},
@@ -360,11 +361,12 @@ func TestRules(t *testing.T) {
 			}
 			f.change(entries...)
 		}},
-		{"3001 lines over two commits", "refused: size: 3001 lines are changed over all commits, more than 3000", func(f *fixture) {
+		{"3001 lines over two commits", "refused: size: more than 3000 lines are changed over all commits", func(f *fixture) {
 			f.change(entry{"100644", "new", strings.Repeat("x\n", 1500)})
 			f.tree = f.treeOf(f.agent, f.tip, entry{"100644", "new", ""}, entry{"100644", "newer", "x"})
 			f.offer(f.commit("fix: more", f.tip))
 		}},
+		{"many short lines", "refused: size: more than 3000 lines are changed over all commits", func(f *fixture) { f.change(entry{"100644", "new", strings.Repeat("\n", maxBlob)}) }},
 		{"large file", `refused: size: "new" in TIP has more than 524288 bytes`, func(f *fixture) { f.change(entry{"100644", "new", strings.Repeat("x", maxBlob+1)}) }},
 		{"NUL", `refused: size: "new" in TIP is not UTF-8 text`, func(f *fixture) { f.change(entry{"100644", "new", strings.Repeat("x\n", 9000/6) + "\x00\n"}) }},
 		{"not UTF-8", `refused: size: "new" in TIP is not UTF-8 text`, func(f *fixture) { f.change(entry{"100644", "new", "\xfc\n"}) }},
@@ -374,12 +376,16 @@ func TestRules(t *testing.T) {
 		}},
 		{"address in a line", `refused: words: an added line of "new" in TIP contains a private word`, func(f *fixture) { f.change(entry{"100644", "new", "192.0.2.7"}) }},
 		{"word with an accent", `refused: words: an added line of "new" in TIP contains a private word`, func(f *fixture) { f.change(entry{"100644", "new", "GRU\u0308NWALD"}) }},
+		{"word with an invisible character", `refused: words: an added line of "new" in TIP contains a private word`, func(f *fixture) { f.change(entry{"100644", "new", "home\u200b.exa\u00admple"}) }},
 		{"word in a path", "refused: words: a path in TIP contains a private word", func(f *fixture) { f.change(entry{"100644", "home.example/x", "x\n"}) }},
 		{"word in the title", "refused: words: the title contains a private word", func(f *fixture) { f.req["title"] = "fix: at Home.Example" }},
 		{"word in the body", "refused: words: the body contains a private word", func(f *fixture) { f.req["body"] = "\uff28ome.example" }},
 		{"word in the task", "refused: words: the task contains a private word", func(f *fixture) { f.write("words", "kind-panda") }},
 		{"word in a message", "refused: words: the message of TIP contains a private word", func(f *fixture) { f.offer(f.commit("fix: home.example", f.base)) }},
 		{"no words", "refused: words: a list of private words is empty", func(f *fixture) { f.write("words", "# none\n") }},
+		{"words with a byte order mark", "refused: words: a list of private words is not plain UTF-8", func(f *fixture) { f.write("words", "\ufeffhome.example\n") }},
+		{"words in UTF-16", "refused: words: a list of private words is not plain UTF-8", func(f *fixture) { f.write("words", "h\x00o\x00m\x00e\x00") }},
+		{"words in Latin-1", "refused: words: a list of private words is not plain UTF-8", func(f *fixture) { f.write("words", "Gr\xfcnwald\n") }},
 		{"no list of words", "refused: words: a list of private words cannot be read", func(f *fixture) { f.flags = []string{"-words", f.dir + "/none"} }},
 
 		{"body", "refused: text: the PR text contains @", func(f *fixture) { f.req["body"] = "Thanks \uff20someone" }},
@@ -454,7 +460,7 @@ func TestIsProtected(t *testing.T) {
 }
 
 func TestProtectedListIsStrict(t *testing.T) {
-	for _, text := range []string{"", "!a/b", "a/**", "{a,b}", "[id]", "/a", "a//", "../a", "a:b", "a\n!b", "existing:!a", `a\b`} {
+	for _, text := range []string{"", "!a/b", "a/**", "{a,b}", "[id]", "/a", "a//", "../a", "a:b", "a\n!b", "existing:!a", `a\b`, "guard/ # why", "a/, b/", "a,b", "a#b"} {
 		if _, err := parseProtected(text); err == nil {
 			t.Errorf("%q was accepted", text)
 		}
@@ -463,6 +469,10 @@ func TestProtectedListIsStrict(t *testing.T) {
 
 func TestCheckBody(t *testing.T) {
 	const char = "has a character that is no letter, digit or punctuation (a tab, an emoji, an arrow, or an invisible one)"
+	const (
+		footer = "contains the title of the door's own footer"
+		fence  = "has a code block that is not closed, or a fence that is not three backticks at the start of a line"
+	)
 	for text, want := range map[string]string{
 		"## What\n- [x] `a = b` \u2013 \u00dcbung, \u65e5\u672c\u8a9e (1 & 2) # no number": "",
 		strings.Repeat("a", maxBody+1): "has more than 8192 bytes",
@@ -470,7 +480,11 @@ func TestCheckBody(t *testing.T) {
 		"<b>": "contains <", "\uff1cb": char, "@a": "contains @", "![a]": "contains ![", "[a](b)": "contains ](", "[a]: b": "contains ]:",
 		"ftp://a": "contains ://", "WWW.a": "contains www.", "a#1": "contains # before a digit", "\uff03\uff11": "contains # before a digit", "gh-1": "contains GH- before a digit",
 		`a\b`: "contains a backslash", "&commat;a": "contains an HTML entity",
-		"existing Tests changed: none": "contains the title of the door's own footer",
+		"CVE-2024-1": "contains a CVE or GHSA number", "ghsa-a": "contains a CVE or GHSA number",
+		":shipit:": "contains an emoji code", ":+1:": "contains an emoji code", "at 12:30:45": "",
+		"existing Tests changed: none": footer, "Existing  tests\nchanged": footer, "Exi**sting** `tests` _changed_": footer,
+		"```sh\na\n```\nb\n```\n```": "",
+		"```\na":                     fence, "- a\n  ```\n```\nb": fence, "````\n```": fence, "~~~": fence, "```a```\nb": fence, "```\na\n```sh": fence,
 	} {
 		if got := checkBody(text); got != want {
 			t.Errorf("%.40q: got %q, want %q", text, got, want)

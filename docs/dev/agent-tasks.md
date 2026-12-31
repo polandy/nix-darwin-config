@@ -52,11 +52,11 @@ A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), th
 | `project`, `task` | The project is on the door's list; the task is a plain slug |
 | `bundle` | Version 2, exactly one ref `refs/judge/<task>` at the commit, exactly one prerequisite, which is a commit of main |
 | `pack` | `git index-pack --strict` in a new bare repository, with the door's clone of main beside it. Not `git fetch`, which does not check the objects of a bundle |
-| `title`, `commits` | 1 to 30 commits in a line from the prerequisite, each with one parent, no extra header, `agent <agent@localhost>` as author and committer, and a message of one line like `fix(scope): what it does`; the title too. Neither has `www.` or `GH-` before a digit |
+| `title`, `commits` | 1 to 30 commits in a line from the prerequisite, each with one parent, no extra header, `agent <agent@localhost>` as author and committer, and a message of one line like `fix(scope): what it does`; the title too. Neither has `www.`, `GH-` before a digit or a CVE or GHSA number |
 | `paths` | **Every** commit against its parent: plain files only, executable only where main has it so; no empty folder; paths of printable ASCII without backslash, colon or backtick, 200 characters at most; no two that differ only in case, main's included; none protected |
-| `size` | 60 files, 3000 changed lines summed over the commits, 512 KB per file, UTF-8 without NUL |
-| `words` | No private word in an added line, a path, a commit message, the task, the title or the text; compared without regard to case, width and the way an accent is written |
-| `text` | 8 KB; letters, digits and punctuation of any language, spaces and line ends. Nothing that GitHub turns into a link, an image, a mention or HTML, no backslash and no HTML entity, all compared after NFKC; not the title of the door's own footer |
+| `size` | 60 files, 3000 changed lines summed over the commits, 512 KB per file; added lines are UTF-8 without NUL |
+| `words` | No private word in an added line, a path, a commit message, the task, the title or the text; compared without regard to case, width, invisible characters and the way an accent is written |
+| `text` | 8 KB; letters, digits and punctuation of any language, spaces and line ends. Nothing that GitHub turns into a link, an image, an emoji, a mention or HTML (only a commit's hash still becomes a link), no backslash and no HTML entity, all compared after NFKC. Code blocks only between lines of three backticks, each closed, and not the title of the door's own footer, so that nothing hides or imitates it |
 
 **Result**: after `passes` one line of JSON with the same five fields, `body` with the door's footer: the counts, and the tests of main that the branch changes. The push takes commit, title and body from there and **never reads the request file again**, which its owner could have changed since.
 
@@ -69,9 +69,9 @@ A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), th
 | `existing:e2e/` | Only what main has; new files are allowed |
 | `!e2e/*.spec.ts` | Opens these files again. The last line that matches counts; nothing opens what is built in |
 
-`**`, `[…]` and `{…}` are refused, because they would not do what they look like.
+`**`, `[…]`, `{…}`, a space, a comma, or a comment behind a pattern are refused, because they would not do what they look like.
 
-**Private words**: one or more files, one word per line, `#` starts a comment. An address with a mask counts as the address before the mask. A file that is missing or holds no word refuses every request.
+**Private words**: one or more files, one word per line, `#` starts a comment. An address with a mask counts as the address before the mask. A file that is missing, holds no word or is not plain UTF-8 (a byte order mark counts) refuses every request.
 
 The owner's uid, the lists, the clones, git and the new repository are arguments. The repository stays for the caller, who is to push from it and to remove it. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
 

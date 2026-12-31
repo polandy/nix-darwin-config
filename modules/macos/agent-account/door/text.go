@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"net/netip"
 	"os"
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -16,7 +18,7 @@ const (
 )
 
 var (
-	subject = regexp.MustCompile(`^(feat|fix|docs|refactor|test|chore|perf|style)(\([a-z0-9-]+\))?: [a-z][A-Za-z0-9 ,.'/_-]{0,90}$`)
+	subject = regexp.MustCompile(`^(feat|fix|docs|refactor|test|chore|perf|style)(\([a-z0-9-]{1,40}\))?: [a-z][A-Za-z0-9 ,.'/_-]{0,90}$`)
 	// What GitHub turns into a link, an image, a mention or HTML; an entity or a backslash could hide one of them.
 	marks = []struct {
 		name  string
@@ -33,8 +35,10 @@ var (
 		{"://", regexp.MustCompile(`://`)},
 		{"a backslash", regexp.MustCompile(`\\`)},
 		{"an HTML entity", regexp.MustCompile(`&#?[A-Za-z0-9]+;`)},
-		{"the title of the door's own footer", regexp.MustCompile(`(?i)` + footerTitle)},
+		{"a CVE or GHSA number", regexp.MustCompile(`(?i)cve-\p{Nd}|ghsa-`)},
+		{"an emoji code", regexp.MustCompile(`(?i):[a-z0-9_+-]*[a-z_+-][a-z0-9_+-]*:`)},
 	}
+	fence = regexp.MustCompile("^```([A-Za-z0-9+-]*)$")
 )
 
 func findMark(text string) string {
@@ -65,15 +69,59 @@ func checkBody(text string) string {
 		case r == '\n' || r >= ' ' && r <= '~':
 		case r < unicode.MaxASCII,
 			!unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P),
-			unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+			invisible(r):
 			return "has a character that is no letter, digit or punctuation (a tab, an emoji, an arrow, or an invisible one)"
 		}
+	}
+	if strings.Contains(letters(normal), letters(footerTitle)) {
+		return "contains the title of the door's own footer"
+	}
+	if !fencesClosed(normal) {
+		return "has a code block that is not closed, or a fence that is not three backticks at the start of a line"
 	}
 	return findMark(normal)
 }
 
-// fold makes spellings of a word equal: case, width, and accents in one character or two.
-func fold(text string) string { return strings.ToLower(norm.NFKD.String(text)) }
+// letters drops what Markdown does not show, such as emphasis and line ends.
+func letters(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, text)
+}
+
+// fencesClosed: an open code block would swallow the footer. Only the plainest fence is taken, so that Markdown cannot see it differently.
+func fencesClosed(text string) bool {
+	open := false
+	for line := range strings.SplitSeq(text, "\n") {
+		if !strings.Contains(line, "```") && !strings.Contains(line, "~~~") {
+			continue
+		}
+		m := fence.FindStringSubmatch(line)
+		if m == nil || open && m[1] != "" {
+			return false
+		}
+		open = !open
+	}
+	return !open
+}
+
+// invisible characters show nothing and could split a word.
+func invisible(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+// fold makes spellings of a word equal: case, width, accents in one character or two, invisible characters.
+func fold(text string) string {
+	return strings.ToLower(strings.Map(func(r rune) rune {
+		if invisible(r) {
+			return -1
+		}
+		return r
+	}, norm.NFKD.String(text)))
+}
 
 func hasWord(text string, words []string) bool {
 	text = fold(text)
@@ -91,6 +139,9 @@ func readWords(files []string) (words []string, err error) {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			return nil, refuse("words", "a list of private words cannot be read")
+		}
+		if !utf8.Valid(data) || bytes.ContainsFunc(data, func(r rune) bool { return invisible(r) || unicode.IsControl(r) && !unicode.IsSpace(r) }) {
+			return nil, refuse("words", "a list of private words is not plain UTF-8")
 		}
 		before := len(words)
 		for line := range strings.Lines(string(data)) {

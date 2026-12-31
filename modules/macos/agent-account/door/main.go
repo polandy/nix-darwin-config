@@ -132,6 +132,9 @@ func check(ctx context.Context, o options) (request, error) {
 	if problem := checkBody(req.Body); problem != "" {
 		return request{}, refuse("text", "the PR text %s", problem)
 	}
+	if ctx.Err() != nil {
+		return request{}, clone.refuse("time", "")
+	}
 	req.Body += footer
 	return req, nil
 }

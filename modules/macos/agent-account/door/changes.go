@@ -70,32 +70,24 @@ func checkChanges(r repo, commits []commit, main mainFiles, words []string) (foo
 		return "", refuse("size", "%d files are changed, more than %d", len(files), maxFiles)
 	}
 	lines := 0
-	added := make([][]string, len(commits))
 	for i, c := range commits {
 		if err := checkSizes(r, c, all[i]); err != nil {
 			return "", err
 		}
-		var n int
-		if added[i], n, err = readDiff(r, c, all[i]); err != nil {
+		added, n, err := readDiff(r, c, all[i], maxLines-lines)
+		if err != nil {
 			return "", err
 		}
 		lines += n
-	}
-	if lines > maxLines {
-		return "", refuse("size", "%d lines are changed over all commits, more than %d", lines, maxLines)
-	}
-	for i, c := range commits {
-		for _, ch := range all[i] {
-			if hasWord(ch.path, words) {
+		for j, ch := range all[i] {
+			text := added[j].String()
+			switch {
+			case hasWord(ch.path, words):
 				return "", refuse("words", "a path in %s contains a private word", c.hash)
-			}
-		}
-		for j, text := range added[i] {
-			if strings.Contains(text, "\x00") || !utf8.ValidString(text) {
-				return "", refuse("size", "%q in %s is not UTF-8 text", all[i][j].path, c.hash)
-			}
-			if hasWord(text, words) {
-				return "", refuse("words", "an added line of %q in %s contains a private word", all[i][j].path, c.hash)
+			case strings.Contains(text, "\x00") || !utf8.ValidString(text):
+				return "", refuse("size", "%q in %s is not UTF-8 text", ch.path, c.hash)
+			case hasWord(text, words):
+				return "", refuse("words", "an added line of %q in %s contains a private word", ch.path, c.hash)
 			}
 		}
 	}
@@ -165,16 +157,16 @@ func checkSizes(r repo, c commit, list []change) error {
 	return nil
 }
 
-// readDiff returns the added lines of each entry in list, and the number of lines added or removed.
-func readDiff(r repo, c commit, list []change) (added []string, lines int, err error) {
-	bad := func() ([]string, int, error) {
+// readDiff returns the added lines of each entry in list, and the number of lines added or removed; more than most are refused unread.
+func readDiff(r repo, c commit, list []change, most int) (added []strings.Builder, lines int, err error) {
+	bad := func() ([]strings.Builder, int, error) {
 		return nil, 0, r.refuse("size", "the lines of %s cannot be compared", c.hash)
 	}
 	out, err := r.run(nil, "diff-tree", "-r", "-p", "-U0", "--text", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", c.parent, c.hash)
 	if err != nil {
 		return bad()
 	}
-	added = make([]string, len(list))
+	added = make([]strings.Builder, len(list))
 	// Hunks are read by their counts: a line of a file can look like a header.
 	at, minus, plus := -1, 0, 0
 	next := func() {
@@ -187,7 +179,7 @@ func readDiff(r repo, c commit, list []change) (added []string, lines int, err e
 			minus--
 		case minus == 0 && plus > 0 && strings.HasPrefix(line, "+"):
 			plus--
-			added[at] += line[1:] + "\n"
+			added[at].WriteString(line[1:] + "\n")
 		case strings.HasPrefix(line, `\`):
 		case minus > 0 || plus > 0:
 			return bad()
@@ -199,7 +191,9 @@ func readDiff(r repo, c commit, list []change) (added []string, lines int, err e
 				return bad()
 			}
 			minus, plus = count(m[1]), count(m[2])
-			lines += minus + plus
+			if lines += minus + plus; lines > most {
+				return nil, 0, refuse("size", "more than %d lines are changed over all commits", maxLines)
+			}
 		}
 	}
 	if next(); at != len(list) || minus > 0 || plus > 0 {

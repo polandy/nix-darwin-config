@@ -44,7 +44,7 @@ func parseProtected(text string) (list []pattern, err error) {
 		p.root = strings.Contains(line, "/")
 		p.glob = strings.TrimSuffix(line, "/")
 		_, bad := path.Match(p.glob, "")
-		if bad != nil || !plainPath.MatchString(p.glob) || strings.ContainsAny(p.glob, "![]{}") ||
+		if bad != nil || !plainPath.MatchString(p.glob) || strings.ContainsAny(p.glob, " ,#![]{}") ||
 			strings.Contains(p.glob, "**") || path.Clean("/"+p.glob) != "/"+p.glob || p.open && !p.root {
 			return nil, errPattern
 		}
