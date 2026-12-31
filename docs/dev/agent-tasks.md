@@ -40,21 +40,39 @@ The plugin `task-env.js`, in the server's config directory, puts them into the e
 
 ## The door's checks
 
-**Not switched on**: no job, no account and no network yet; CI only builds `modules/macos/agent-account/door/` (`my.agentAccount.doorPackage`) and runs its tests. It is also not complete: it knows the first five rules and then refuses every request, so that nothing can take it for the whole check.
+**Not switched on**: no job, no account and no network yet; CI only builds `modules/macos/agent-account/door/` (`my.agentAccount.doorPackage`) and runs its tests.
 
-The door is to be the only way from a finished task to GitHub. It believes nobody: `agent-door` takes one request file and prints `passes` or `refused: <rule>: <reason>`. A reason names a commit at most and repeats no text of the request. An error of git, a list that cannot be read or a request that takes too long is a refusal as well.
+The door is to be the only way from a finished task to GitHub. It believes nobody: `agent-door` takes one request file and prints `refused: <rule>: <reason>`, or `passes` and its result. A reason names a commit or a path at most, the path in escaped ASCII, and repeats no other text of the request; for a private word it says where, not which. An error of git, a list that cannot be read or a request that takes too long is a refusal as well.
 
 A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), then a git bundle. In this order:
 
 | Rule | Passes |
 |------|--------|
-| `file` | A regular file, no link, of the expected owner; 5 MB at most, its first line 32 KB; no unknown fields |
+| `file` | A regular file, no link, of the expected owner; 5 MB at most, its first line 32 KB with exactly the five fields, each once, in this spelling |
 | `project`, `task` | The project is on the door's list; the task is a plain slug |
 | `bundle` | Version 2, exactly one ref `refs/judge/<task>` at the commit, exactly one prerequisite, which is a commit of main |
 | `pack` | `git index-pack --strict` in a new bare repository, with the door's clone of main beside it. Not `git fetch`, which does not check the objects of a bundle |
-| `title`, `commits` | 1 to 30 commits in a line from the prerequisite, each with one parent, no extra header, `agent <agent@localhost>` as author and committer, and a message of one line like `fix(scope): what it does`; the title too |
-| `paths` | Nothing yet. To come: paths, size, private words, the PR's text |
+| `title`, `commits` | 1 to 30 commits in a line from the prerequisite, each with one parent, no extra header, `agent <agent@localhost>` as author and committer, and a message of one line like `fix(scope): what it does`; the title too. Neither has `www.` or `GH-` before a digit |
+| `paths` | **Every** commit against its parent: plain files only, executable only where main has it so; no empty folder; paths of printable ASCII without backslash, colon or backtick, 200 characters at most; no two that differ only in case, main's included; none protected |
+| `size` | 60 files, 3000 changed lines summed over the commits, 512 KB per file, UTF-8 without NUL |
+| `words` | No private word in an added line, a path, a commit message, the task, the title or the text; compared without regard to case, width and the way an accent is written |
+| `text` | 8 KB; letters, digits and punctuation of any language, spaces and line ends. Nothing that GitHub turns into a link, an image, a mention or HTML, no backslash and no HTML entity, all compared after NFKC; not the title of the door's own footer |
 
-The owner's uid, the list, the clones, git and the new repository are arguments. The repository stays for the caller, who is to push from it and to remove it. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
+**Result**: after `passes` one line of JSON with the same five fields, `body` with the door's footer: the counts, and the tests of main that the branch changes. The push takes commit, title and body from there and **never reads the request file again**, which its owner could have changed since.
 
-**Tests**: `door/door_test.go` (each rule with a real bundle that breaks only that one), `tests/task.sh` (`task-start` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).
+**Protected paths.** Built in, for every project, in any folder: names that start with a dot, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `package.json`, lock files, `composer.*`, `Dockerfile*`, `docker-compose*`, `*.sh`. Each project adds its own in `.github/agent-protected`, read from the door's clone of main; missing, without a pattern or with a line that is not understood: every request is refused. One pattern per line, `#` starts a comment line, case does not count:
+
+| Line | Protects |
+|------|----------|
+| `*.config.*` | Without a slash: a file or folder of that name anywhere |
+| `scripts/`, `src/ci-*` | With a slash: from the root, and all below. `*` stays within one folder |
+| `existing:e2e/` | Only what main has; new files are allowed |
+| `!e2e/*.spec.ts` | Opens these files again. The last line that matches counts; nothing opens what is built in |
+
+`**`, `[…]` and `{…}` are refused, because they would not do what they look like.
+
+**Private words**: one or more files, one word per line, `#` starts a comment. An address with a mask counts as the address before the mask. A file that is missing or holds no word refuses every request.
+
+The owner's uid, the lists, the clones, git and the new repository are arguments. The repository stays for the caller, who is to push from it and to remove it. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
+
+**Tests**: `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).

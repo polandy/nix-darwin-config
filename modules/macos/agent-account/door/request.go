@@ -55,15 +55,37 @@ func parseRequest(data []byte) (req request, bundle []byte, err error) {
 	if !found || len(line) > maxLine {
 		return req, nil, refuse("file", "its first line has more than %d bytes or no end", maxLine)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(line))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&req) != nil {
-		return req, nil, refuse("file", "its first line is not the expected JSON")
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return req, nil, refuse("file", "its first line holds more than one JSON object")
+	if !req.parse(line) {
+		return req, nil, refuse("file", "its first line is not one JSON object with exactly the expected fields, each once and a string")
 	}
 	return req, bundle, nil
+}
+
+// parse is strict where encoding/json is not: it takes a key in another case, and the last of two.
+func (req *request) parse(line []byte) bool {
+	fields := map[string]*string{
+		"project": &req.Project, "task": &req.Task, "commit": &req.Commit, "title": &req.Title, "body": &req.Body,
+	}
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return false
+	}
+	for decoder.More() {
+		key, _ := decoder.Token()
+		name, _ := key.(string)
+		value, err := decoder.Token()
+		text, isString := value.(string)
+		if fields[name] == nil || err != nil || !isString {
+			return false
+		}
+		*fields[name] = text
+		delete(fields, name)
+	}
+	if _, err := decoder.Token(); err != nil || len(fields) != 0 {
+		return false
+	}
+	_, err := decoder.Token()
+	return err == io.EOF
 }
 
 func checkProject(list string, req request) error {
