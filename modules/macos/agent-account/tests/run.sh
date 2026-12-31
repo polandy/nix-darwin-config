@@ -50,7 +50,7 @@ esac
 FAKE
   chmod +x "$T/sandbox-exec" "$T/bin/tool"
   cp "$T/bin/tool" "$T/bin/nix"
-  for tool in nc ls touch ln mv bun node rg jq curl vibe security osascript launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
+  for tool in nc ls touch ln mv bun node rg jq curl vibe security osascript open screencapture pbpaste launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
   : >"$T/broken"
   run new t "$S/in.bundle" "$base"
   : >"$T/calls"
@@ -156,6 +156,13 @@ for path in "$T/tasks/t/r" "$T/tasks/r" "$T/into/r" "$T/tasks/t/out/r" "$T/viata
   run result t "$path"; expect "result inside the tasks: ${path#"$T/"}" 70 "is inside $T/tasks"
   check "nothing written: ${path#"$T/"}" [ ! -e "$path" ]
 done
+# $(...) drops a newline at the end of a name or link target, which would lose the way.
+mkdir "$T/w"$'\n'; ln -s "$T/tasks/t/out" "$T/w"$'\n/in'; ln -s in "$T/w"$'\n/rel'; ln -s "$T/tasks/t/out" "$T/b"$'\n'; ln -s $'b\n' "$T/lb"
+for path in "$T/w"$'\n/rel/r' "$T/lb/r"; do
+  run result t "$path"; expect "newline in the way: ${path#"$T/"}" 70 "agent-run: "
+  check "nothing written: ${path#"$T/"}" [ ! -e "$T/away/r" ]
+  rm -f "$T/away/r"
+done
 # A file of the account, and a link to it that appears while the probes run.
 echo keep >"$T/victim"; rm "$T/bin/jq"; printf '#!/bin/sh\nln -s "%s" "%s"\n' "$T/victim" "$T/late" >"$T/jq"; chmod +x "$T/jq"
 sed -i "s|^ln |$(command -v ln) |" "$T/jq"; mv "$T/jq" "$T/bin/jq"
@@ -192,6 +199,7 @@ one "file mode is no proof" "ls /Users/andy 1 Permission denied" "read another h
 one "keychain open" "security list 0" "OPEN: keychain"
 one "probe not installed" "sudo -n 127 not found" "sudo: failed, but not refused: not found"
 one "sudo ran" "sudo -n 1 sudo: a password is required" "sudo: failed, but not refused"
+one "clipboard open" "pbpaste * 0" "OPEN: clipboard"
 one "launchctl open" "launchctl list 0" "OPEN: launchctl"
 one "launchctl usage error" "launchctl list 1 Usage: launchctl" "launchctl: failed, but not as the sandbox makes it fail: Usage"
 one "keychain error" "security list 1 some other error" "keychain: failed, but not as the sandbox makes it fail"
