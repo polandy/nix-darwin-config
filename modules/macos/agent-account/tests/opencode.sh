@@ -11,7 +11,8 @@ up() { curl -fsS -o /dev/null --retry 90 --retry-connrefused --retry-all-errors 
 password=$(openssl rand -hex 16)
 outside=$(openssl rand -hex 16)
 signed_in() { curl -sS -u "opencode:$outside" "$@"; }
-way_in_up() { up -u "opencode:$outside" http://127.0.0.1:47200/; }
+# Not /: that answers while the API still says 503 "service_starting".
+way_in_up() { up -u "opencode:$outside" http://127.0.0.1:47200/api/session; }
 
 sudo dseditgroup -o create agent
 sudo sysadminctl -addUser _agent-proxy
@@ -188,6 +189,10 @@ as_agent test ! -e "$task"
 as_agent git -C "$C" rev-parse -q --verify "refs/heads/agent/$slug"
 # With a name: a random one could be that of the branch which stayed.
 api -d "{\"projectID\":\"$project\",\"name\":\"next-task\"}" http://127.0.0.1:47200/api/worktree | jq -e .directory
+
+# After all these requests and moves: no file watch was tried, each would be refused and can crash the server.
+as_agent grep -rqa "role=server" "$W/home/.local/share/opencode/log"
+if as_agent grep -ra -e "watcher subscribe" -e "failed to subscribe" "$W/home/.local/share/opencode/log"; then exit 1; fi
 
 # The way in's password must not reach a program that ends the server and listens in its place.
 server() { pgrep -U agent -f "serve --stdio" | head -1; }

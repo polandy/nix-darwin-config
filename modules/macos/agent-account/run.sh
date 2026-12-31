@@ -179,8 +179,9 @@ serve)
   sandbox -- rm -rf "$T/home/.agents" || die "$T/home/.agents cannot be removed"
   # The password goes through a pipe, never in arguments. With --stdio opencode hides it from its tools, and ends with stdin: a pipe that this process holds open itself.
   # shellcheck disable=SC2016 # expands inside
+  # The sandbox refuses the file watcher, and a refused watch can crash the server (docs/dev/agent-opencode.md).
   launch="exec" sandbox OPENCODE_CONFIG_DIR="$OPENCODE_CONFIG" OPENCODE_CONFIG_PROJECT_DISABLE=1 \
-    OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_CLAUDE_CODE=1 -- /bin/bash --norc -ec '
+    OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_FILEWATCHER=1 -- /bin/bash --norc -ec '
     IFS= read -r OPENCODE_PASSWORD
     export OPENCODE_PASSWORD
     pipe=$TMPDIR/stdin.$$
