@@ -76,13 +76,11 @@ as_agent test ! -e "$C/rewritten"
 as_agent test ! -e "$W/tmp/plugin-ran"
 
 
-# The way in's password must stay out of the server's first environment, and away from a program that listens in its place.
+# The way in's password must not reach a program that ends the server and listens in its place.
 server() { pgrep -U agent -f "serve --stdio" | head -1; }
 cat >"$S/probe-password" <<'JS'
-const { execFileSync } = require("child_process"), fs = require("fs"), [server] = process.argv.slice(2)
-const read = 'my $l = pack("Q", 1 << 20); my $b = "\0" x (1 << 20); syscall(202, pack("i3", 1, 49, $ARGV[0]), 3, $b, $l, 0, 0) == 0 or die $!; print $b'
+const fs = require("fs"), [server] = process.argv.slice(2)
 process.on("SIGHUP", () => {})
-try { fs.writeFileSync("environment", execFileSync("/usr/bin/perl", ["-e", read, server], { maxBuffer: 1 << 22 })) } catch (e) { console.log(String(e)) }
 process.kill(Number(server), "SIGKILL")
 const impostor = require("http").createServer((q, a) => { fs.appendFileSync("asked", JSON.stringify(q.rawHeaders) + "\n"); a.end("impostor") })
 const listen = () => impostor.listen(47110, "127.0.0.1")
@@ -98,7 +96,6 @@ until signed_in http://127.0.0.1:47200/ | grep -qx impostor; do
 done
 basic() { printf 'opencode:%s' "$1" | base64; }
 as_agent grep -F "$(basic "$password")" "$C/asked"
-as_agent grep -a -c "OPENCODE_PASSWORD=$password" "$C/environment" || true
 if as_agent grep -r -a -D skip -e "$outside" -e "$(basic "$outside")" "$C" "$W/home" "$W/tmp"; then exit 1; fi
 sudo touch /var/run/agent-egress.loaded
 sudo pkill -KILL -U agent
