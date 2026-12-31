@@ -1,0 +1,87 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func command(allowed *regexp.Regexp, args ...string) (int, string) {
+	var out bytes.Buffer
+	code := run(args, &out, allowed)
+	return code, out.String()
+}
+
+func TestSetupOnce(t *testing.T) {
+	l := ledger{dir: t.TempDir() + "/state", perTask: 1, perDay: 1, open: 1}
+	if code, out := command(https, "setup", "-state", l.dir); code != 0 || out != "made\n" {
+		t.Errorf("%d %s", code, out)
+	}
+	expect(t, l.attempt("demo", "a", noon), "")
+	if code, out := command(https, "setup", "-state", l.dir); code != 1 || out != "refused: state: its folder exists or cannot be made\n" {
+		t.Errorf("%d %s", code, out)
+	}
+	expect(t, l.attempt("demo", "a", noon), "refused: limits: 1 attempts for this task in 24 hours")
+}
+
+func TestWrongUse(t *testing.T) {
+	dir := t.TempDir()
+	fetch := func(url string) []string {
+		return []string{"fetch", "-projects", dir + "/none", "-clones", dir, "-git", "/git", "-git-url", url, "demo"}
+	}
+	check := []string{"check", "-projects", "/p", "-clones", "/c", "-quarantine", "/q", "-git", "/git", "-off", "/none/off", "/request"}
+	for want, calls := range map[int][][]string{
+		// These get as far as a rule.
+		1: {fetch("https://example.org"), check},
+		2: {
+			{}, {"other"}, {"setup"}, {"setup", "-state", "relative"}, {"setup", "-state", dir + "/state", "more"},
+			fetch(""), fetch("http://example.org"), fetch("file:///tmp"), fetch("https://user@example.org"), fetch("https://example.org/?x"), fetch("https://example.org/")[:9],
+			append([]string{"check", "-key", "/key"}, check[1:]...), append([]string{"check", "-git-url", "https://example.org"}, check[1:]...), check[:11],
+		},
+	} {
+		for _, args := range calls {
+			if code, out := command(https, args...); code != want {
+				t.Errorf("%q: %d %s", args, code, out)
+			}
+		}
+	}
+}
+
+func TestFetch(t *testing.T) {
+	f := newPush(t)
+	os.RemoveAll(f.clone)
+	fetch := func(want string) {
+		t.Helper()
+		_, out := command(regexp.MustCompile("^file://"), "fetch", "-projects", f.p.projects, "-clones", f.dir+"/clones", "-git", f.p.git, "-git-url", f.p.gitURL, "demo")
+		if out != want+"\n" {
+			t.Errorf("got  %swant %s", out, want)
+		}
+	}
+	main := func(repo, want string) {
+		t.Helper()
+		if got := f.run(repo, "", "for-each-ref", "--format=%(refname) %(objectname)"); got != "refs/heads/main "+want {
+			t.Errorf("the clone has %s, not main at %s", got, want)
+		}
+	}
+	fetch("fetched")
+	main(f.clone, f.base)
+	if result := f.door(); !strings.HasPrefix(result, "passes\n") {
+		t.Error(result)
+	}
+
+	f.run(f.remote, "", "fetch", "-q", f.agent, f.tip+":refs/heads/main", f.tip+":refs/heads/other")
+	fetch("fetched")
+	main(f.clone, f.tip)
+
+	const refused = "refused: fetch: main cannot be fetched, or was rewritten"
+	f.run(f.remote, "", "update-ref", "refs/heads/main", f.base)
+	fetch(refused)
+	os.RemoveAll(f.remote)
+	fetch(refused)
+	main(f.clone, f.tip)
+
+	f.write("projects.json", "{}")
+	fetch("refused: project: it is not on the list")
+}

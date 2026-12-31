@@ -89,17 +89,21 @@ func (req *request) parse(line []byte) bool {
 }
 
 // checkProject returns the project's owner/name on GitHub.
-func checkProject(list string, req request) (string, error) {
+func checkProject(list, project string) (string, error) {
 	data, err := os.ReadFile(list)
 	projects := map[string]string{}
 	if err != nil || json.Unmarshal(data, &projects) != nil {
 		return "", refuse("project", "the list of projects cannot be read")
 	}
-	if projects[req.Project] == "" {
+	if projects[project] == "" {
 		return "", refuse("project", "it is not on the list")
 	}
-	if !taskName.MatchString(req.Task) {
-		return "", refuse("task", "its name must match %s", taskName)
+	return projects[project], nil
+}
+
+func checkTask(task string) error {
+	if !taskName.MatchString(task) {
+		return refuse("task", "its name must match %s", taskName)
 	}
-	return projects[req.Project], nil
+	return nil
 }

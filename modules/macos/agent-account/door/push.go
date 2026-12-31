@@ -21,25 +21,31 @@ func (p publisher) push(ctx context.Context, req request) error {
 	if err := checkOff(p.off); err != nil {
 		return err
 	}
-	name, err := checkProject(p.projects, req)
+	name, err := checkProject(p.projects, req.Project)
 	if err != nil {
+		return err
+	}
+	if err := checkTask(req.Task); err != nil {
 		return err
 	}
 	// An empty one would delete the branch.
 	if !commitHash.MatchString(req.Commit) {
 		return refuse("branch", "the commit is not a hash")
 	}
-	gh, err := p.app.connect(ctx, name, p.now())
-	if err != nil {
-		return err
-	}
 	// One push at a time, or the state could miss where the branch is. Every push has the key file, so that is the lock.
 	lock, err := os.Open(p.app.key)
-	if err != nil || syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return refuse("push", "another one is running")
+	if err != nil {
+		return refuse("key", "it cannot be opened")
 	}
 	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return refuse("push", "another one is running")
+	}
 	if err := p.ledger.attempt(req.Project, req.Task, p.now()); err != nil {
+		return err
+	}
+	gh, err := p.app.connect(ctx, name, p.now())
+	if err != nil {
 		return err
 	}
 	return p.pushBranch(ctx, gh, req)
@@ -51,7 +57,7 @@ func (p publisher) pushBranch(ctx context.Context, gh github, req request) error
 	out, err := git.online(p.gitURL, gh.token, "ls-remote", url, ref)
 	there, _, _ := strings.Cut(string(out), "\t")
 	if err != nil || len(out) != 0 && string(out) != there+"\t"+ref+"\n" {
-		return refuse("github", "it cannot be asked for the branch")
+		return git.refuse("github", "it cannot be asked for the branch")
 	}
 	known, err := p.ledger.branch(key, nil)
 	if err != nil {
@@ -70,7 +76,7 @@ func (p publisher) pushBranch(ctx context.Context, gh github, req request) error
 		}
 		// An empty lease means that the branch must not exist.
 		if _, err := git.online(p.gitURL, gh.token, "push", "--quiet", "--force-with-lease="+ref+":"+there, url, req.Commit+":"+ref); err != nil {
-			return refuse("github", "the push failed, or its answer was lost")
+			return git.refuse("github", "the push failed, or its answer was lost")
 		}
 	}
 	_, err = p.ledger.branch(key, &branch{Last: req.Commit})

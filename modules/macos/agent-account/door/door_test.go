@@ -172,12 +172,12 @@ func (f *fixture) door() string {
 		f.write("request", string(f.file))
 	}
 	args := append([]string{
-		"-owner", fmt.Sprint(os.Getuid()), "-projects", f.dir + "/projects.json", "-clones", f.dir + "/clones",
+		"check", "-owner", fmt.Sprint(os.Getuid()), "-projects", f.dir + "/projects.json", "-clones", f.dir + "/clones",
 		"-quarantine", f.dir + "/quarantine", "-git", f.git, "-off", f.dir + "/door-off",
 		"-words", f.dir + "/words", "-words", f.dir + "/more-words",
 	}, f.flags...)
 	var out bytes.Buffer
-	if code := run(append(args, path), &out); (code == 0) != strings.HasPrefix(out.String(), "passes\n") || code > 1 {
+	if code := run(append(args, path), &out, https); (code == 0) != strings.HasPrefix(out.String(), "passes\n") || code > 1 {
 		f.Errorf("exit code %d", code)
 	}
 	return strings.ReplaceAll(strings.TrimSuffix(out.String(), "\n"), f.tip, "TIP")
@@ -318,7 +318,7 @@ func TestRules(t *testing.T) {
 				f.Fatal(err)
 			}
 		}},
-		{"time", "refused: time: the checks took too long", func(f *fixture) { f.flags = []string{"-timeout", "1ns"} }},
+		{"time", "refused: time: it took too long", func(f *fixture) { f.flags = []string{"-timeout", "1ns"} }},
 
 		{"31 commits", "refused: commits: there are more than 30, or they do not start at the bundle's prerequisite", func(f *fixture) { f.offer(f.chain(31)) }},
 		{"no commits", "refused: commits: there are none", func(f *fixture) {
@@ -615,7 +615,7 @@ func TestGitOutputIsLimited(t *testing.T) {
 func TestArguments(t *testing.T) {
 	for _, args := range [][]string{{}, {"-git", "git", "-clones", "/c", "-quarantine", "/q", "-off", "/o", "request"}, {"-git", "/g", "-clones", "/c", "-quarantine", "/q", "request"}, {"-unknown", "request"}} {
 		var out bytes.Buffer
-		if code := run(args, &out); code != 2 || out.Len() != 0 {
+		if code := run(args, &out, https); code != 2 || out.Len() != 0 {
 			t.Errorf("%q: exit code %d, output %q", args, code, &out)
 		}
 	}
