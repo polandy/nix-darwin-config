@@ -25,6 +25,8 @@ stop_vm() {
 on_signal() {
   trap '' TERM INT
   log "stopping"
+  # A signal that arrived just after a `wait` makes the next one return at once; this one takes that.
+  : & wait "$!" || true
   [ -z "$child" ] || kill "$child" 2>/dev/null || true
   stop_vm
   log "stopped"
