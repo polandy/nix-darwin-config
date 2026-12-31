@@ -381,6 +381,14 @@ func TestRules(t *testing.T) {
 		{"word in the title", "refused: words: the title contains a private word", func(f *fixture) { f.req["title"] = "fix: at Home.Example" }},
 		{"word in the body", "refused: words: the body contains a private word", func(f *fixture) { f.req["body"] = "\uff28ome.example" }},
 		{"word split by Markdown", "refused: words: the body contains a private word", func(f *fixture) { f.req["body"] = "home.**example**" }},
+		{"word with an underscore split", "refused: words: the body contains a private word", func(f *fixture) {
+			f.write("words", "home_lab")
+			f.req["body"] = "home_**lab**"
+		}},
+		{"word with an underscore", "refused: words: the body contains a private word", func(f *fixture) {
+			f.write("words", "home_lab")
+			f.req["body"] = "home_lab"
+		}},
 		{"word in the task", "refused: words: the task contains a private word", func(f *fixture) { f.write("words", "kind-panda") }},
 		{"word in a message", "refused: words: the message of TIP contains a private word", func(f *fixture) { f.offer(f.commit("fix: home.example", f.base)) }},
 		{"no words", "refused: words: a list of private words is empty", func(f *fixture) { f.write("words", "# none\n") }},
@@ -503,7 +511,7 @@ func TestCheckBody(t *testing.T) {
 	const char = "has a character that is no letter, digit or punctuation (a tab, an emoji, an arrow, or an invisible one)"
 	const (
 		footer = "contains the title of the door's own footer"
-		fence  = "has a code block that is not closed, or a fence that is not three backticks at the start of a line"
+		fence  = "has a code block that is not closed, or a fence that is not three backticks at the start of a line, with a common language or none"
 	)
 	for text, want := range map[string]string{
 		"## What\n- [x] `a = b` \u2013 \u00dcbung, \u65e5\u672c\u8a9e (1 & 2) # no number": "",
@@ -514,10 +522,10 @@ func TestCheckBody(t *testing.T) {
 		`a\b`: "contains a backslash", "&commat;a": "contains an HTML entity",
 		"CVE-2024-1": "contains a CVE or GHSA number", "ghsa-a": "contains a CVE or GHSA number",
 		":shipit:": "contains an emoji code", ":+1:": "contains an emoji code", ":100:": "contains an emoji code", "a:1234:": "contains an emoji code", "10 \u00b5s": "",
-		"\u0415xisting": "contains a word of two alphabets", "ch\u03b1nged": "contains a word of two alphabets", "\u041f\u0440\u0438\u0432\u0435\u0442 all": "", "at 12:30:45": "",
+		"\u0415xisting": "contains a word of two alphabets", "ch\u03b1nged": "contains a word of two alphabets", "\u0395xisting": "contains a word of two alphabets", "ch*\u0430*nged": "contains a word of two alphabets", "te\u057dts": "contains a word of two alphabets", "GitHub\u306e": "", "\u041f\u0440\u0438\u0432\u0435\u0442 all": "", "at 12:30:45": "",
 		"existing Tests changed: none": footer, "Existing  tests\nchanged": footer, "Exi**sting** `tests` _changed_": footer,
 		"```sh\na\n```\nb\n```\n```": "",
-		"```\na":                     fence, "- a\n  ```\n```\nb": fence, "````\n```": fence, "~~~": fence, "```a```\nb": fence, "```\na\n```sh": fence,
+		"```\na":                     fence, "- a\n  ```\n```\nb": fence, "````\n```": fence, "~~~": fence, "```mermaid\n```": fence, "```math\n```": fence, "```a```\nb": fence, "```\na\n```sh": fence,
 	} {
 		if got := checkBody(text); got != want {
 			t.Errorf("%.40q: got %q, want %q", text, got, want)

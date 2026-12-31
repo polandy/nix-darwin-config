@@ -37,11 +37,12 @@ var (
 		{"a backslash", regexp.MustCompile(`\\`)},
 		{"an HTML entity", regexp.MustCompile(`&#?[A-Za-z0-9]+;`)},
 		{"a CVE or GHSA number", regexp.MustCompile(`(?i)cve-\p{Nd}|ghsa-`)},
-		// A look-alike letter could imitate the footer; a micro sign is no such letter.
-		{"a word of two alphabets", regexp.MustCompile(`\p{Latin}[\p{Cyrillic}ά-λν-ώ]|[\p{Cyrillic}ά-λν-ώ]\p{Latin}`)},
 		{"an emoji code", regexp.MustCompile(`(?i):[a-z0-9_+-]*[a-z_+-][a-z0-9_+-]*:|:(100|1234):`)},
 	}
-	fence = regexp.MustCompile("^```([A-Za-z0-9+-]*)$")
+	// GitHub draws some languages, such as mermaid, instead of showing them.
+	fence = regexp.MustCompile("^```(|bash|console|css|diff|go|html|js|json|jsx|nix|php|python|sh|sql|svelte|text|toml|ts|tsx|yaml)$")
+	// Without the Greek mu, because it is also the micro sign.
+	mixed = regexp.MustCompile(`\p{Latin}[\p{Cyrillic}\p{Armenian}Ͱ-λν-Ͽ]|[\p{Cyrillic}\p{Armenian}Ͱ-λν-Ͽ]\p{Latin}`)
 )
 
 func findMark(text string) string {
@@ -79,8 +80,11 @@ func checkBody(text string) string {
 	if strings.Contains(letters(normal), letters(footerTitle)) {
 		return "contains the title of the door's own footer"
 	}
+	if mixed.MatchString(emphasis.Replace(normal)) {
+		return "contains a word of two alphabets"
+	}
 	if !fencesClosed(normal) {
-		return "has a code block that is not closed, or a fence that is not three backticks at the start of a line"
+		return "has a code block that is not closed, or a fence that is not three backticks at the start of a line, with a common language or none"
 	}
 	return findMark(normal)
 }
