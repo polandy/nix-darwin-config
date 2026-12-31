@@ -152,7 +152,7 @@ func TestTokenGoesToOneHost(t *testing.T) {
 	}
 }
 
-// The limit is hit while the API or git is at work: the program waits for a reader of the pipe, then for a writer that never comes.
+// The limit is hit while the API or git is at work: git waits for a reader of the pipe, then for a writer that never comes.
 func TestTimeIsNamed(t *testing.T) {
 	const want = "refused: time: it took too long"
 	for _, call := range []string{"ls-remote", " push "} {
@@ -173,7 +173,7 @@ func TestTimeIsNamed(t *testing.T) {
 		f := newPush(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		f.ctx = ctx
-		f.answer = func(_ http.ResponseWriter, r *http.Request) { cancel(); <-r.Context().Done() }
+		f.answer = func(http.ResponseWriter, *http.Request) { cancel() }
 		expect(t, f.push(), want)
 	})
 }

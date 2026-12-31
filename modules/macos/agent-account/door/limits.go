@@ -102,15 +102,29 @@ func (l ledger) branch(key string, next *branch) (known branch, err error) {
 	return known, err
 }
 
-func (l ledger) update(change func(*state) error) error {
+// lock returns the way to free it, which must run before the file is closed. Closing alone is not enough: a process forked just then still has a copy.
+func lock(file *os.File, rule, busy string) (free func(*error), err error) {
+	if syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return nil, refuse(rule, "%s", busy)
+	}
+	return func(err *error) {
+		if syscall.Flock(int(file.Fd()), syscall.LOCK_UN) != nil && *err == nil {
+			*err = refuse(rule, "its lock cannot be freed")
+		}
+	}, nil
+}
+
+func (l ledger) update(change func(*state) error) (err error) {
 	dir, err := os.Open(l.dir)
 	if err != nil {
 		return refuse("state", "its folder cannot be opened")
 	}
-	defer dir.Close() // Frees the lock.
-	if syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		return refuse("state", "another door uses it")
+	defer dir.Close()
+	free, err := lock(dir, "state", "another door uses it")
+	if err != nil {
+		return err
 	}
+	defer free(&err)
 	data, err := os.ReadFile(l.file())
 	if err != nil {
 		return refuse("state", "it is missing or cannot be read")

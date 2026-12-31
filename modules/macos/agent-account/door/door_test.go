@@ -615,7 +615,7 @@ func TestGitOutputIsLimited(t *testing.T) {
 func TestArguments(t *testing.T) {
 	for _, args := range [][]string{{}, {"-git", "git", "-clones", "/c", "-quarantine", "/q", "-off", "/o", "request"}, {"-git", "/g", "-clones", "/c", "-quarantine", "/q", "request"}, {"-unknown", "request"}} {
 		var out bytes.Buffer
-		if code := run(args, &out, https); code != 2 || out.Len() != 0 {
+		if code := run(append([]string{"check"}, args...), &out, https); code != 2 || out.Len() != 0 {
 			t.Errorf("%q: exit code %d, output %q", args, code, &out)
 		}
 	}

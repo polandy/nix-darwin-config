@@ -37,7 +37,7 @@ func TestWrongUse(t *testing.T) {
 		1: {fetch("https://example.org"), check},
 		2: {
 			{}, {"other"}, {"setup"}, {"setup", "-state", "relative"}, {"setup", "-state", dir + "/state", "more"},
-			fetch(""), fetch("http://example.org"), fetch("file:///tmp"), fetch("https://user@example.org"), fetch("https://example.org/?x"), fetch("https://example.org/")[:9],
+			fetch(""), fetch("http://example.org"), fetch("file:///tmp"), fetch("https://user@example.org"), fetch("https://example.org/?x"), fetch("https://example.org/"), fetch("https://example.org")[:9],
 			append([]string{"check", "-key", "/key"}, check[1:]...), append([]string{"check", "-git-url", "https://example.org"}, check[1:]...), check[:11],
 		},
 	} {
@@ -67,6 +67,9 @@ func TestFetch(t *testing.T) {
 	}
 	fetch("fetched")
 	main(f.clone, f.base)
+	if data, err := os.ReadFile(f.dir + "/environment"); err != nil || !regexp.MustCompile(`(?m)^GIT_CONFIG_COUNT='?2'?$`).Match(data) || regexp.MustCompile(`(?m)^GIT_CONFIG_COUNT='?3`).Match(data) {
+		t.Errorf("git got a header for a token, or %v", err)
+	}
 	if result := f.door(); !strings.HasPrefix(result, "passes\n") {
 		t.Error(result)
 	}
