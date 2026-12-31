@@ -119,7 +119,7 @@ func check(ctx context.Context, o options) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	if hasWord(emphasis.Replace(req.Body), strings.Split(emphasis.Replace(strings.Join(words, "\n")), "\n")) {
+	if hasWord(shown(req.Body), strings.Split(emphasis.Replace(strings.Join(words, "\n")), "\n")) {
 		return request{}, refuse("words", "the body contains a private word")
 	}
 	for _, text := range []struct{ name, text string }{{"task", req.Task}, {"title", req.Title}, {"body", req.Body}} {

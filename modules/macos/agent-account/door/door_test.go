@@ -383,7 +383,7 @@ func TestRules(t *testing.T) {
 		{"word split by Markdown", "refused: words: the body contains a private word", func(f *fixture) { f.req["body"] = "home.**example**" }},
 		{"word with an underscore split", "refused: words: the body contains a private word", func(f *fixture) {
 			f.write("words", "home_lab")
-			f.req["body"] = "home_**lab**"
+			f.req["body"] = "home\uff3f**lab**"
 		}},
 		{"word with an underscore", "refused: words: the body contains a private word", func(f *fixture) {
 			f.write("words", "home_lab")
@@ -489,6 +489,7 @@ func TestHasWord(t *testing.T) {
 		{"\u0130stanbul", "istanbul", true},
 		{"home.example", "home\x01.ex\x7fam\u0085ple", true},
 		{"home.example", "home\n.example", false},
+		{"Jane  Doe", "jane\u00a0 \n\tdoe", true},
 		{"home.example", "home\t.example", false},
 	} {
 		if got := hasWord(test.text, []string{fold(test.word)}); got != test.want {
@@ -522,7 +523,7 @@ func TestCheckBody(t *testing.T) {
 		`a\b`: "contains a backslash", "&commat;a": "contains an HTML entity",
 		"CVE-2024-1": "contains a CVE or GHSA number", "ghsa-a": "contains a CVE or GHSA number",
 		":shipit:": "contains an emoji code", ":+1:": "contains an emoji code", ":100:": "contains an emoji code", "a:1234:": "contains an emoji code", "10 \u00b5s": "",
-		"\u0415xisting": "contains a word of two alphabets", "ch\u03b1nged": "contains a word of two alphabets", "\u0395xisting": "contains a word of two alphabets", "ch*\u0430*nged": "contains a word of two alphabets", "te\u057dts": "contains a word of two alphabets", "GitHub\u306e": "", "\u041f\u0440\u0438\u0432\u0435\u0442 all": "", "at 12:30:45": "",
+		"\u0415xisting": "contains a word of two alphabets", "ch\u03b1nged": "contains a word of two alphabets", "\u0395xisting": "contains a word of two alphabets", "ch*\u0430*nged": "contains a word of two alphabets", "te\u057dts": "contains a word of two alphabets", "GitHub\u306e": "", "ch\u1f70nged": "contains a word of two alphabets", "x\u0301\u0430": "contains a word of two alphabets", "ch\u00e1nged existing t\u00e9sts ch\u00e1nged": footer, "$$\na\n$$": "contains $", "\u041f\u0440\u0438\u0432\u0435\u0442 all": "", "at 12:30:45": "",
 		"existing Tests changed: none": footer, "Existing  tests\nchanged": footer, "Exi**sting** `tests` _changed_": footer,
 		"```sh\na\n```\nb\n```\n```": "",
 		"```\na":                     fence, "- a\n  ```\n```\nb": fence, "````\n```": fence, "~~~": fence, "```mermaid\n```": fence, "```math\n```": fence, "```a```\nb": fence, "```\na\n```sh": fence,

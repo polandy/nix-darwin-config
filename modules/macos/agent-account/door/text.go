@@ -34,6 +34,7 @@ var (
 		{"](", regexp.MustCompile(`\]\(`)},
 		{"]:", regexp.MustCompile(`\]:`)},
 		{"://", regexp.MustCompile(`://`)},
+		{"$", regexp.MustCompile(`\$`)},
 		{"a backslash", regexp.MustCompile(`\\`)},
 		{"an HTML entity", regexp.MustCompile(`&#?[A-Za-z0-9]+;`)},
 		{"a CVE or GHSA number", regexp.MustCompile(`(?i)cve-\p{Nd}|ghsa-`)},
@@ -42,7 +43,7 @@ var (
 	// GitHub draws some languages, such as mermaid, instead of showing them.
 	fence = regexp.MustCompile("^```(|bash|console|css|diff|go|html|js|json|jsx|nix|php|python|sh|sql|svelte|text|toml|ts|tsx|yaml)$")
 	// Without the Greek mu, because it is also the micro sign.
-	mixed = regexp.MustCompile(`\p{Latin}[\p{Cyrillic}\p{Armenian}Ͱ-λν-Ͽ]|[\p{Cyrillic}\p{Armenian}Ͱ-λν-Ͽ]\p{Latin}`)
+	mixed = regexp.MustCompile(`\p{Latin}[\p{Cyrillic}\p{Armenian}α-λν-ω]|[\p{Cyrillic}\p{Armenian}α-λν-ω]\p{Latin}`)
 )
 
 func findMark(text string) string {
@@ -77,10 +78,10 @@ func checkBody(text string) string {
 			return "has a character that is no letter, digit or punctuation (a tab, an emoji, an arrow, or an invisible one)"
 		}
 	}
-	if strings.Contains(letters(normal), letters(footerTitle)) {
+	if strings.Contains(letters(shown(text)), letters(footerTitle)) {
 		return "contains the title of the door's own footer"
 	}
-	if mixed.MatchString(emphasis.Replace(normal)) {
+	if mixed.MatchString(shown(text)) {
 		return "contains a word of two alphabets"
 	}
 	if !fencesClosed(normal) {
@@ -120,17 +121,20 @@ func invisible(r rune) bool {
 	return unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
-// fold makes spellings of a word equal: case, width, accents, characters that show nothing.
+// fold makes spellings of a word equal: case, width, accents, spaces, characters that show nothing.
 func fold(text string) string {
-	return strings.Map(func(r rune) rune {
+	plain := strings.Map(func(r rune) rune {
 		if invisible(r) || unicode.Is(unicode.Mn, r) || unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1
 		}
 		return r
 	}, norm.NFKD.String(cases.Fold().String(norm.NFKD.String(text))))
+	return strings.Join(strings.Fields(plain), " ")
 }
 
-// emphasis removes the signs of Markdown that could split a word unseen.
+// shown is text as fold leaves it, without the signs of emphasis: they could split a word unseen.
+func shown(text string) string { return emphasis.Replace(fold(text)) }
+
 var emphasis = strings.NewReplacer("*", "", "_", "", "~", "", "`", "")
 
 func hasWord(text string, words []string) bool {
