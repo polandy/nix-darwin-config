@@ -28,6 +28,7 @@ in
         Environment=OLLAMA_FLASH_ATTENTION=1
         Environment=OLLAMA_KV_CACHE_TYPE=q8_0
         Environment=OLLAMA_NUM_PARALLEL=1
+        Environment=OLLAMA_NO_CLOUD=1
       ''
       # Takes effect on the next ollama restart.
       // dropIn "llm-slice" ''
