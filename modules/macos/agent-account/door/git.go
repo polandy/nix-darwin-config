@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const maxOutput = 8 << 20
+const maxOutput = 32 << 20
 
 // repo is a bare repository that the door made.
 type repo struct {
@@ -37,7 +37,7 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 	cmd.Dir = "/"
 	cmd.Env = []string{
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
-		"GIT_NO_REPLACE_OBJECTS=1", "LC_ALL=C",
+		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "LC_ALL=C",
 	}
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = bytes.NewReader(stdin)
@@ -67,7 +67,7 @@ func (r repo) unpack(main repo, pack []byte) error {
 	if os.WriteFile(alternates, []byte(filepath.Join(main.dir, "objects")+"\n"), 0o600) != nil {
 		return refuse("pack", "the quarantine cannot be made")
 	}
-	if _, err := r.run(pack, "index-pack", "--strict", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(maxRequest)); err != nil {
+	if _, err := r.run(pack, "index-pack", "--strict=badFilemode=error", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(maxRequest)); err != nil {
 		return r.refuse("pack", "git index-pack --strict does not accept it")
 	}
 	return nil

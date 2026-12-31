@@ -3,11 +3,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -23,13 +25,14 @@ func refuse(rule, format string, args ...any) error {
 type options struct {
 	owner                        uint
 	projects, clones, quarantine string
+	words                        []string
 	git, request                 string
 	timeout                      time.Duration
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout)) }
 
-// run prints one line, "passes" or a refusal, and returns the exit code.
+// run prints a refusal, or "passes" and a line of JSON with what was checked, and returns the exit code.
 func run(args []string, out io.Writer) int {
 	var o options
 	flags := flag.NewFlagSet("agent-door", flag.ContinueOnError)
@@ -37,6 +40,10 @@ func run(args []string, out io.Writer) int {
 	flags.StringVar(&o.projects, "projects", "", "JSON file, project to GitHub repository")
 	flags.StringVar(&o.clones, "clones", "", "directory with the door's bare clone of each project, <project>.git")
 	flags.StringVar(&o.quarantine, "quarantine", "", "bare repository to make for the request; must not exist, stays for the caller")
+	flags.Func("words", "file with private words, one per line; may be given more than once", func(file string) error {
+		o.words = append(o.words, file)
+		return nil
+	})
 	flags.StringVar(&o.git, "git", "", "absolute path of git")
 	flags.DurationVar(&o.timeout, "timeout", 2*time.Minute, "limit for the whole request")
 	if err := flags.Parse(args); err != nil {
@@ -49,44 +56,107 @@ func run(args []string, out io.Writer) int {
 	o.request = flags.Arg(0)
 	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
 	defer cancel()
-	if err := check(ctx, o); err != nil {
+	req, err := check(ctx, o)
+	if err != nil {
 		fmt.Fprintln(out, err)
 		return 1
 	}
-	fmt.Fprintln(out, "passes")
+	result, err := json.Marshal(req)
+	if err != nil {
+		return 2
+	}
+	fmt.Fprintf(out, "passes\n%s\n", result)
 	return 0
 }
 
-// check applies the rules in their order; the first one broken refuses the request.
-func check(ctx context.Context, o options) error {
+// check applies the rules in their order; the first one broken refuses the request. It returns what may be published.
+func check(ctx context.Context, o options) (request, error) {
 	data, err := readRequest(o.request, o.owner)
 	if err != nil {
-		return err
+		return request{}, err
 	}
 	req, bundle, err := parseRequest(data)
 	if err != nil {
-		return err
+		return request{}, err
 	}
 	if err := checkProject(o.projects, req); err != nil {
-		return err
+		return request{}, err
 	}
 	base, pack, err := parseBundle(bundle, req)
 	if err != nil {
-		return err
+		return request{}, err
 	}
 	clone := repo{ctx, o.git, filepath.Join(o.clones, req.Project+".git")}
-	if _, err := clone.run(nil, "merge-base", "--is-ancestor", base, "refs/heads/main"); err != nil {
-		return clone.refuse("bundle", "its prerequisite is not a commit of main")
+	// Once, so that every rule sees the same main.
+	out, err := clone.run(nil, "rev-parse", "--verify", "refs/heads/main^{commit}")
+	if err != nil {
+		return request{}, clone.refuse("project", "the door's clone has no main")
+	}
+	tip := strings.TrimSpace(string(out))
+	if _, err := clone.run(nil, "merge-base", "--is-ancestor", base, tip); err != nil {
+		return request{}, clone.refuse("bundle", "its prerequisite is not a commit of main")
 	}
 	quarantine := repo{ctx, o.git, o.quarantine}
 	if err := quarantine.unpack(clone, pack); err != nil {
-		return err
+		return request{}, err
 	}
-	if err := checkTitle(req.Title); err != nil {
-		return err
+	if problem := checkSubject(req.Title); problem != "" {
+		return request{}, refuse("title", "it %s", problem)
 	}
-	if err := checkCommits(quarantine, req, base); err != nil {
-		return err
+	commits, err := checkCommits(quarantine, req, base)
+	if err != nil {
+		return request{}, err
 	}
-	return refuse("paths", "this version of the door cannot check them yet")
+	main, err := readMain(clone, tip, base)
+	if err != nil {
+		return request{}, err
+	}
+	words, err := readWords(o.words)
+	if err != nil {
+		return request{}, err
+	}
+	footer, err := checkChanges(quarantine, commits, main, words)
+	if err != nil {
+		return request{}, err
+	}
+	bare := make([]string, len(words))
+	for i, word := range words {
+		bare[i] = shown(word)
+	}
+	if hasWord(shown(req.Body), bare) {
+		return request{}, refuse("words", "the body contains a private word")
+	}
+	for _, text := range []struct{ name, text string }{{"task", req.Task}, {"title", req.Title}, {"body", req.Body}} {
+		if hasWord(text.text, words) {
+			return request{}, refuse("words", "the %s contains a private word", text.name)
+		}
+	}
+	for _, c := range commits {
+		if hasWord(c.message, words) {
+			return request{}, refuse("words", "the message of %s contains a private word", c.hash)
+		}
+	}
+	if problem := checkBody(req.Body); problem != "" {
+		return request{}, refuse("text", "the PR text %s", problem)
+	}
+	if ctx.Err() != nil {
+		return request{}, clone.refuse("time", "")
+	}
+	req.Body += footer
+	return req, nil
+}
+
+func readMain(clone repo, tip, base string) (main mainFiles, err error) {
+	list, err := clone.run(nil, "cat-file", "blob", tip+":.github/agent-protected")
+	if err != nil {
+		return main, clone.refuse("paths", "main has no .github/agent-protected")
+	}
+	if main.protected, err = parseProtected(string(list)); err != nil {
+		return main, refuse("paths", ".github/agent-protected on main is empty or has a line that is not understood")
+	}
+	if main.now, err = listTree(clone, tip); err != nil {
+		return main, err
+	}
+	main.base, err = listTree(clone, base)
+	return main, err
 }

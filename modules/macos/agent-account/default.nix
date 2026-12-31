@@ -86,7 +86,7 @@ let
     pname = "agent-door";
     version = "1";
     src = ./door;
-    vendorHash = null;
+    vendorHash = "sha256-9gTjOPk7+631t3IVuX8HRSDqFwhqoLskv7adxKBIL6Q=";
     nativeCheckInputs = [ pkgs.gitMinimal ];
   };
 
