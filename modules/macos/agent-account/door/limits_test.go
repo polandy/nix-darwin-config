@@ -123,6 +123,34 @@ func TestStateIsLocked(t *testing.T) {
 	expect(t, l.attempt("demo", "a", noon), "refused: state: another door uses it")
 }
 
+// A process forked while the lock is held has a copy of the descriptor until it runs its program.
+func TestLockIsFreedForEveryCopy(t *testing.T) {
+	name := t.TempDir() + "/lock"
+	if err := os.WriteFile(name, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		file, err := os.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		free, err := lock(file, "state", "busy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied, err := syscall.Dup(int(file.Fd()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer syscall.Close(copied)
+		free(&err)
+		expect(t, err, "")
+		file.Close()
+		free(&err)
+		expect(t, err, "refused: state: its lock cannot be freed")
+	}
+}
+
 // An attempt that cannot be written down must not be made.
 func TestAttemptIsWrittenFirst(t *testing.T) {
 	l := newLedger(t)
