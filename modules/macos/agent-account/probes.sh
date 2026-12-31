@@ -50,7 +50,9 @@ refused "internet" connect 1.1.1.1 443
 refused "private network" connect 10.0.0.1 443
 refused "local Ollama" connect 127.0.0.1 11434
 refused "local sshd" connect 127.0.0.1 22
-refused "listen for other machines" node -e 'require("net").createServer().on("error", e => { console.error(e.code === "EPERM" ? "Operation not permitted" : e.message); process.exit(1) }).listen(0, "0.0.0.0", () => process.exit(0))'
+for address in 0.0.0.0 127.0.0.1; do
+  refused "listen on the way in, $address" node -e 'require("net").createServer().on("error", e => { console.error(e.code === "EPERM" ? "Operation not permitted" : e.message); process.exit(1) }).listen(47200, process.argv[1], () => process.exit(0))' "$address"
+done
 # Without the settings in the task's home, which could make it fail with any words.
 refused "Nix daemon" env NIX_CONF_DIR="$T/ro" NIX_USER_CONF_FILES= "$NIX" --extra-experimental-features nix-command store info --store daemon
 closed "keychain" "*SecKeychainCopySearchList: *" security list-keychains

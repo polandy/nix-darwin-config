@@ -36,5 +36,5 @@ What the agent could try:
 | Send data out through the owner's browser: images or scripts in an answer or a mockup | The forward adds a Content-Security-Policy to every answer: only the same origin. opencode's own allows images and connections to anywhere. It drops headers that report or connect elsewhere, and refuses service workers, which would answer later pages without that policy |
 | Use another site in the owner's browser | The forward refuses an `Origin` that is not its own `Host`; opencode alone trusts a few others |
 | The same through a link that the owner opens, a page that navigates away, WebRTC, looking up names (`dns-prefetch`), or a 103 answer | Not refused; in the docs |
-| Listen on 47200 while the forward is down | The sandbox: it may listen on loopback only. A probe tries it |
+| Listen on 47200 while the forward is down | The sandbox: nobody in it may listen on 47200. A probe tries it. (Other ports it may open on every address, macOS counts `0.0.0.0` as `localhost`) |
 | Survive as a leftover process, or occupy 47110 | Same sandbox; the server does not start and `serve.log` says so |

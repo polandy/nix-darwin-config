@@ -18,7 +18,7 @@ let
     # The rest: servers that the agent starts itself.
     opencode = 47110;
     last = 47199;
-    # Outside of the range, so closed to the agent.
+    # Outside of the range, so closed to the agent; also in profile.sb and probes.sh.
     wayIn = 47200;
   };
   proxyAccount = {
