@@ -184,7 +184,8 @@ jobs:
           run=$(nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)')/bin/agent-run
           server=$(plist agent-opencode)
           way_in=$(plist agent-opencode-in)
-          bash modules/macos/agent-account/tests/opencode.sh "$run" "$server" "$way_in"
+          research=$(plist agent-research)
+          bash modules/macos/agent-account/tests/opencode.sh "$run" "$server" "$way_in" "$research"
       - name: Test the agent account's browsers
         if: matrix.name == 'ammi'
         # Evaluation never fetches them; building checks the hashes.

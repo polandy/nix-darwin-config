@@ -163,6 +163,27 @@ if [ "$probes" = 1 ]; then
 fi
 warn "not covered by pf: ICMP, names looked up by the system, what other accounts' services do for $AGENT (docs/user/ammi.md)"
 
+if [ -n "$RESEARCH" ]; then
+  echo "Research"
+  tool() { # tool <name> <argument> <value>: the service's answer to the agent
+    as "$AGENT" "$CURL" -q -s --max-time 40 --noproxy '*' -H 'Content-Type: application/json' \
+      -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"$2\":\"$3\"}}}" "$RESEARCH" 2>/dev/null || true
+  }
+  got=$(tool read url "https://$UNLISTED/")
+  if [[ $got == *'"isError":false'* ]]; then pass "$AGENT can read a public page"; else fail "$AGENT cannot read https://$UNLISTED/: '${got:0:200}': $REFUSED_NAMES_FILE, /var/log/agent-proxy/research.log"; fi
+  # Each listed name, by the list and not because it leads nowhere.
+  while read -r refused_name; do
+    got=$(tool read url "https://$refused_name/")
+    if [[ $got == *"this name is refused"* ]]; then pass "$refused_name: refused by the service"; else fail "$refused_name is not refused: '${got:0:200}'"; fi
+  done < <(sed 's/#.*//' "$REFUSED_NAMES_FILE" 2>/dev/null | grep -E '[a-zA-Z]' | grep -v : | tr -d ' \t')
+  got=$(tool search query test)
+  case $got in
+  *'"isError":false'*) pass "$AGENT can search" ;;
+  *"not set up"*) warn "search is not set up: no usable address in $SEARCH_SERVER_FILE" ;;
+  *) fail "search does not work: '${got:0:200}'" ;;
+  esac
+fi
+
 if [ -n "$OPENCODE" ]; then
   echo "OpenCode server"
   secret() { # secret <what> <file> <group>
