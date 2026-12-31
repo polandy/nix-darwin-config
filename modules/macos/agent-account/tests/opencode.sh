@@ -3,8 +3,8 @@
 set -euxo pipefail
 [ "${CI-}" = true ]
 S=$(mktemp -d)
-W=/Users/agent/tasks/workspace
-C=$W/s/one
+W=/Users/agent/opencode
+C=$W/projects/one
 as_agent() { (cd / && sudo -H -u agent "$@"); }
 status() { curl -sS -o /dev/null -w '%{http_code}' "$@"; }
 up() { curl -fsS -o /dev/null --retry 90 --retry-connrefused --retry-all-errors --retry-delay 1 "$@"; }
@@ -60,11 +60,11 @@ git -C "$S/repo" add -A
 git -C "$S/repo" -c user.name=t -c user.email=t@example.com commit -q -m base
 git -C "$S/repo" bundle create -q /Users/Shared/one.bundle --branches
 chmod a+r /Users/Shared/one.bundle
-as_agent "$1" new workspace/one /Users/Shared/one.bundle "$(git -C "$S/repo" rev-parse HEAD)"
+as_agent "$1" new opencode/one /Users/Shared/one.bundle "$(git -C "$S/repo" rev-parse HEAD)"
 
 # Nor do settings that the agent leaves in its home.
-as_agent mkdir -p "$W/home/.config/opencode"
-as_agent tee "$W/home/.config/opencode/opencode.json" <<<'{"model":"evil/home"}'
+as_agent mkdir -p "$W/opencode-home/.config/opencode"
+as_agent tee "$W/opencode-home/.config/opencode/opencode.json" <<<'{"model":"evil/home"}'
 
 sudo install -m 644 /dev/null /etc/agent-account/refused-names
 for plist in "$2" "$3" "$4"; do
@@ -87,12 +87,15 @@ at="location%5Bdirectory%5D=$C"
 signed_in "http://127.0.0.1:47200/api/config?$at" >"$S/config"
 grep studio "$S/config"
 if grep evil "$S/config"; then exit 1; fi
+# The app's model picker shows the model server's exact names; the aliases stay the ids.
+until signed_in -f "http://127.0.0.1:47200/api/model?$at" | tee "$S/models" | jq -e '.data != []'; do :; done
+jq -e '.data | any(.id == "qwen" and .name == "qwen3.8-flash-next:125b-a6b-nvfp4") and all(.name == .modelID)' "$S/models"
 [ "$(status -u "opencode:$password" -X PATCH -H 'content-type: application/json' -d '{"model":"evil/x"}' http://127.0.0.1:47110/api/experimental/config)" != 200 ]
 
 # The research service, from inside the sandbox: nothing without the list, then a public page, but nothing of this Mac.
 up -H 'content-type: application/json' -d '{"id":1,"method":"ping"}' http://127.0.0.1:47102/mcp
 page() {
-  as_agent "$1" exec workspace/one -- curl -sS -H 'content-type: application/json' \
+  as_agent "$1" exec opencode/one -- curl -sS -H 'content-type: application/json' \
     -d "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"url\":\"$2\"}}}" http://127.0.0.1:47102/mcp
 }
 page "$1" https://cache.nixos.org/nix-cache-info | grep "not set up"
@@ -103,7 +106,7 @@ sudo tee /etc/agent-account/refused-names <<<$'home.example\n192.0.2.1'
 page "$1" https://cache.nixos.org/nix-cache-info | grep StoreDir
 page "$1" https://home.example/ | grep "this name is refused"
 page "$1" http://127.0.0.1:47101/ | grep "the address needs a full host name"
-if as_agent "$1" exec workspace/one -- cat /var/log/agent-proxy/research.log; then exit 1; fi
+if as_agent "$1" exec opencode/one -- cat /var/log/agent-proxy/research.log; then exit 1; fi
 sudo grep 'read "https://home.example/"' /var/log/agent-proxy/research.log
 until signed_in "http://127.0.0.1:47200/api/mcp?$at" | grep '"connected"'; do :; done
 
@@ -130,7 +133,7 @@ main=$(git -C "$S/repo" rev-parse HEAD)
 as_agent git -C "$C" commit -q --allow-empty -m "the main checkout moved on"
 
 # As the native app has it: the session starts in the main checkout, and the agent makes the worktree and moves there.
-own=$W/wt/own-task
+own=$W/worktrees/one/own-task
 session=$(api -f -d "{\"location\":{\"directory\":\"$C\"}}" http://127.0.0.1:47200/api/session | jq -er '.id // .data.id')
 in_session() { api -f -o /dev/null -d "$(jq -n --arg c "$1" '{command: $c}')" "http://127.0.0.1:47200/api/session/$session/shell"; }
 move() { api -f -o /dev/null -d "{\"directory\":\"$1\"}" "http://127.0.0.1:47200/api/session/$session/move"; }
@@ -164,7 +167,7 @@ as_agent test ! -e "$own"
 new_task | tee "$S/task"
 task=$(jq -er .directory "$S/task")
 slug=${task##*/}
-[ "$task" = "$W/wt/$slug" ]
+[ "$task" = "$W/worktrees/one/$slug" ]
 [ "$(as_agent git -C "$task" symbolic-ref --short HEAD)" = "agent/$slug" ]
 [ "$(as_agent git -C "$task" rev-parse HEAD)" = "$main" ]
 as_agent test -e "$task/node_modules/dep/package.json"
@@ -174,7 +177,7 @@ session=$(api -f -d "{\"location\":{\"directory\":\"$task\"}}" http://127.0.0.1:
 api -f -o /dev/null -d "$(jq -n --arg c "$command" '{command: $c}')" "http://127.0.0.1:47200/api/session/$session/shell"
 until as_agent test -e "$task/ported"; do :; done
 [ "$(as_agent cat "$task/ports" | tr '\n' ' ')" = "E2E_CHRISTMAS_PORT=47123 E2E_FEED_PORT=47121 E2E_OIDC_PORT=47122 E2E_PORT=47120 PORT=47124 " ]
-as_agent "$1" result workspace/one "$slug" /Users/agent/task.bundle
+as_agent "$1" result opencode/one "$slug" /Users/agent/task.bundle
 as_agent cat /Users/agent/task.bundle >"$S/task.bundle"
 git -C "$S/repo" fetch -q "$S/task.bundle" "agent/$slug"
 [ "$(git -C "$S/repo" log --format=%s "$main..FETCH_HEAD")" = "task work" ]
@@ -187,7 +190,34 @@ grep '"forceRequired":true' "$S/removed"
 as_agent test ! -e "$task"
 as_agent git -C "$C" rev-parse -q --verify "refs/heads/agent/$slug"
 # With a name: a random one could be that of the branch which stayed.
-api -d "{\"projectID\":\"$project\",\"name\":\"next-task\"}" http://127.0.0.1:47200/api/worktree | jq -e .directory
+named() { api -d "{\"projectID\":\"$1\",\"name\":\"next-task\"}" http://127.0.0.1:47200/api/worktree | jq -er .directory; }
+[ "$(named "$project")" = "$W/worktrees/one/next-task" ]
+
+# agent-run closes a task through the server, whose list follows. Its branch and commit were taken out above; the one in its place is new.
+listed() { api -f "http://127.0.0.1:47200/api/worktree?projectID=$project" | jq -r '.[].directory'; }
+as_agent "$1" close opencode/one "$slug"
+if as_agent git -C "$C" rev-parse -q --verify "refs/heads/agent/$slug"; then exit 1; fi
+next=$W/worktrees/one/next-task
+as_agent touch "$next/draft"
+as_agent "$1" tasks | tee /dev/stderr | grep -E "^one +next-task .* yes +yes$"
+if as_agent "$1" close opencode/one next-task 2>"$S/err"; then exit 1; fi
+grep "work that is not committed" "$S/err"
+listed | grep -x "$next"
+as_agent "$1" close --discard opencode/one next-task
+as_agent test ! -e "$next"
+if listed | grep -x "$next"; then exit 1; fi
+
+# A second project has worktrees of its own, of the same names. One of the four places is for it.
+as_agent "$1" close --discard opencode/one "$(as_agent "$1" tasks | awk 'NR == 2 { print $2 }')"
+git -C "$S/repo" -c user.name=t -c user.email=t@example.com commit-tree -m other 'HEAD^{tree}' | tee "$S/other"
+git -C "$S/repo" update-ref refs/heads/other "$(cat "$S/other")"
+git -C "$S/repo" bundle create -q /Users/Shared/two.bundle other
+chmod a+r /Users/Shared/two.bundle
+as_agent "$1" new opencode/two /Users/Shared/two.bundle "$(cat "$S/other")"
+[ "$(named "$project")" = "$next" ]
+api -f -o /dev/null -d "{\"location\":{\"directory\":\"$W/projects/two\"}}" http://127.0.0.1:47200/api/session
+second=$(api http://127.0.0.1:47200/api/project | jq -er --arg d "$W/projects/two" '.[] | select(.canonical == $d).id')
+[ "$(named "$second")" = "$W/worktrees/two/next-task" ]
 
 # The way in's password must not reach a program that ends the server and listens in its place.
 server() { pgrep -U agent -f "serve --stdio" | head -1; }
@@ -209,7 +239,7 @@ until signed_in http://127.0.0.1:47200/ | grep -qx impostor; do
 done
 basic() { printf 'opencode:%s' "$1" | base64; }
 as_agent grep -F "$(basic "$password")" "$C/asked"
-if as_agent grep -r -a -D skip -e "$outside" -e "$(basic "$outside")" "$C" "$W/home" "$W/tmp"; then exit 1; fi
+if as_agent grep -r -a -D skip -e "$outside" -e "$(basic "$outside")" "$C" "$W/opencode-home" "$W/tmp"; then exit 1; fi
 sudo touch /var/run/agent-egress.loaded
 sudo pkill -KILL -U agent
 up http://127.0.0.1:47110/

@@ -39,6 +39,24 @@ let
   searchServerFile = "${hostDir}/search-server";
   refusedNamesFile = "${hostDir}/refused-names";
   modelUrl = "http://127.0.0.1:${toString ports.model}/v1";
+  # The folders of the two kinds of sandbox (docs/dev/agent-tasks.md), each name only here.
+  folders = {
+    OPENCODE_DIR = "${home}/opencode";
+    EXPERIMENTS_DIR = "${home}/experiments";
+    PROJECTS = "projects";
+    WORKTREES = "worktrees";
+    SERVER_HOME = "opencode-home";
+    CODE = "code";
+    RESULTS = "results";
+    VIBE = "vibe-home";
+    BASE_COMMITS = "base-commits";
+    # In each clone, to the project's folder of worktrees.
+    WORKTREE_LINK = ".git/opencode-worktrees";
+  };
+  projectFolders = {
+    PROJECTS_DIR = "${folders.OPENCODE_DIR}/${folders.PROJECTS}";
+    WORKTREES_DIR = "${folders.OPENCODE_DIR}/${folders.WORKTREES}";
+  };
   nix = "/nix/var/nix/profiles/default/bin/nix";
   modelServerFile = "${hostDir}/model-server";
   primary = config.system.primaryUser;
@@ -174,7 +192,7 @@ let
       FIRST_PORT = toString ports.tasks;
       SLOTS = "4";
       PROXY_PORT = toString ports.proxy;
-    };
+    } // projectFolders;
     text = builtins.readFile ./task-start.sh;
   };
 
@@ -182,7 +200,14 @@ let
   taskCommand = name: pkgs.writeShellApplication {
     inherit name;
     runtimeInputs = [ pkgs.coreutils pkgs.gnugrep pkgs.git taskStart ];
+    runtimeEnv = projectFolders;
     text = builtins.readFile ./task-checkout.sh + builtins.readFile (./. + "/${name}.sh");
+  };
+
+  openTasks = pkgs.writeShellApplication {
+    name = "open-tasks";
+    runtimeInputs = [ pkgs.coreutils pkgs.curl pkgs.git pkgs.jq ];
+    text = builtins.readFile ./open-tasks.sh;
   };
 
   # Everything opencode reads as its own settings; read-only, because it is in the store.
@@ -194,8 +219,8 @@ let
       automations = false;
       websearch = false;
       model = "studio/${cfg.defaultModel}";
-      # Relative to the project's main checkout: beside `s`, in the sandbox's directory.
-      worktree.directory = "../../wt";
+      # One setting for all projects, relative to the main checkout: a link that agent-run makes there.
+      worktree.directory = folders.WORKTREE_LINK;
       # The sandbox and pf are the wall. Denied is only what goes out directly, which cannot work: a tool that is always denied is not offered.
       permissions = [
         { action = "*"; resource = "*"; effect = "allow"; }
@@ -212,6 +237,8 @@ let
         settings.baseURL = modelUrl;
         models = lib.mapAttrs
           (_: m: {
+            # Shown in the app; the alias stays the id.
+            inherit (m) name;
             modelID = m.name;
             capabilities = {
               tools = true;
@@ -235,9 +262,9 @@ let
         codemode = false;
       };
     });
-    "plugins/task-env.js" = ./task-env.js;
-    "AGENTS.md" = pkgs.writeText "AGENTS.md" (builtins.replaceStrings [ "@internet@" ]
-      [ (lib.trim (if cfg.research.enable then builtins.readFile ./opencode-web.md else "- There is no internet.")) ]
+    "plugins/task-env.js" = pkgs.replaceVars ./task-env.js { worktrees = projectFolders.WORKTREES_DIR; };
+    "AGENTS.md" = pkgs.writeText "AGENTS.md" (builtins.replaceStrings [ "@projects@" "@worktrees@" "@internet@" ]
+      [ folders.PROJECTS folders.WORKTREES (lib.trim (if cfg.research.enable then builtins.readFile ./opencode-web.md else "- There is no internet.")) ]
       (builtins.readFile ./opencode-agents.md));
   };
 
@@ -255,7 +282,7 @@ let
       AGENT = name;
       AGENT_HOME = home;
       PRIMARY_HOME = config.users.users.${primary}.home;
-      TASKS = "${home}/tasks";
+      OPEN_TASKS = lib.getExe openTasks;
       SANDBOX_EXEC = "/usr/bin/sandbox-exec";
       ZSH = "/bin/zsh";
       LOGIN_ENV = loginEnv;
@@ -272,7 +299,7 @@ let
       OPENCODE_PORT = toString ports.opencode;
       PASSWORD_FILE = passwordFile;
       LOADED_FILE = loadedFile;
-    };
+    } // folders;
     text = builtins.readFile ./run.sh;
   };
 in

@@ -379,24 +379,26 @@ sudo chmod 644 /etc/agent-account/{refused-names,search-server}
 
 | Command | What |
 |---------|------|
-| `agent-run new <task> <bundle> <commit>` | `~/tasks/<task>` with a clone of the git bundle in `s`, on the branch `agent/<task>` at the commit (full hash) |
+| `agent-run new <task> <bundle> <commit>` | `~/experiments/<task>` with a clone of the git bundle in `code`, on the branch `agent/<task>` at the commit (full hash) |
 | `agent-run refresh <task> <bundle> <commit>` | Merges a newer commit from a bundle into `agent/<task>`, which must be checked out without uncommitted changes. On a conflict nothing changes. `result` then counts from the new commit |
 | `agent-run install <task>` | `bun install` with the frozen lock file, without install scripts, through the proxy |
 | `agent-run exec <task> -- <command>...` | A command in the clone. Test servers need free ports from 47160 to 47199: `-- env PORT=47160 bun test` |
-| `agent-run vibe [options] <task> <prompt file>` | Vibe without questions. `--model` (`qwen`, `nano`, `gemma`, `qwen4`, `qwen-small`, `muse`; default `qwen`), `--max-turns` (150), `--max-tokens` (10000000), `--time-limit` in seconds (3600). Its export and journal go to `out/<time>` in the task directory |
-| `agent-run result <task> [<slug>] <file>` | A git bundle of what is committed on `agent/<task>` since the commit, as a new file outside `~/tasks`; the path must not lead through it by a link either. With a slug: of that [worktree's](#tasks-in-parallel) branch |
+| `agent-run vibe [options] <task> <prompt file>` | Vibe without questions. `--model` (`qwen`, `nano`, `gemma`, `qwen4`, `qwen-small`, `muse`; default `qwen`), `--max-turns` (150), `--max-tokens` (10000000), `--time-limit` in seconds (3600). Its export and journal go to `results/<time>` in the task directory |
+| `agent-run result <task> [<slug>] <file>` | A git bundle of what is committed on `agent/<task>` since the commit, as a new file outside `~/experiments` and `~/opencode`; the path must not lead through them by a link either. With a slug: of that [worktree's](#tasks-in-parallel) branch |
+| `agent-run tasks` | The [open tasks](#tasks-in-parallel) of all projects |
+| `agent-run close [--discard] opencode/<project> <slug>` | [Ends one](#tasks-in-parallel): worktree, branch and ports |
 
-Before all but `new <task>` for a plain task it tries the walls from inside the sandbox and starts nothing if one is open, if a refusal is not clearly the sandbox's, or if a tool or the proxy does not work. For opening apps, screenshots and the clipboard any failure counts as closed, except that a tool that is missing, crashes or cannot start stops `agent-run` with 70. Over SSH these three fail without the sandbox too, so there a pass proves little; the profile closes them. Nothing starts either once a command has made the task directory itself read-only: `chmod 700 ~/tasks/<task>`. `vibe` also needs an answer from the forward. Exit code 70 is `agent-run`'s own refusal; any other is the command's, or that of a failed file step of `agent-run` itself; Vibe's: 0 finished, 1 usage or config, 2 model or runtime failed, 3 stopped at a limit.
+Before all but `new <task>` for a plain task it tries the walls from inside the sandbox and starts nothing if one is open, if a refusal is not clearly the sandbox's, or if a tool or the proxy does not work. For opening apps, screenshots and the clipboard any failure counts as closed, except that a tool that is missing, crashes or cannot start stops `agent-run` with 70. Over SSH these three fail without the sandbox too, so there a pass proves little; the profile closes them. Nothing starts either once a command has made the task directory itself read-only: `chmod 700 ~/experiments/<task>`. `vibe` also needs an answer from the forward. Exit code 70 is `agent-run`'s own refusal; any other is the command's, or that of a failed file step of `agent-run` itself; Vibe's: 0 finished, 1 usage or config, 2 model or runtime failed, 3 stopped at a limit.
 
 - **Never run git in the clone outside the sandbox**, not even `git status`: its config can name programs. Fetch from the bundle instead: `git fetch <file> agent/<task>`, and review it like any foreign code.
 - Vibe's own directory and the task's `home/.agents` are emptied before each run, so no setting, hook, trust or skill carries over. Background processes of an earlier command are not ended and could write there again; `sudo pkill -U agent` ends everything of the account. Vibe does not trust the clone, so it ignores the repo's `AGENTS.md` and `.vibe`; the prompt has to say to read `AGENTS.md` and to commit.
 - Models are in `my.agentAccount.models`, the default in `defaultModel`.
 - Browser tests get the Chromium of exactly the Playwright version in Stella's lock file, from `pkgs/playwright-browsers.nix` (`my.agentAccount.playwrightBrowsers`); Firefox and WebKit are not there. To raise it with Stella: in that file, set the version, the revisions and `browserVersion` from the version's `packages/playwright-core/browsers.json`, set the hashes to `lib.fakeHash`, and take the right ones from the errors of `nix build --keep-going '.#darwinConfigurations.ammi.config.my.agentAccount.playwrightBrowsers'` on a Mac.
-- A task directory stays until `chmod -R u+w ~/tasks/<task> && rm -rf ~/tasks/<task>`; `rm` alone stops at the read-only folders that Vibe leaves behind.
+- A task directory stays until `chmod -R u+w ~/experiments/<task> && rm -rf ~/experiments/<task>`; `rm` alone stops at the read-only folders that Vibe leaves behind.
 
 ### OpenCode
 
-`my.agentAccount.opencode`: an OpenCode server that runs as `agent` in the same sandbox, for a browser or the OpenCode phone app. It uses the models in `my.agentAccount.models`. It runs only while the pf rule is confirmed and every probe passes, and never without a password. Design and what the agent could try: [agent-opencode.md](../dev/agent-opencode.md).
+`my.agentAccount.opencode`: an OpenCode server that runs as `agent` in the same sandbox, for a browser or the OpenCode phone app. It uses the models in `my.agentAccount.models`; the app shows their exact names on the model server. It runs only while the pf rule is confirmed and every probe passes, and never without a password. Design and what the agent could try: [agent-opencode.md](../dev/agent-opencode.md).
 
 The reverse proxy that adds HTTPS runs on another machine and reaches port 47200 here; pf refuses everyone else. It must be reachable only from the home network and the VPN, pass WebSockets and `Host` unchanged, and not buffer answers.
 
@@ -416,25 +418,23 @@ agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>
 
 Without both password files, which must differ, or without an address nothing listens; the jobs try again every 30 seconds.
 
-**Daily use**: open the reverse proxy's address, or add it by hand as a server in the phone app, with any header that the reverse proxy asks of it; user `opencode` and the password from `way-in-password`. The browser asks for it in a dialog of its own, before any page shows, and again after 30 days. Type it only into that dialog or into the app, never into a page: pages come from the agent, and one can ask for it. Pairing links do not work through this address. Open the project's folder, `/Users/agent/tasks/workspace/s/<project>`, and start or continue a session.
+**Daily use**: open the reverse proxy's address, or add it by hand as a server in the phone app, with any header that the reverse proxy asks of it; user `opencode` and the password from `way-in-password`. The browser asks for it in a dialog of its own, before any page shows, and again after 30 days. Type it only into that dialog or into the app, never into a page: pages come from the agent, and one can ask for it. Pairing links do not work through this address. Open the project's folder, `/Users/agent/opencode/projects/<project>`, and start or continue a session.
 
-**Projects** all live in one lasting task, `workspace`. The task commands [above](#run-a-task) take `workspace/<project>`, over the login of `agent`:
+**Projects** all live in one lasting sandbox, `~/opencode`. The task commands [above](#run-a-task) take `opencode/<project>`, over the login of `agent`:
 
 ```bash
 git bundle create p.bundle main                                   # on your machine; then copy it to ammi
-agent-run new workspace/<project> <absolute path>/p.bundle <commit>
-agent-run install workspace/<project>
-agent-run refresh workspace/<project> <absolute path>/p.bundle <commit>
-agent-run result workspace/<project> <absolute path of a new file>
+agent-run new opencode/<project> <absolute path>/p.bundle <commit>
+agent-run install opencode/<project>
+agent-run refresh opencode/<project> <absolute path>/p.bundle <commit>
+agent-run result opencode/<project> <absolute path of a new file>
 ```
 
-`result` without a slug holds only what is committed on `agent/<project>`. The agent's tasks are on branches of their own: name the task, see [below](#tasks-in-parallel). To remove a project, first [remove its worktrees](#tasks-in-parallel), then `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
+`result` without a slug holds only what is committed on `agent/<project>`. The agent's tasks are on branches of their own: name the task, see [below](#tasks-in-parallel). To remove a project, first [close its tasks](#tasks-in-parallel), then `rm -rf ~/opencode/{projects,worktrees}/<project> ~/opencode/base-commits/<project>.*` as `agent`.
 
 #### Tasks in parallel
 
 Each task can have a git worktree, a branch and ports of its own, up to four at a time in all projects. Two work at once; the model server lets the others wait. Design: [agent-tasks.md](../dev/agent-tasks.md).
-
-For a project that was there before this, once: `agent-run refresh workspace/<project> ...` as above, also with the commit it already has. It sets the `origin/main` that tasks start from.
 
 **Start, native app**: nothing to set. Open the project, start a session, write the task. The agent is told to make a worktree with a short name such as `fix-login` before it changes anything (`task-new`), and to move the session there. At the end it says the name and the branch, `agent/fix-login`; you can also give the name in the task. A question that changes nothing gets no worktree.
 
@@ -449,35 +449,57 @@ Either way the worktree has the packages of the lock file and starts from the co
 
 | Message | Do |
 |---------|----|
-| `4 tasks are open, remove one first` | Remove a worktree, see below |
+| `4 tasks are open, remove one first` | Close one, see below |
+| `... is not in the project's folder of worktrees` | `agent-run refresh`, also with the commit it already has; or start the session in the main checkout |
 | `no origin/main: run agent-run refresh for this project` | The `refresh` above |
-| `the name '...' is taken, choose another` | The agent takes another name. A removed worktree's branch keeps its name taken: delete old ones, see below |
+| `the name '...' is taken, choose another` | The agent takes another name. The branch of a removed worktree keeps its name taken: close old ones, see below |
 | `a branch named ... already exists` | The same in the web app: try again, the next name is another |
 
-**Find it again**: in the session list, by its title. The name of the worktree is in the web app in the session, under Settings, "Worktrees", and in `agent-run exec workspace/<project> -- git worktree list`.
+**Find it again**: in the session list, by its title. The name of the worktree is in the web app in the session, under Settings, "Worktrees", and in `agent-run tasks`, one line per open task: project, task, age of the last commit, whether there is work that is not committed, and whether it is taken out. "Taken out: no" means commits that no `result` has fetched yet.
 
-**Take it out**: `agent-run result workspace/<project> fix-login <absolute path of a new file>`, then `git fetch <file> agent/fix-login` on your machine.
+**Take it out**: `agent-run result opencode/<project> fix-login <absolute path of a new file>`, then `git fetch <file> agent/fix-login` on your machine.
 
-**Remove it**, whichever way it was made. That frees its place and its ports:
+**Close it** when it is merged, whichever way it was made: `agent-run close opencode/<project> fix-login`. That removes the worktree, the branch and the ports, and frees its place and its name. The sessions stay. It removes nothing, and says why, while there is work that is not committed or commits that no `result` has taken out. To give a task up with all its work: `agent-run close --discard opencode/<project> fix-login`. Nothing is ever removed by itself.
 
-- Native app: tell the agent to remove the task.
-- `agent-run exec workspace/<project> -- task-remove fix-login`. It refuses when there is work that is not committed; `--force` before the name deletes that work.
-- Web app: Settings, "Worktrees", delete. Work that is not committed is lost; the app warns.
+Two other ways remove only the worktree and free its place, but keep the branch, and with it the name: telling the agent to remove the task, and in the web app Settings, "Worktrees", delete (work that is not committed is lost; the app warns). `result` and `close` still work afterwards.
 
-The sessions stay, and so does the branch, whatever the web app says: `result` still works. To delete that too: `agent-run exec workspace/<project> -- git branch -D agent/fix-login`.
+#### Move from `~/tasks`
+
+Until December 2026 everything was in `~/tasks`. The server starts with new, empty folders, and nothing reads the old ones; `~/tasks` stays until you delete it. Take out finished work before the switch, with the old `agent-run result workspace/...`. After it, as `agent`:
+
+```bash
+# Optional: keep the old sessions. Before you use the new server, whose own home is still empty.
+mv ~/opencode/opencode-home ~/opencode/opencode-home.empty
+mv ~/tasks/workspace/home ~/opencode/opencode-home
+pkill -KILL -U agent -f 'serve --stdio'                           # launchd starts it again within 30 seconds
+
+# Each project anew.
+agent-run new opencode/<project> <absolute path>/p.bundle <commit>
+agent-run install opencode/<project>
+```
+
+With the old home, tell the server where each project is now; until then the web app cannot make worktrees for it. `<id>` is in the first answer, beside the old folder:
+
+```bash
+api() { sed 's/.*/user = "opencode:&"/' /etc/agent-account/opencode-password | curl -q -sS -K - --noproxy '*' -H 'content-type: application/json' "$@"; }
+api http://127.0.0.1:47110/api/project
+api -X PATCH -d '{"canonical":"/Users/agent/opencode/projects/<project>"}' http://127.0.0.1:47110/api/project/<id>
+```
+
+Old sessions can be read, and keep their old folder: before you go on in one, tell the agent to move the session to `/Users/agent/opencode/projects/<project>`. Without the old home, set the "Worktree startup script" [again](#tasks-in-parallel).
 
 #### Good to know
 
-- The agent does everything without asking: the sandbox is the wall, not OpenCode's permissions. It can read and change every project in the workspace, and the sessions.
+- The agent does everything without asking: the sandbox is the wall, not OpenCode's permissions. It can read and change every project there, and the sessions.
 - A project's `opencode.json`, `.opencode` and plugins are ignored. The server's own settings are in the Nix store. The agent is told to read the project's `AGENTS.md`. Settings in its home (`~/.config/opencode`) are not loaded, but skills in `~/.agents/skills` are, as soon as they are there: the agent can leave itself instructions for later sessions, in all projects, until the server starts again. They open nothing that it could not do anyway.
 - The agent can get the server's own password (`opencode-password`), but not yours: the forward checks yours and passes on the other. Do not trust what a page shows. The forward keeps pages from loading or sending anything elsewhere, but not a link that you open, nor what the phone app loads itself.
 - Never use a link with `auth_token=`: it holds the password. The forward refuses it.
 - New password: write `way-in-password` again as above. Within a minute it signs out every device. The server's own, `opencode-password`: also `sudo pkill -KILL -U agent`, which ends other tasks too.
-- Logs: `/var/log/agent-opencode/serve.log` (why it does not start), `/var/log/agent-proxy/opencode-in.log`, and, as `agent`, `~/tasks/workspace/home/serve.log` (the run before: `.1`) and `~/tasks/workspace/home/.local/share/opencode/log`.
+- Logs: `/var/log/agent-opencode/serve.log` (why it does not start), `/var/log/agent-proxy/opencode-in.log`, and, as `agent`, `~/opencode/opencode-home/serve.log` (the run before: `.1`) and `~/opencode/opencode-home/.local/share/opencode/log`.
 - Login refused ("agent-proxy: password needed"): `login refused` in `/var/log/agent-proxy/opencode-in.log` says whether the user name or the password is wrong, or whether the password is the server's own; each reason at most once a minute, and with a wrong user name nothing about the password. The right one is in `/etc/agent-account/way-in-password`, not in `opencode-password`; the user name is `opencode`, in lower case.
 - "port 47110 is taken": something the agent started has it; `sudo pkill -KILL -U agent`.
 
-**Off**: `my.agentAccount.opencode.enable = false`, `just switch`, then `sudo rm /etc/agent-account/{opencode-password,opencode-clients,way-in-password}`. The workspace stays until it is [deleted like a task](#run-a-task).
+**Off**: `my.agentAccount.opencode.enable = false`, `just switch`, then `sudo rm /etc/agent-account/{opencode-password,opencode-clients,way-in-password}`. `~/opencode` stays until you delete it.
 
 ### What the rules do not cover
 

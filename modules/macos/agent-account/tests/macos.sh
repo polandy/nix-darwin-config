@@ -3,7 +3,7 @@
 set -euxo pipefail
 [ "${CI-}" = true ]
 S=$(mktemp -d)
-T=/Users/agent/tasks/t
+T=/Users/agent/experiments/t
 sudo sysadminctl -addUser agent
 sudo createhomedir -c -u agent >/dev/null
 sudo mkdir -p /etc/agent-account /Users/andy
