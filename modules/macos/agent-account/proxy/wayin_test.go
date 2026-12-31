@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log"
@@ -12,25 +13,36 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
+var testKeys = keys{outside: "outside-password-1234", server: "server-password-1234"}
+
+func basic(password string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte("opencode:"+password))
+}
+
 func wayInTo(t *testing.T, server *httptest.Server) (string, *syncBuffer) {
 	t.Helper()
 	out := &syncBuffer{}
-	front := httptest.NewServer(newWayIn(netip.MustParseAddrPort(server.Listener.Addr().String()), log.New(out, "", 0)))
+	front := httptest.NewServer(newWayIn(netip.MustParseAddrPort(server.Listener.Addr().String()), testKeys, log.New(out, "", 0)))
 	t.Cleanup(front.Close)
 	return front.URL, out
 }
 
-// opencode compares Origin with Host, and signs in by cookie or header.
+func get(url string) (*http.Response, error) {
+	req, _ := http.NewRequest("GET", url, nil)
+	req.Header.Set("Authorization", basic(testKeys.outside))
+	return http.DefaultClient.Do(req)
+}
+
+// opencode compares Origin with Host.
 func TestWayInPassesRequestAndEvents(t *testing.T) {
 	next := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "code.example" || r.Header.Get("Authorization") != "Basic x" || r.URL.String() != "/api/a%2Fb?q=1" {
+		if r.Host != "code.example" || r.Header.Get("Authorization") != basic(testKeys.server) || r.URL.String() != "/api/a%2Fb?q=1" {
 			t.Errorf("got %s %s %v", r.Host, r.URL, r.Header)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -44,7 +56,7 @@ func TestWayInPassesRequestAndEvents(t *testing.T) {
 	url, out := wayInTo(t, server)
 	req, _ := http.NewRequest("GET", url+"/api/a%2Fb?q=1", nil)
 	req.Host = "code.example"
-	req.Header.Set("Authorization", "Basic x")
+	req.Header.Set("Authorization", basic(testKeys.outside))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +97,7 @@ func TestWayInCarriesWebSockets(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	io.WriteString(conn, "GET /api/pty HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	io.WriteString(conn, "GET /api/pty HTTP/1.1\r\nHost: x\r\nAuthorization: "+basic(testKeys.outside)+"\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
 	reader := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(reader, nil)
 	if err != nil || resp.StatusCode != 101 {
@@ -110,7 +122,7 @@ func TestWayInAddsPolicy(t *testing.T) {
 	}))
 	defer server.Close()
 	url, _ := wayInTo(t, server)
-	resp, err := http.Get(url)
+	resp, err := get(url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +141,7 @@ func TestWayInServerDown(t *testing.T) {
 	server := httptest.NewServer(nil)
 	url, out := wayInTo(t, server)
 	server.Close()
-	resp, err := http.Get(url + "/?q=hush")
+	resp, err := get(url + "/?q=hush")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +175,7 @@ func TestWayInRefuses(t *testing.T) {
 	} {
 		req, _ := http.NewRequest(cmp.Or(c.method, "POST"), url+c.path, nil)
 		req.Host = "code.example"
+		req.Header.Set("Authorization", basic(testKeys.outside))
 		if c.header != "" {
 			req.Header.Set(c.header, c.value)
 		}
@@ -192,6 +205,7 @@ func marker(t *testing.T, content string, age time.Duration) string {
 
 // The port stays shut while pf does not limit it.
 func TestWayInNeedsFilter(t *testing.T) {
+	outside, server := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.server)
 	for name, file := range map[string]string{
 		"no marker":  filepath.Join(t.TempDir(), "missing"),
 		"no clients": marker(t, "0\n", 0),
@@ -200,7 +214,7 @@ func TestWayInNeedsFilter(t *testing.T) {
 		"no option":  "",
 	} {
 		logFile := filepath.Join(t.TempDir(), "log")
-		if err := run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file}, me); err == nil {
+		if err := run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server}, me); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 		if got, _ := os.ReadFile(logFile); strings.Contains(string(got), "listening") {
@@ -212,9 +226,12 @@ func TestWayInNeedsFilter(t *testing.T) {
 func TestWayInEndsWithFilter(t *testing.T) {
 	recheck = time.Millisecond
 	defer func() { recheck = 30 * time.Second }()
+	outside, server := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.server)
 	file, logFile := marker(t, "1\n", 0), filepath.Join(t.TempDir(), "log")
 	ended := make(chan error, 1)
-	go func() { ended <- run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file}, me) }()
+	go func() {
+		ended <- run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server}, me)
+	}()
 	for listening := false; !listening; {
 		select {
 		case err := <-ended:
@@ -230,54 +247,138 @@ func TestWayInEndsWithFilter(t *testing.T) {
 	}
 }
 
-// A sign-on in front of sibling sites sets its cookie on the parent domain, so the browser sends it here too.
-func TestWayInPassesOnlyOwnCookies(t *testing.T) {
-	for _, upgrade := range []string{"", "Connection: Upgrade\r\nUpgrade: websocket\r\n"} {
-		asked := make(chan []string, 1)
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			asked <- r.Header.Values("Cookie")
-			conn, _, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer conn.Close()
-			cookies := "Set-Cookie: opencode_session=1.a; Max-Age=60; Path=/; HttpOnly; SameSite=Lax\r\n" +
-				"Set-Cookie: opencode_session_8443=2.b\r\n" +
-				"Set-Cookie: opencode_session=evil; Domain=example\r\n" +
-				"Set-Cookie: opencode_session=3.c; Domain=example; Domain=\r\n" +
-				"Set-Cookie: sso=evil\r\n" +
-				"Set-Cookie: opencode_session_x=evil\r\n"
-			status := "200 OK"
-			if upgrade != "" {
-				status = "101 Switching Protocols"
-			}
-			io.WriteString(conn, "HTTP/1.1 103 Early Hints\r\nSet-Cookie: early=evil\r\nLink: <https://elsewhere.example>\r\n\r\n"+
-				"HTTP/1.1 "+status+"\r\n"+upgrade+cookies+"\r\n")
-		}))
-		defer server.Close()
-		url, _ := wayInTo(t, server)
-		conn, err := net.Dial("tcp", strings.TrimPrefix(url, "http://"))
+func passwordFile(t *testing.T, content string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "password")
+	if err := os.WriteFile(file, []byte(content+"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// The agent can be the server, so nothing passes without the password, and that one never does.
+func TestWayInKeepsPassword(t *testing.T) {
+	asked := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var all strings.Builder
+		r.Write(&all)
+		asked <- all.String()
+		w.Header().Add("Set-Cookie", "planted=evil; Domain=example")
+	}))
+	defer server.Close()
+	url, out := wayInTo(t, server)
+	ask := func(header http.Header) *http.Response {
+		req, _ := http.NewRequest("GET", url, nil)
+		req.Header = header
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close()
-		io.WriteString(conn, "GET /api/pty HTTP/1.1\r\nHost: x\r\n"+upgrade+
-			"Cookie: sso=secret; opencode_session=1.a; opencode_session_8443=2.b; xopencode_session=secret\r\nCookie: opencode_session_x=secret\r\n\r\n")
-		if got := <-asked; !slices.Equal(got, []string{"opencode_session=1.a; opencode_session_8443=2.b"}) {
-			t.Errorf("%q: passed on %q", upgrade, got)
+		resp.Body.Close()
+		return resp
+	}
+	signedIn := func(what string, resp *http.Response) {
+		t.Helper()
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s: %d", what, resp.StatusCode)
 		}
-		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		if err != nil {
-			t.Fatal(err)
+		got := <-asked
+		if !strings.Contains(got, basic(testKeys.server)) || strings.Contains(got, basic(testKeys.outside)) || strings.Contains(got, "Cookie") {
+			t.Errorf("%s: the server got %s", what, got)
 		}
-		if resp.StatusCode == http.StatusEarlyHints {
-			t.Errorf("%q: interim answer passed on: %v", upgrade, resp.Header)
-			continue
+	}
+
+	resp := ask(http.Header{"Authorization": {basic(testKeys.outside)}, "Cookie": {"sso=secret"}})
+	signedIn("password", resp)
+	cookies := resp.Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "__Host-agent_way_in" || !cookies[0].HttpOnly || !cookies[0].Secure || cookies[0].Path != "/" || cookies[0].Domain != "" {
+		t.Fatalf("cookies %v", resp.Header.Values("Set-Cookie"))
+	}
+	session := cookies[0].Name + "=" + cookies[0].Value
+	resp = ask(http.Header{"Cookie": {"sso=secret; " + session}})
+	signedIn("cookie", resp)
+	if got := resp.Header.Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("cookies %q", got)
+	}
+	// The web app may send an old password of its own.
+	signedIn("cookie and wrong password", ask(http.Header{"Cookie": {session}, "Authorization": {basic("old")}}))
+
+	now := time.Now()
+	for name, header := range map[string]http.Header{
+		"nothing":               {},
+		"wrong":                 {"Authorization": {basic("wrong")}},
+		"empty":                 {"Authorization": {basic("")}},
+		"the server's password": {"Authorization": {basic(testKeys.server)}},
+		"another user":          {"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("x:"+testKeys.outside))}},
+		"cookie changed":        {"Cookie": {strings.Replace(session, "=", "=9", 1)}},
+		"cookie by the agent":   {"Cookie": {sessionCookie + "=" + keys{outside: testKeys.server}.session(now.Add(time.Hour))}},
+		"cookie run out":        {"Cookie": {sessionCookie + "=" + testKeys.session(now.Add(-time.Second))}},
+		"half a cookie":         {"Cookie": {sessionCookie + "=1"}},
+		"ticket":                {"Upgrade": {"websocket"}, "Connection": {"Upgrade"}},
+	} {
+		resp := ask(header)
+		if resp.StatusCode != 401 || resp.Header.Get("WWW-Authenticate") == "" || len(resp.Cookies()) != 0 {
+			t.Errorf("%s: %d %v", name, resp.StatusCode, resp.Header)
 		}
-		want := []string{"opencode_session=1.a; Path=/; Max-Age=60; HttpOnly; SameSite=Lax", "opencode_session_8443=2.b", "opencode_session=3.c"}
-		if got := resp.Header.Values("Set-Cookie"); !slices.Equal(got, want) {
-			t.Errorf("%q: cookies %q", upgrade, got)
+	}
+	select {
+	case got := <-asked:
+		t.Errorf("reached the server: %s", got)
+	default:
+	}
+	// A dialog on a request of the page's own would only disturb.
+	if resp := ask(http.Header{"Sec-Fetch-Mode": {"cors"}}); resp.StatusCode != 401 || resp.Header.Get("WWW-Authenticate") != "" {
+		t.Errorf("fetch: %d %v", resp.StatusCode, resp.Header)
+	}
+	if strings.Contains(out.String(), testKeys.outside) {
+		t.Errorf("log %s", out)
+	}
+}
+
+func TestReadKeys(t *testing.T) {
+	good, other := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.server)
+	if got, err := readKeys(good, other, me); err != nil || got != testKeys {
+		t.Fatalf("%v, %v", got, err)
+	}
+	open, writable := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.outside)
+	if err := errors.Join(os.Chmod(open, 0o644), os.Chmod(writable, 0o660)); err != nil {
+		t.Fatal(err)
+	}
+	for name, files := range map[string][2]string{
+		"missing":          {filepath.Join(t.TempDir(), "x"), other},
+		"no server's":      {good, filepath.Join(t.TempDir(), "x")},
+		"empty":            {passwordFile(t, ""), other},
+		"short":            {passwordFile(t, "short"), other},
+		"two lines":        {passwordFile(t, testKeys.outside+"\nx"), other},
+		"the same":         {good, good},
+		"everyone reads":   {open, other},
+		"its group writes": {writable, other},
+	} {
+		if _, err := readKeys(files[0], files[1], me); err == nil || strings.Contains(err.Error(), testKeys.outside) {
+			t.Errorf("%s: %v", name, err)
 		}
+	}
+	if _, err := readKeys(good, other, me+1); err == nil {
+		t.Error("another owner passes")
+	}
+}
+
+// Interim answers pass ModifyResponse by.
+func TestWayInDropsInterimAnswers(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", "<https://elsewhere.example>")
+		w.WriteHeader(http.StatusEarlyHints)
+	}))
+	defer server.Close()
+	url, _ := wayInTo(t, server)
+	conn, err := net.Dial("tcp", strings.TrimPrefix(url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: "+basic(testKeys.outside)+"\r\n\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || resp.StatusCode != 200 {
+		t.Errorf("%v, %v", resp, err)
 	}
 }
