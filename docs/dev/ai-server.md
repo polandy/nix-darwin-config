@@ -17,16 +17,15 @@ Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
 
 | Part | Size | Where it comes from |
 |------|------|---------------------|
-| Second engine, later | 122 | What is left for its model and caches; 146 before ComfyUI |
-| Chat model | 40 | Limit of the memory watcher. 17 fresh; the most seen on ammi was 43.7 GB |
-| embeddinggemma | 1 | 0.7 GB measured on ammi |
+| Second engine, later | 70 | What is left for its model and caches |
+| Two loaded Ollama models | 93 | Measured on `amst`: `qwen3.8-flash-next:125b-a6b-nvfp4` and `qwen3.8-local:27b-4bit` together wire 97 to 100 GB. `maxLoadedModels = 2` keeps it at two; the configured chat model with embeddinggemma needs less: up to 41, the memory watcher's limit plus 1 |
 | ComfyUI | 24 | Measured on `amst` with Z-Image-Turbo: 21 GB after the first image, 24 GB (22.4 GiB) after the second |
-| Spare | 37 | The chat model can pass its limit while requests run, and MLX needs a workspace per engine |
+| Spare | 37 | A model can pass its limit while requests run, and MLX needs a workspace per engine |
 | **GPU limit** | **224** | 229376 MiB |
 | macOS and everything else | 32 | At least 24 for macOS, the rest for the second engine's processes and agent sessions |
 | **Total** | **256** | |
 
-The two parallel requests per model are for a background job beside a chat. Two long conversations need about 8 GB on top of the model (calculated from ammi's 4 GB for one 55k-token prompt), which the watcher's limit covers. Except for ComfyUI, none of this is measured on `amst`.
+The two parallel requests per model are for a background job beside a chat. Two long conversations need about 8 GB on top of the model (calculated from ammi's 4 GB for one 55k-token prompt), which the watcher's limit covers. These two figures are not measured on `amst`.
 
 Nothing enforces ComfyUI's share: it has no limit of its own on a Mac, and it keeps its models loaded when idle, see [below](#comfyui).
 
@@ -35,6 +34,7 @@ Disk: the chat model takes about 17 GB in `~/.ollama/models`, ComfyUI's models a
 ## Design decisions
 
 - **LAN, no Tailscale**, like ammi: the clients are on the LAN, and a pf allowlist guards the port because Ollama has no authentication. The allowed addresses are only on the Mac, never in this public repo.
+- **No cloud models:** every Ollama server in this repo (`amst`, ammi, coolermaster) starts with `OLLAMA_NO_CLOUD=1`, so a request that names a cloud model gets a 403 instead of being forwarded to ollama.com; local models and pulls work as before. After a switch and a restart of Ollama, `curl -s http://127.0.0.1:11434/api/status` on the host must show `"cloud":{"disabled":true,"source":"env"}`.
 - **One list of SSH keys** for ammi and `amst`: `modules/macos/headless/authorized-keys.nix`.
 - **One minimal Dock** on ammi and `amst`, set in `modules/macos/headless`: it hides automatically and holds Finder, Safari, System Settings, Terminal and Activity Monitor. A switch replaces apps pinned by hand.
 - **`bootstrap.sh` checks the SSH keys before the switch**, because the switch turns off passwords and `~/.ssh/authorized_keys`. It stops if a key that can log in now is not in the configuration, or if it runs over SSH without any key installed.

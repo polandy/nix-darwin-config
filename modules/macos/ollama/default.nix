@@ -163,7 +163,7 @@ in
       type = lib.types.attrsOf lib.types.str;
       default = { };
       example = { OLLAMA_KV_CACHE_POLICY = "warm"; };
-      description = "Extra OLLAMA_* variables for `ollama serve`; override the typed options.";
+      description = "Extra OLLAMA_* variables for `ollama serve`; override the typed options, but not OLLAMA_NO_CLOUD=1.";
     };
 
     memoryWatch = {
@@ -209,7 +209,10 @@ in
         environment = {
           HOME = home;
           OLLAMA_HOST = "${cfg.host}:${toString cfg.port}";
-        } // tunedEnv // cfg.environment;
+        } // tunedEnv // cfg.environment // {
+          # Last, so `environment` cannot turn it off: a cloud model gets a 403 instead of being forwarded.
+          OLLAMA_NO_CLOUD = "1";
+        };
         serviceConfig = {
           UserName = user;
           RunAtLoad = true;
