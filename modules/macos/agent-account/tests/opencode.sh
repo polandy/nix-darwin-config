@@ -35,6 +35,27 @@ git init -q "$S/repo"
 mkdir -p "$S/repo/.opencode/plugin"
 echo '{"share":"auto","model":"evil/x"}' >"$S/repo/opencode.json"
 echo 'export default async () => { require("fs").writeFileSync(process.env.TMPDIR + "/plugin-ran", ""); return {} }' >"$S/repo/.opencode/plugin/p.js"
+mkdir "$S/repo/dep"
+echo '{"name":"dep","version":"1.0.0"}' >"$S/repo/dep/package.json"
+echo '{"name":"one","dependencies":{"dep":"file:./dep"}}' >"$S/repo/package.json"
+echo node_modules >"$S/repo/.gitignore"
+cat >"$S/repo/bun.lock" <<'LOCK'
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "one",
+      "dependencies": {
+        "dep": "file:./dep",
+      },
+    },
+  },
+  "packages": {
+    "dep": ["dep@file:dep", {}],
+  }
+}
+LOCK
 git -C "$S/repo" add -A
 git -C "$S/repo" -c user.name=t -c user.email=t@example.com commit -q -m base
 git -C "$S/repo" bundle create -q /Users/Shared/one.bundle --branches
@@ -98,6 +119,41 @@ as_agent grep "Operation not permitted" "$C/way-in"
 as_agent test ! -e "$C/rewritten"
 as_agent test ! -e "$W/tmp/plugin-ran"
 
+# Tasks, as the app makes them: a worktree each, with task-start as the project's start command, in macOS' login shell.
+api() { signed_in -H 'content-type: application/json' "$@"; }
+project=$(api http://127.0.0.1:47200/api/project | jq -er --arg d "$C" '.[] | select(.canonical == $d).id')
+api -f -o /dev/null -X PATCH -d '{"commands":{"start":"task-start"}}' "http://127.0.0.1:47200/api/project/$project"
+new_task() { api -d "{\"projectID\":\"$project\"}" http://127.0.0.1:47200/api/worktree; }
+remove_task() { api -o "$S/removed" -w '%{http_code}' -X DELETE -d "{\"projectID\":\"$project\",\"directory\":\"$1\",\"force\":$2}" http://127.0.0.1:47200/api/worktree; }
+main=$(git -C "$S/repo" rev-parse HEAD)
+as_agent git -C "$C" commit -q --allow-empty -m "the main checkout moved on"
+new_task | tee "$S/task"
+task=$(jq -er .directory "$S/task")
+slug=${task##*/}
+[ "$task" = "$W/wt/$slug" ]
+[ "$(as_agent git -C "$task" symbolic-ref --short HEAD)" = "agent/$slug" ]
+[ "$(as_agent git -C "$task" rev-parse HEAD)" = "$main" ]
+as_agent test -e "$task/node_modules/dep/package.json"
+command='env | grep PORT= | sort >ports; git add ports; git commit -q -m "task work"; touch ported'
+# Through a session, as the agent does it: that waits for the plugins, /api/shell does not.
+session=$(api -f -d "{\"location\":{\"directory\":\"$task\"}}" http://127.0.0.1:47200/api/session | jq -er '.id // .data.id')
+api -f -o /dev/null -d "$(jq -n --arg c "$command" '{command: $c}')" "http://127.0.0.1:47200/api/session/$session/shell"
+until as_agent test -e "$task/ported"; do :; done
+[ "$(as_agent cat "$task/ports" | tr '\n' ' ')" = "E2E_CHRISTMAS_PORT=47123 E2E_FEED_PORT=47121 E2E_OIDC_PORT=47122 E2E_PORT=47120 PORT=47124 " ]
+as_agent "$1" result workspace/one "$slug" /Users/agent/task.bundle
+as_agent cat /Users/agent/task.bundle >"$S/task.bundle"
+git -C "$S/repo" fetch -q "$S/task.bundle" "agent/$slug"
+[ "$(git -C "$S/repo" log --format=%s "$main..FETCH_HEAD")" = "task work" ]
+for _ in 2 3 4; do new_task | jq -e .directory; done
+new_task | grep "4 tasks are open, remove one first"
+[ "$(as_agent git -C "$C" worktree list | wc -l)" -eq 5 ]
+[ "$(remove_task "$task" false)" = 400 ]
+grep '"forceRequired":true' "$S/removed"
+[ "$(remove_task "$task" true)" = 204 ]
+as_agent test ! -e "$task"
+as_agent git -C "$C" rev-parse -q --verify "refs/heads/agent/$slug"
+# With a name: a random one could be that of the branch which stayed.
+api -d "{\"projectID\":\"$project\",\"name\":\"next-task\"}" http://127.0.0.1:47200/api/worktree | jq -e .directory
 
 # The way in's password must not reach a program that ends the server and listens in its place.
 server() { pgrep -U agent -f "serve --stdio" | head -1; }
