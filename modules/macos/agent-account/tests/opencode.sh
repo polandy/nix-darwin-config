@@ -41,6 +41,10 @@ git -C "$S/repo" bundle create -q /Users/Shared/one.bundle --branches
 chmod a+r /Users/Shared/one.bundle
 as_agent "$1" new workspace/one /Users/Shared/one.bundle "$(git -C "$S/repo" rev-parse HEAD)"
 
+# Nor do settings that the agent leaves in its home.
+as_agent mkdir -p "$W/home/.config/opencode"
+as_agent tee "$W/home/.config/opencode/opencode.json" <<<'{"model":"evil/home"}'
+
 sudo install -m 644 /dev/null /etc/agent-account/refused-names
 for plist in "$2" "$3" "$4"; do
   to=/Library/LaunchDaemons/$(plutil -extract Label raw "$plist").plist

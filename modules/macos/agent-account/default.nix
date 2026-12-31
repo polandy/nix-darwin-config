@@ -110,6 +110,8 @@ let
       MODEL_SERVER_FILE = modelServerFile;
       ALLOWED_HOSTS = toString cfg.allowedHosts;
       UNLISTED = "github.com";
+      # A public name of 127.0.0.1.
+      INSIDE_NAME = "localtest.me";
       CLOSED = toString ([ "127.0.0.1:22" "[::1]:22" ]
         ++ lib.optional ollama.enable "127.0.0.1:${toString ollama.port}"
         ++ lib.optional cfg.opencode.enable "127.0.0.1:${toString ports.wayIn}"
