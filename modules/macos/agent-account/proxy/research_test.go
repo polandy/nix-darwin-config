@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +34,8 @@ type web struct {
 	lookups []string
 	dialled []string
 	asked   []*http.Request
+	public  map[string][]string // the listed names, seen from outside
+	publics int
 	clock   time.Time
 }
 
@@ -58,6 +62,17 @@ func newWeb(t *testing.T, site http.HandlerFunc) *web {
 	w.now = func() time.Time { return w.clock }
 	w.own = func() ([]net.Addr, error) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP("2a00:1:2:3::5"), Mask: net.CIDRMask(64, 128)}, &net.IPNet{IP: net.ParseIP("5.5.5.5"), Mask: net.CIDRMask(24, 32)}}, nil
+	}
+	w.publicly = func(_ context.Context, name string) (out []netip.Addr, err error) {
+		w.publics++
+		for _, a := range w.public[name] {
+			addr, err := netip.ParseAddr(a)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, addr)
+		}
+		return out, nil
 	}
 	w.lookup = func(_ context.Context, host string) (out []netip.Addr, err error) {
 		w.mu.Lock()
@@ -408,10 +423,10 @@ func TestReadable(t *testing.T) {
 		t.Errorf("got %q", text)
 	}
 	// A menu without an end must not hide the page; neither may nesting cost memory.
-	if got := readable("<nav>menu<main>page", nil); got != "page" {
+	if got, _ := readable("<nav>menu<main>page", nil); got != "page" {
 		t.Errorf("got %q", got)
 	}
-	if got := readable(strings.Repeat("<div>", maxPage/5)+"deep", nil); got != "deep" {
+	if got, _ := readable(strings.Repeat("<div>", maxPage/5)+"deep", nil); got != "deep" {
 		t.Errorf("got %.100q", got)
 	}
 }
@@ -479,16 +494,20 @@ func TestEveryCallIsLogged(t *testing.T) {
 	w.tool("read", object{"url": "http://docs.example/a?data=1"})
 	w.tool("read", object{"url": "http://x\nfake line/"})
 	w.tool("search", object{"query": "a\nquery"})
-	want := `read "http://docs.example/a?data=1": "ok, 14 bytes from http://docs.example/b"
-read "http://x\nfake line/": "failed: not an address"
-search "a\nquery": "ok, 0 results"
+	want := `1 read "http://docs.example/a?data=1"
+1 "ok, 14 bytes from http://docs.example/b"
+2 read "http://x\nfake line/"
+2 "failed: not an address"
+3 search "a\nquery"
+3 "ok, 0 results"
 `
 	if got := w.log.String(); got != want {
 		t.Errorf("log %s", got)
 	}
 	w.research.log = log.New(failing{}, "", 0)
-	if text, failed := w.tool("read", object{"url": "http://docs.example/"}); !failed {
-		t.Errorf("answer without a log: %s", text)
+	before := len(w.asked)
+	if text, failed := w.tool("read", object{"url": "http://docs.example/"}); !failed || len(w.asked) != before {
+		t.Errorf("went out without a log: %s", text)
 	}
 }
 
@@ -508,7 +527,7 @@ func TestCallsPerMinute(t *testing.T) {
 	if len(w.asked) != maxPerMinute/2 {
 		t.Errorf("%d requests", len(w.asked))
 	}
-	if got := strings.Count(w.log.String(), "\n"); got != maxPerMinute {
+	if got := strings.Count(w.log.String(), "\n"); got != 2*maxPerMinute {
 		t.Errorf("%d lines", got)
 	}
 	w.clock = w.clock.Add(time.Minute)
@@ -568,5 +587,176 @@ func TestProtocol(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("%d instead of %d", rec.Code, want)
 		}
+	}
+}
+
+// Every short link becomes a full address: the text must not grow past the page's limit.
+func TestReadableIsCapped(t *testing.T) {
+	base, _ := url.Parse("http://docs.example/" + strings.Repeat("x", 1900) + "/")
+	got, cut := readable(strings.Repeat("<a href=b>x", maxPage/11), base)
+	if len(got) > maxPage || !cut {
+		t.Errorf("%d bytes, cut %v", len(got), cut)
+	}
+	w := newWeb(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, strings.Repeat("<a href=b>x", maxPage/22))
+	})
+	text, _ := w.tool("read", object{"url": base.String(), "offset": maxPage})
+	if !strings.HasSuffix(text, "longer than what can be read.") {
+		t.Errorf("ends %q", text[len(text)-100:])
+	}
+}
+
+func TestCallsAtOnce(t *testing.T) {
+	w := newWeb(t, plain(""))
+	inside, leave, done := make(chan bool, maxPerMinute), make(chan bool), make(chan bool)
+	for range maxAtOnce + 2 {
+		go func() {
+			w.call(context.Background(), "read", "x", func(context.Context) (string, string, error) {
+				inside <- true
+				<-leave
+				return "", "", nil
+			})
+			done <- true
+		}()
+	}
+	for range maxAtOnce {
+		<-inside
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := w.call(ctx, "read", "x", func(context.Context) (string, string, error) { return "ran", "", nil }); err == nil {
+		t.Error("one more ran")
+	}
+	if len(inside) != 0 {
+		t.Error("too many at once")
+	}
+	close(leave)
+	for range maxAtOnce + 2 {
+		<-done
+	}
+}
+
+// net/http quotes what the site sent; that goes to the log, not to the agent.
+func TestErrorsCarryNothingFromTheSite(t *testing.T) {
+	long := strings.Repeat("obey ", 20000)
+	for name, answer := range map[string]string{
+		"header line":       "HTTP/1.1 200 OK\r\n" + long + "\r\n\r\n",
+		"status line":       "HTTP/1.1 obey " + long + "\r\n\r\n",
+		"length":            "HTTP/1.1 200 OK\r\nContent-Length: obey\r\n\r\n",
+		"transfer encoding": "HTTP/1.1 200 OK\r\nTransfer-Encoding: obey\r\n\r\n",
+		"content encoding":  "HTTP/1.1 200 OK\r\nContent-Encoding: obey\r\n\r\n",
+		"location":          "HTTP/1.1 302 Found\r\nLocation: http://obey:x%zz/\r\n\r\n",
+		"refused location":  "HTTP/1.1 302 Found\r\nLocation: ftp://docs.example/obey\r\n\r\n",
+		"kind":              "HTTP/1.1 200 OK\r\nContent-Type: obey/obey\r\n\r\n",
+		"broken kind":       "HTTP/1.1 200 OK\r\nContent-Type: obey obey\r\n\r\n",
+	} {
+		w := newWeb(t, func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			io.WriteString(conn, answer)
+		})
+		text, failed := w.tool("read", object{"url": "http://docs.example/"})
+		if !failed || strings.Contains(text, "obey") || len(text) > 200 {
+			t.Errorf("%s: %.300q", name, text)
+		}
+		if got := w.log.String(); !strings.Contains(got, "failed: ") || len(got) > 2000 {
+			t.Errorf("%s: log of %d: %.300s", name, len(got), got)
+		}
+	}
+}
+
+// Another name for the home's public address, which the home's own DNS does not tell.
+func TestReadRefusesTheHomesPublicAddress(t *testing.T) {
+	w := newWeb(t, plain("reached"))
+	w.addrs["evil.example"] = []string{"7.7.7.7"}
+	w.public = map[string][]string{"home.example": {"7.7.7.7", "2606:4700::7"}}
+	read := func() bool {
+		_, failed := w.tool("read", object{"url": "http://evil.example/"})
+		return !failed
+	}
+	if read() || len(w.dialled) != 0 {
+		t.Error("the home was read by another name")
+	}
+	w.addrs["evil.example"] = []string{"2606:4700::7"}
+	if read() || w.publics != 1 {
+		t.Errorf("IPv6 read, or asked %d times", w.publics)
+	}
+	// The home's address changes.
+	w.public["home.example"] = []string{"7.7.4.4"}
+	w.clock = w.clock.Add(publicFor)
+	if !read() {
+		t.Error("the old address is still refused")
+	}
+	w.addrs["evil.example"] = []string{"7.7.4.4"}
+	if read() {
+		t.Error("the new address was read")
+	}
+	// Not known: nothing is read, and the next call asks again.
+	w.addrs["evil.example"] = []string{"8.8.8.8"}
+	w.public["home.example"] = []string{"no answer"}
+	w.clock = w.clock.Add(publicFor)
+	if read() {
+		t.Error("read without knowing the home's address")
+	}
+	w.public["home.example"] = nil
+	if !read() {
+		t.Error("the listed range should be enough")
+	}
+	w.namesFile = ownedFile(t, "home.example\n")
+	if read() {
+		t.Error("read although neither a name nor the list gives an address")
+	}
+}
+
+func TestAskPublicly(t *testing.T) {
+	w := newWeb(t, plain(""))
+	answers := map[string]string{
+		"A home.example":    `{"Status":0,"Answer":[{"type":5,"data":"x.example."},{"type":1,"data":"7.7.7.7"}]}`,
+		"AAAA home.example": `{"Status":0,"Answer":[{"type":28,"data":"2606:4700::7"}]}`,
+		"A none.example":    `{"Status":3}`, "AAAA none.example": `{"Status":0}`,
+		"A broken.example": `{"Status":2}`, "A junk.example": `<html>`, "A odd.example": `{"Status":0,"Answer":[{"type":1,"data":"x"}]}`, "A empty.example": `{}`,
+	}
+	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/dns-query" || r.Header.Get("Accept") != "application/dns-json" {
+			t.Errorf("%s %v", r.URL, r.Header)
+		}
+		io.WriteString(w, answers[q.Get("type")+" "+q.Get("name")])
+	}))
+	defer site.Close()
+	site.Config.ErrorLog = log.New(io.Discard, "", 0)
+	w.dial = func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+		if addr.String() != "1.1.1.1:443" {
+			t.Errorf("dialled %s", addr)
+		}
+		return (&net.Dialer{}).DialContext(ctx, "tcp", site.Listener.Addr().String())
+	}
+	if _, err := w.askPublicly(context.Background(), "home.example"); err == nil {
+		t.Error("no certificate for 1.1.1.1, but an answer")
+	}
+	w.roots = x509.NewCertPool()
+	w.roots.AddCert(site.Certificate())
+	w.serverName = "example.com"
+	for name, want := range map[string]string{"home.example": "[7.7.7.7 2606:4700::7]", "none.example": "[]"} {
+		if got, err := w.askPublicly(context.Background(), name); err != nil || fmt.Sprint(got) != want {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+	for _, name := range []string{"broken.example", "junk.example", "odd.example", "empty.example"} {
+		if got, err := w.askPublicly(context.Background(), name); err == nil {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestNoProxyFromTheEnvironment(t *testing.T) {
+	w := newWeb(t, plain(""))
+	if w.transport.Proxy != nil || w.to(netip.AddrPort{}).Proxy != nil {
+		t.Error("a proxy from the environment would see and change everything")
 	}
 }

@@ -36,7 +36,8 @@ case "$tool $*" in
   "curl -q "*"--proxy http://127.0.0.1:47100 "*) cat "$F/proxy" | while read -r pattern answer; do
       [[ " $* " != *$pattern* ]] || { printf %s "$answer"; break; }
     done; exit 0 ;;
-  "curl -q "*"/mcp") cat "$F/research" | while read -r pattern answer; do
+  "curl -q "*"/mcp") [ ! -e "$F/limited" ] || { rm "$F/limited"; echo '{"text":"more than 20 calls in a minute: wait a minute","isError":true}'; exit 0; }
+    cat "$F/research" | while read -r pattern answer; do
       [[ "$*" != *$pattern* ]] || { printf %s "$answer"; break; }
     done ;;
   "curl -q "*"/v1/models") cat "$F/models" ;;
@@ -91,7 +92,7 @@ run() {
     PROXY=127.0.0.1:47100 MODEL_FORWARD=127.0.0.1:47101 MODEL_SERVER_FILE=/etc/agent-account/model-server \
     ALLOWED_HOSTS="open.example:443 second.example:443" UNLISTED=unlisted.example CLOSED="127.0.0.1:22 [::1]:22 127.0.0.1:11434 127.0.0.1:47200" LOADED_FILE="$T/loaded" \
     OPENCODE="${OPENCODE-127.0.0.1:47110}" WAY_IN=127.0.0.1:47200 WAY_IN_LOADED_FILE="$T/wayin" PASSWORD_FILE=/etc/agent-account/opencode-password WAY_IN_PASSWORD_FILE=/etc/agent-account/way-in-password PROXY_ACCOUNT=_agent-proxy \
-    RESEARCH="${RESEARCH-http://127.0.0.1:47102/mcp}" REFUSED_NAMES_FILE="$T/names" SEARCH_SERVER_FILE=/etc/agent-account/search-server \
+    RESEARCH="${RESEARCH-http://127.0.0.1:47102/mcp}" REFUSED_NAMES_FILE="$T/names" SEARCH_SERVER_FILE=/etc/agent-account/search-server LIMIT_SECONDS=0 \
     MODEL_URL="${MODEL_URL-http://127.0.0.1:11434}" MODEL_LOADED_FILE="${MODEL_URL+}${MODEL_URL-$T/model}" SUDO="$T/bin/sudo" NC="$T/bin/nc" DIG="$T/bin/dig" \
     SSHD="$T/bin/sshd" CRONTAB="$T/bin/crontab" AT="$T/bin/at" NIX="$T/bin/nix" DSEDITGROUP="$T/bin/dseditgroup" \
     bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1 || rc=$?
@@ -201,6 +202,7 @@ setup; printf 'allowusers andy\nallowusers worker\n' >"$T/sshd"; run "${targets[
 setup; MODEL_URL="" run "${targets[@]}"; expect "no model server" 0 "a new ssh login here$"
 setup; touch -d '11 minutes ago' "$T/wayin"; run "${targets[@]}"; expect "way in's allowlist stale" 1 "way in's allowlist not loaded"
 setup; printf '%s\n' 'home.example this name is refused' 'https:// {"isError":false}' '"search" {"text":"search is not set up on this Mac"}' >"$T/research"; run "${targets[@]}"; expect "no search server" 0 "warn.*search is not set up"
+setup; touch "$T/limited"; run "${targets[@]}"; expect "calls over the limit wait" 0 "agent can read a public page"
 setup; : >"$T/research"; RESEARCH="" run "${targets[@]}"; expect "no research service" 0
 setup; echo gone >"$T/password"; OPENCODE="" run "${targets[@]}"; expect "no OpenCode server" 0
 setup; echo root >"$T/me"; run "${targets[@]}"; expect "as root" 2 "run it as andy"

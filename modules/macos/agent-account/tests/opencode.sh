@@ -72,11 +72,14 @@ page() {
 }
 page "$1" https://cache.nixos.org/nix-cache-info | grep "not set up"
 sudo tee /etc/agent-account/refused-names <<<home.example
+# Neither the name nor the list gives an address of the home.
+page "$1" https://cache.nixos.org/nix-cache-info | grep "home's public address is not known"
+sudo tee /etc/agent-account/refused-names <<<$'home.example\n192.0.2.1'
 page "$1" https://cache.nixos.org/nix-cache-info | grep StoreDir
 page "$1" https://home.example/ | grep "this name is refused"
 page "$1" http://127.0.0.1:47101/ | grep '"isError":true'
 if as_agent "$1" exec workspace/one -- cat /var/log/agent-proxy/research.log; then exit 1; fi
-sudo grep 'read "https://home.example/": "failed: this name is refused"' /var/log/agent-proxy/research.log
+sudo grep 'read "https://home.example/"' /var/log/agent-proxy/research.log
 until signed_in "http://127.0.0.1:47200/api/mcp?$at" | grep '"connected"'; do :; done
 
 # What the agent's own shell sees and may do.
