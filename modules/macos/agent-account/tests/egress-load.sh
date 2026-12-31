@@ -4,7 +4,12 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
 loaded='block return out quick on ! lo0 proto tcp all user = 551
-block return out quick on ! lo0 proto udp all user = 551'
+block return out quick on ! lo0 proto udp all user = 551
+block return out quick on lo0 proto udp all user = 551
+block return out quick on lo0 proto tcp from any to any port 47100 <> 47199 user = 551 flags S/SA'
+sent='block return out quick on ! lo0 proto { tcp udp } all user 551
+block return out quick on lo0 proto udp all user 551
+block return out quick on lo0 proto tcp from any to any port 47100 <> 47199 user 551 flags S/SA'
 
 setup() { # the state after a boot: pf off, no rule
   T=$(mktemp -d)
@@ -17,6 +22,7 @@ case "$*" in
     left=$(cat "$F/busy"); [ "$left" = 0 ] || { echo $((left - 1)) >"$F/busy"; echo busy >&2; exit 1; }; cp "$F/lists" "$F/anchor" ;;
   "-a com.apple/000-agent-egress -s rules") [ ! -e "$F/list_fails" ] && cat "$F/anchor" ;;
   "-s rules") cat "$F/main" ;;
+  "-v -s Interfaces -i lo0") cat "$F/lo0" ;;
   "-s info") echo "Status: $(cat "$F/status")" ;;
   -E) [ ! -e "$F/enable_fails" ] && echo Enabled >"$F/status" ;;
   *) exit 64 ;;
@@ -34,6 +40,7 @@ FAKE
   echo "$loaded" >"$T/lists"
   : >"$T/anchor"
   printf 'scrub-anchor "com.apple/*" all fragment reassemble\nanchor "com.apple/*" all\n' >"$T/main"
+  printf 'lo0\n\tCleared:     Thu Jan  1 00:00:00 2026\n' >"$T/lo0"
   echo Disabled >"$T/status"
   echo 0 >"$T/pkill_rc"
   echo 0 >"$T/busy"
@@ -51,7 +58,7 @@ rounds() { # rounds <n> <marker>: the kill comes before any pause and again afte
 expect() { # expect <name> <walled|open|late: walled after one retry> <pattern in the log, "" = silent>
   cases=$((cases + 1))
   local bad="" rc=0 want=0
-  env -i PATH="$T/bin:$PATH" F="$T" PFCTL="$T/bin/pfctl" PKILL="$T/bin/pkill" ANCHOR=com.apple/000-agent-egress AGENT_UID=551 LOADED_FILE="$T/loaded" \
+  env -i PATH="$T/bin:$PATH" F="$T" PFCTL="$T/bin/pfctl" PKILL="$T/bin/pkill" ANCHOR=com.apple/000-agent-egress AGENT_UID=551 FIRST_PORT=47100 LAST_PORT=47199 LOADED_FILE="$T/loaded" \
     bash -euo pipefail <(cat "$here/../../pf-allowlist/pf.sh" "$here/../egress-load.sh") >"$T/out" 2>"${LOG:-$T/out}" || rc=$?
   if [ "$2" = open ]; then
     want=1
@@ -66,7 +73,7 @@ expect() { # expect <name> <walled|open|late: walled after one retry> <pattern i
     [ "$(cat "$T/events" 2>/dev/null)" = "$events" ] || bad="$bad; events: $(cat "$T/events" 2>/dev/null)"
   fi
   [ "$rc" = "$want" ] || bad="$bad; rc=$rc (want $want)"
-  [ "$(cat "$T/sent")" = "block return out quick on ! lo0 proto { tcp udp } all user 551" ] || bad="$bad; sent: $(cat "$T/sent")"
+  [ "$(cat "$T/sent")" = "$sent" ] || bad="$bad; sent: $(cat "$T/sent")"
   if [ -n "$3" ]; then grep -q -- "$3" "$T/out" || bad="$bad; no '$3'"; elif [ -s "$T/out" ]; then bad="$bad; not silent"; fi
   if [ -n "$bad" ]; then
     echo "FAIL $1: $bad, output:"
@@ -93,8 +100,14 @@ setup; touch "$T/enable_fails"; expect "pf cannot be switched on" open "open net
 standing; echo 'pass all' >"$T/main"; expect "main rules without the com.apple anchors" open "main rules do not use com.apple"
 standing; echo 'scrub-anchor "com.apple/*" all' >"$T/main"; expect "only the scrub anchor left" open "main rules do not use com.apple"
 standing; touch "$T/list_fails"; expect "pfctl lists nothing" open "does not list its rules"
-standing; head -1 <<<"$loaded" >"$T/lists"; expect "udp rule missing" open "no udp rule"
+standing; sed 2d <<<"$loaded" >"$T/lists"; expect "udp rule missing" open "no udp rule"
 standing; sed 's/551/5510/' <<<"$loaded" >"$T/lists"; expect "rule for another uid" open "no tcp rule"
+standing; sed 3d <<<"$loaded" >"$T/lists"; expect "loopback udp rule missing" open "no loopback udp rule"
+standing; sed 4d <<<"$loaded" >"$T/lists"; expect "loopback tcp rule missing" open "no loopback tcp rule"
+standing; sed 's/47199/65535/' <<<"$loaded" >"$T/lists"; expect "loopback rule for other ports" open "no loopback tcp rule"
+standing; sed 's/<>/></' <<<"$loaded" >"$T/lists"; expect "loopback rule turned round" open "no loopback tcp rule"
+standing; echo 'lo0 (skip)' >"$T/lo0"; expect "pf skips loopback" open "pf skips lo0"
+standing; : >"$T/lo0"; expect "pf does not list loopback" open "pf skips lo0"
 standing; sed 's/! //' <<<"$loaded" >"$T/lists"; expect "rule for loopback instead" open "no tcp rule"
 setup; touch "$T/load_fails"; echo 1 >"$T/pkill_rc"; expect "nothing to end" open "open network"
 setup; touch "$T/load_fails"; echo 3 >"$T/pkill_rc"; expect "pkill fails: logged" open "pkill failed"

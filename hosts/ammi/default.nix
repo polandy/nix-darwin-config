@@ -76,7 +76,7 @@
     };
   };
 
-  # Host-local files and the check: docs/user/ammi.md.
+  # Host-local files, the hosts it may reach and the check: docs/user/ammi.md.
   my.agentAccount.enable = true;
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.

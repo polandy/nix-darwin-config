@@ -130,7 +130,7 @@ jobs:
         if: matrix.name == 'amst'
         run: |
           nix build --no-link '.#darwinConfigurations.amst.config.environment.launchDaemons."org.nixos.comfyui-log-rotate.plist".source' '.#darwinConfigurations.amst.config.environment.launchDaemons."org.nixos.comfyui-output-prune.plist".source'
-          nix build --no-link --impure --expr 'builtins.filter (p: builtins.elem (p.name or "") [ "comfyui-models" "comfyui-check" ]) (builtins.getFlake (toString ./.)).darwinConfigurations.amst.config.environment.systemPackages'
+          nix build --no-link --impure --expr 'map (n: builtins.head (builtins.filter (p: (p.name or "") == n) (builtins.getFlake (toString ./.)).darwinConfigurations.amst.config.environment.systemPackages)) [ "comfyui-models" "comfyui-check" ]'
       - name: Evaluate with Ollama on
         if: matrix.name == 'ammi'
         run: nix eval --impure --raw --file modules/macos/ollama/tests/ammi-on.nix system.build.toplevel.drvPath
@@ -164,10 +164,10 @@ jobs:
         if: matrix.name == 'ammi'
         run: |
           nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.prometheus-node-exporter.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.node-exporter-pf.plist".source'
-      - name: Build the agent account's job and check
+      - name: Build the agent account's jobs and check
         if: matrix.name == 'ammi'
         run: |
-          nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-egress.plist".source'
+          nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-egress.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-proxy.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-model.plist".source'
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-account-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
       - name: Build the Go cache jobs
         if: matrix.name == 'ammi'
