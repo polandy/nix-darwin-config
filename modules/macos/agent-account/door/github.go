@@ -17,11 +17,15 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // app is the GitHub App whose key the door holds.
-type app struct{ api, id, installation, key string }
+type app struct {
+	api, id, installation, key string
+	owner                      int // The key's: the account that the door runs as.
+}
 
 // github speaks to one repository.
 type github struct{ api, repo, token string }
@@ -34,11 +38,19 @@ var client = &http.Client{
 
 // jwt proves to GitHub that the door has the key; it is good for less than the 10 minutes that GitHub allows.
 func (a app) jwt(now time.Time) (string, error) {
-	info, err := os.Stat(a.key)
-	if err != nil || info.Mode().Perm()&0o007 != 0 {
-		return "", refuse("key", "it is missing, or everyone can use it")
+	file, err := os.Open(a.key)
+	if err != nil {
+		return "", refuse("key", "it cannot be opened")
 	}
-	data, _ := os.ReadFile(a.key)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Mode().Perm()&0o077 != 0 {
+		return "", refuse("key", "others than its owner can use it")
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || int(stat.Uid) != a.owner {
+		return "", refuse("key", "it has the wrong owner")
+	}
+	data, _ := io.ReadAll(file)
 	block, _ := pem.Decode(data)
 	if block == nil {
 		return "", refuse("key", "it cannot be read")
@@ -99,15 +111,21 @@ func (g github) call(ctx context.Context, method, path string, status int, in, o
 	request.Header.Set("User-Agent", "agent-door")
 	request.Header.Set("X-GitHub-Api-Version", "2026-03-10")
 	response, err := client.Do(request)
+	fail := func(format string, args ...any) error {
+		if ctx.Err() != nil {
+			return refuse("time", tooLong)
+		}
+		return refuse("github", format, args...)
+	}
 	if err != nil {
-		return refuse("github", "it did not answer")
+		return fail("it did not answer")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != status {
-		return refuse("github", "it answered %d, not %d", response.StatusCode, status)
+		return fail("it answered %d, not %d", response.StatusCode, status)
 	}
 	if json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(out) != nil {
-		return refuse("github", "its answer cannot be read")
+		return fail("its answer cannot be read")
 	}
 	return nil
 }

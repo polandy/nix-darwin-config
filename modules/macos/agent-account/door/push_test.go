@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -37,22 +39,23 @@ type pushFixture struct {
 	*fixture
 	p      publisher
 	remote string
+	ctx    context.Context
 	answer http.HandlerFunc
 }
 
 func newPush(t *testing.T) *pushFixture {
-	f := &pushFixture{fixture: newFixture(t)}
+	f := &pushFixture{fixture: newFixture(t), ctx: t.Context()}
 	f.remote = f.dir + "/github/owner/demo.git"
 	f.run("", "", "clone", "-q", "--bare", f.clone, f.remote)
 	f.answer = func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(201); io.WriteString(w, grant) }
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.answer(w, r) }))
 	t.Cleanup(server.Close)
 	f.write("key.pem", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(testKey())})))
-	if err := os.Chmod(f.dir+"/key.pem", 0o640); err != nil {
+	if err := os.Chmod(f.dir+"/key.pem", 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.p = publisher{
-		ledger: newLedger(t), app: app{server.URL, "client", "7", f.dir + "/key.pem"}, now: func() time.Time { return noon },
+		ledger: newLedger(t), app: app{server.URL, "client", "7", f.dir + "/key.pem", os.Getuid()}, now: func() time.Time { return noon },
 		projects: f.dir + "/projects.json", quarantine: f.dir + "/quarantine", off: f.dir + "/door-off", gitURL: "file://" + f.dir + "/github",
 	}
 	f.onGit("")
@@ -77,7 +80,7 @@ func (f *pushFixture) push() error {
 	if result := f.door(); !strings.HasPrefix(result, "passes\n") {
 		f.Fatal(result)
 	}
-	return f.p.push(f.Context(), request{Project: "demo", Task: "kind-panda", Commit: f.tip})
+	return f.p.push(f.ctx, request{Project: "demo", Task: "kind-panda", Commit: f.tip})
 }
 
 func (f *pushFixture) expectBranch(want string) {
@@ -131,15 +134,60 @@ func TestTokenStaysHidden(t *testing.T) {
 
 func TestTokenGoesToOneHost(t *testing.T) {
 	f := newPush(t)
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the redirect was followed") }))
+	defer elsewhere.Close()
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if user, password, _ := r.BasicAuth(); user != "x-access-token" || password != secret || r.URL.Path == "/elsewhere" {
+		requests.Add(1)
+		if user, password, _ := r.BasicAuth(); user != "x-access-token" || password != secret {
 			t.Errorf("%s as %q", r.URL, user)
 		}
-		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+		http.Redirect(w, r, elsewhere.URL+r.URL.String(), http.StatusFound)
 	}))
 	defer server.Close()
 	f.p.gitURL = server.URL
 	expect(t, f.push(), "refused: github: it cannot be asked for the branch")
+	if requests.Load() == 0 {
+		t.Error("git asked nobody")
+	}
+}
+
+// The limit is hit while the API or git is at work: git waits for a reader of the pipe, then for a writer that never comes.
+func TestTimeIsNamed(t *testing.T) {
+	const want = "refused: time: it took too long"
+	for _, call := range []string{"ls-remote", " push "} {
+		t.Run(call, func(t *testing.T) {
+			f := newPush(t)
+			pipe := f.dir + "/pipe"
+			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			f.ctx = ctx
+			go func() { os.ReadFile(pipe); cancel() }()
+			f.onGit(`case "$*" in *"` + call + `"*) echo > ` + pipe + "; read x < " + pipe + ";; esac")
+			expect(t, f.push(), want)
+		})
+	}
+	t.Run("API", func(t *testing.T) {
+		f := newPush(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.ctx = ctx
+		f.answer = func(http.ResponseWriter, *http.Request) { cancel() }
+		expect(t, f.push(), want)
+	})
+	t.Run("API, half an answer", func(t *testing.T) {
+		f := newPush(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.ctx = ctx
+		f.answer = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(201)
+			io.WriteString(w, grant[:50])
+			http.NewResponseController(w).Flush()
+			cancel()
+		}
+		expect(t, f.push(), want)
+	})
 }
 
 func TestPushIsRefused(t *testing.T) {
@@ -162,7 +210,10 @@ func TestPushIsRefused(t *testing.T) {
 	}{
 		"off":                 {off, func(f *pushFixture) { f.p.off, f.p.app.key = f.dir+"/words", "" }},
 		"off before the push": {off, func(f *pushFixture) { f.onGit(`case "$*" in *ls-remote*) : > ` + f.p.off + `;; esac`) }},
-		"key for everyone":    {"refused: key: it is missing, or everyone can use it", func(f *pushFixture) { f.p.app.key = f.dir + "/words" }},
+		"no key":              {"refused: key: it cannot be opened", func(f *pushFixture) { f.p.app.key += "x" }},
+		"key for the group":   {"refused: key: others than its owner can use it", func(f *pushFixture) { os.Chmod(f.p.app.key, 0o640) }},
+		"key for everyone":    {"refused: key: others than its owner can use it", func(f *pushFixture) { os.Chmod(f.p.app.key, 0o604) }},
+		"key of another":      {"refused: key: it has the wrong owner", func(f *pushFixture) { f.p.app.owner++ }},
 		"more rights":         {token, reply(201, strings.Replace(grant, `"metadata":"read"`, `"workflows":"write"`, 1))},
 		"fewer rights":        {token, reply(201, strings.Replace(grant, `"contents":"write",`, "", 1))},
 		"other repository":    {token, reply(201, strings.Replace(grant, "owner/demo", "owner/other", 1))},
@@ -179,7 +230,10 @@ func TestPushIsRefused(t *testing.T) {
 			syscall.Flock(int(key.Fd()), syscall.LOCK_EX)
 			f.Cleanup(func() { key.Close() })
 		}},
-		"limit":          {"refused: limits: 0 attempts in 24 hours", func(f *pushFixture) { f.p.ledger.perDay = 0 }},
+		"limit": {"refused: limits: 0 attempts in 24 hours", func(f *pushFixture) {
+			f.p.ledger.perDay = 0
+			f.answer = func(http.ResponseWriter, *http.Request) { f.Error("a token was asked for") }
+		}},
 		"foreign branch": {"refused: branch: on GitHub it is not where the door left it", func(f *pushFixture) { f.run(f.remote, "", "update-ref", ref, f.base) }},
 		"branch made meanwhile": {"refused: github: the push failed, or its answer was lost", func(f *pushFixture) {
 			f.onGit(`case "$*" in *" push "*) ` + f.git + " --git-dir=" + f.remote + " update-ref " + ref + " " + f.base + ";; esac")
