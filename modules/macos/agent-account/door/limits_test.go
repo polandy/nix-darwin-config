@@ -79,7 +79,7 @@ func TestStateIsStrict(t *testing.T) {
 		"cut":           {`{"attempts":[],"open":[`, broken},
 		"no fields":     {"{}", broken},
 		"null":          {"null", broken},
-		"no open":       {`{"attempts":[]}`, broken},
+		"no open":       {`{"attempts":[],"branches":{}}`, broken},
 		"no branches":   {`{"attempts":[],"open":[]}`, broken},
 		"unknown field": {`{"attempts":[],"open":[],"branches":{},"more":1}`, broken},
 		"more text":     {`{"attempts":[],"open":[],"branches":{}} {}`, broken},
