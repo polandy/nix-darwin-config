@@ -87,6 +87,8 @@ jobs:
         run: bash modules/macos/agent-account/tests/check.sh
       - name: Test agent-run
         run: bash modules/macos/agent-account/tests/run.sh
+      - name: Test task-start and the plugin for its ports
+        run: bash modules/macos/agent-account/tests/task.sh
       - name: Test colima-run and colima-prune
         run: bash modules/macos/worker-host/tests/colima.sh
       - name: Test amst's bootstrap script

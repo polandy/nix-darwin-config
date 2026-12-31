@@ -93,6 +93,7 @@ expect "new" 0 "$T/tasks/t"
 check "clone on its branch" [ "$(git -C "$T/tasks/t/s" symbolic-ref --short HEAD)" = agent/t ]
 check "clone at the commit" [ "$(git -C "$T/tasks/t/s" rev-parse HEAD)" = "$base" ]
 check "clone without a remote" [ -z "$(git -C "$T/tasks/t/s" remote)" ]
+check "origin/main is the commit" [ "$(git -C "$T/tasks/t/s" rev-parse refs/remotes/origin/main)" = "$base" ]
 run new t "$S/in.bundle" "$base"; expect "existing task" 70 "exists already"
 check "existing task is kept" [ -s "$T/tasks/t/ro/commit" ]
 for name in Bad ../x a/b a.b ""; do run new "$name" "$S/in.bundle" "$base"; expect "bad name '$name'" 70 "is not \[a-z0-9-\]+"; done
@@ -214,6 +215,34 @@ run refresh workspace/four "$S/next.bundle" "$next"; expect "refresh: conflict" 
 check "conflict: undone" [ -z "$(git -C "$(W s/four)" status --porcelain)" ]
 check "conflict: old base" [ "$(cat "$(W ro/four.commit)")" = "$base" ]
 git -C "$(W s/one)" checkout -q -b aside; run refresh workspace/one "$S/next.bundle" "$next"; expect "refresh: another branch is out" 70 "not on agent/one" "not refreshed"
+
+# Tasks: worktrees beside the main checkout.
+main_ref() { git -C "$(W s/one)" rev-parse refs/remotes/origin/main; }
+add_task() { git -C "$(W s/one)" worktree add -q -b "agent/$1" "$(W "wt/$1")" refs/remotes/origin/main; }
+setup; run new workspace/one "$S/in.bundle" "$base"
+check "project: origin/main" [ "$(main_ref)" = "$base" ]
+add_task idle; add_task busy; echo draft >"$(W wt/busy)/file"; echo kept >"$(W wt/busy)/untracked"; git -C "$(W wt/busy)" add file
+add_task done; git -C "$(W wt/done)" commit -q --allow-empty -m "task work"
+tasks() { git -C "$(W s/one)" for-each-ref refs/heads/agent/idle refs/heads/agent/busy refs/heads/agent/done; git -C "$(W wt/busy)" status --porcelain; cat "$(W wt/busy)/file" "$(W wt/busy)/untracked"; }
+before=$(tasks)
+run refresh workspace/one "$S/next.bundle" "$next"; expect "refresh beside tasks" 0
+check "refresh: origin/main" [ "$(main_ref)" = "$next" ]
+check "refresh: tasks are untouched" [ "$(tasks)" = "$before" ]
+run result workspace/one done "$T/slug"; expect "result of a task" 0
+git -C "$S/repo" fetch -q "$T/slug" agent/done
+check "result of a task: only its commit" [ "$(git -C "$S/repo" log --format=%s "$next..FETCH_HEAD")" = "task work" ]
+run result workspace/one idle "$T/none"; expect "result of a task without a commit" 70 "is there a commit on agent/idle"
+run result workspace/one nope "$T/none"; expect "result of an unknown task" 70 "is there a commit on agent/nope"
+check "no file left" [ ! -e "$T/none" ]
+for slug in Bad ../x a/b --all ""; do run result workspace/one "$slug" "$T/none"; expect "bad slug '$slug'" 70 "is not a task's name"; done
+run result t done "$T/none"; expect "slug of a plain task" 70 "only a project has tasks"
+echo other >"$(W s/one)/file"; git -C "$(W s/one)" commit -q -a -m other; git -C "$S/repo" checkout -q next; echo newer >"$S/repo/file"; work commit -q -a -m newer
+work bundle create -q "$S/newer.bundle" next; newer=$(work rev-parse next); work reset -q --hard "$next"; work checkout -q -
+run refresh workspace/one "$S/newer.bundle" "$newer"; expect "refresh: conflict beside tasks" 70 "not refreshed"
+check "conflict: old origin/main" [ "$(main_ref)" = "$next" ]
+git -C "$(W s/one)" update-ref -d refs/remotes/origin/main
+run refresh workspace/one "$S/next.bundle" "$next"; expect "refresh of a project from before the tasks" 0
+check "it has origin/main now" [ "$(main_ref)" = "$next" ]
 setup; run refresh t "$S/next.bundle" "$next"; expect "refresh of a plain task" 0
 check "plain task: new base" [ "$(cat "$T/tasks/t/ro/commit")" = "$next" ]
 
