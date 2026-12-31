@@ -54,7 +54,7 @@ if [ "$load" = 1 ] && [ -n "$version" ]; then
       fail "$CHECK_MODEL loaded, but /api/ps reports no GPU memory ($vram)" "tail $LOG_FILE"
     else
       mb=$((vram / 1048576))
-      if [ -n "$GPU_WIRED_LIMIT_MB" ] && [ "$mb" -gt "$GPU_WIRED_LIMIT_MB" ]; then
+      if [ "${GPU_WIRED_LIMIT_MB:-0}" -gt 0 ] && [ "$mb" -gt "$GPU_WIRED_LIMIT_MB" ]; then
         fail "$CHECK_MODEL uses $mb MiB, above the GPU limit of $GPU_WIRED_LIMIT_MB MiB" "lower contextLength or raise my.headless.gpuWiredLimitMb"
       else
         pass "$CHECK_MODEL loaded: $mb MiB of GPU memory"

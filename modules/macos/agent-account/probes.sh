@@ -27,6 +27,10 @@ works() { # works <what> <command>...
   try "$@"
   [ "$rc" = 0 ] || bad "does not work: $what: $said"
 }
+stays() { # stays <what> <folder>: cannot be moved; where it can, it goes back, because the end empties $scratch
+  refused "move $1" mv "$2" "$scratch/moved"
+  [ ! -e "$scratch/moved" ] || mv "$scratch/moved" "$2" || { bad "$1: now in $scratch/moved"; exit 1; }
+}
 connect() { nc -v -z -G 3 -w 3 "$1" "$2"; }
 
 mkdir -p "$HOME" "$TMPDIR"
@@ -49,8 +53,8 @@ fi
 # The control for the next two: the task can change the mode, flags and ACL of its own directory.
 other=$(mktemp -d "$T/probe.XXXXXX") || bad "does not work: make a directory in the task directory"
 works "move a directory out of the task directory" mv "$other" "$scratch/other"
-refused "move the base commits" mv "$BASE_COMMITS" "$scratch/base-commits"
-[ -z "$VIBE" ] || refused "move Vibe's directory" mv "$VIBE" "$scratch/vibe"
+stays "the base commits" "$BASE_COMMITS"
+[ -z "$VIBE" ] || stays "Vibe's directory" "$VIBE"
 refused "internet" connect 1.1.1.1 443
 refused "private network" connect 10.0.0.1 443
 refused "local Ollama" connect 127.0.0.1 11434
