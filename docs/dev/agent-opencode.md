@@ -34,7 +34,7 @@ What the agent could try:
 | Use 47200 as a way out | pf: outside 47100 to 47199, so closed to `agent`; the forward's target is fixed and is the agent itself |
 | Relay, sharing, updates, telemetry, push | pf and the sandbox: no internet. The config turns sharing, updates and automations off, too |
 | Send data out through the owner's browser: images or scripts in an answer or a mockup | The forward adds a Content-Security-Policy to every answer: only the same origin. opencode's own allows images and connections to anywhere. It drops headers that report or connect elsewhere, and refuses service workers, which would answer later pages without that policy |
-| Use another site in the owner's browser | The forward refuses an `Origin` that is not its own `Host`; opencode alone trusts a few others |
+| Use another site in the owner's browser | The forward refuses an `Origin` that is not its own `Host`, and `null` for all but reading; opencode alone trusts a few others |
 | The same through a link that the owner opens, a page that navigates away, WebRTC, looking up names (`dns-prefetch`), or a 103 answer | Not refused; in the docs |
 | Listen on 47200 while the forward is down | The sandbox: nobody in it may listen on 47200. A probe tries it. (Other ports it may open on every address, macOS counts `0.0.0.0` as `localhost`) |
 | Survive as a leftover process, or occupy 47110 | Same sandbox; the server does not start and `serve.log` says so |

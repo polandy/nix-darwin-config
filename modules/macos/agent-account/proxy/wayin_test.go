@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"io"
 	"log"
@@ -142,18 +143,22 @@ func TestWayInRefuses(t *testing.T) {
 	for _, c := range []struct {
 		path, header, value string
 		want                int
+		method              string
 	}{
-		{"/", "", "", 200},
-		{"/", "Origin", "https://code.example", 200},
-		{"/", "Origin", "null", 200},
-		{"/", "Origin", "oc://renderer", 200},
-		{"/", "Origin", "https://app.opencode.ai", 403},
-		{"/", "Origin", "http://localhost:3000", 403},
-		{"/", "Origin", "https://code.example:8443", 403},
-		{"/sw.js", "Service-Worker", "script", 403},
-		{"/?auth_token=hush", "", "", 403},
+		{"/", "", "", 200, ""},
+		{"/", "Origin", "https://code.example", 200, ""},
+		{"/", "Origin", "null", 200, "GET"},
+		{"/", "Origin", "null", 200, "HEAD"},
+		{"/api/shell", "Origin", "null", 403, "POST"},
+		{"/api/session", "Origin", "null", 403, "DELETE"},
+		{"/", "Origin", "oc://renderer", 200, ""},
+		{"/", "Origin", "https://app.opencode.ai", 403, ""},
+		{"/", "Origin", "http://localhost:3000", 403, ""},
+		{"/", "Origin", "https://code.example:8443", 403, ""},
+		{"/sw.js", "Service-Worker", "script", 403, ""},
+		{"/?auth_token=hush", "", "", 403, ""},
 	} {
-		req, _ := http.NewRequest("POST", url+c.path, nil)
+		req, _ := http.NewRequest(cmp.Or(c.method, "POST"), url+c.path, nil)
 		req.Host = "code.example"
 		if c.header != "" {
 			req.Header.Set(c.header, c.value)

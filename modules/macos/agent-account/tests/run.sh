@@ -226,6 +226,7 @@ check "serve: only the password reached one tool" [ "$(grep -l hush-hush "$T"/en
 check "serve: stdin does not end" [ "$(cat "$T/stdin")" -gt 128 ]
 mkdir -p "$(W home/.agents/skills)"; run serve; expect "serve again" 0 "opencode serve"
 check "serve: no skills from earlier runs" [ ! -e "$(W home/.agents)" ]
+ready; run serve; rmdir "$(W s)"; run serve; expect "serve: the agent removed the project folder" 0 "opencode serve"
 refuses() { run serve; expect "serve: $1" 70 "$2" "!opencode serve" "!hush-hush"; }
 ready; rm "$T/password"; refuses "no password file" "no password"
 ready; chmod 600 "$T/password"; : >"$T/password"; chmod 440 "$T/password"; refuses "empty password" "no password"

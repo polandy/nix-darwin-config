@@ -22,7 +22,7 @@ import (
 const samePageOnly = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 
 // Headers that make a browser contact another site whatever the policy says.
-var elsewhere = []string{"Content-Security-Policy-Report-Only", "Reporting-Endpoints", "Report-To", "NEL", "Link", "Refresh"}
+var elsewhere = []string{"Content-Security-Policy-Report-Only", "Reporting-Endpoints", "Report-To", "NEL", "Link", "Refresh", "Speculation-Rules"}
 
 // The pf job renews its marker every 5 minutes.
 const readyFor = 10 * time.Minute
@@ -93,7 +93,11 @@ func newWayIn(target netip.AddrPort, logger *log.Logger) http.Handler {
 }
 
 func unwanted(r *http.Request) error {
-	// opencode trusts a few foreign origins whatever its config says. Apps and sandboxed frames send none, or not http.
+	// Sandboxed frames send "null", but so can any other site; opencode runs commands on a POST.
+	if r.Header.Get("Origin") == "null" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return errors.New("request from an unknown site")
+	}
+	// opencode trusts a few foreign origins whatever its config says. Apps send none, or not http.
 	if origin, err := url.Parse(r.Header.Get("Origin")); err != nil || strings.HasPrefix(origin.Scheme, "http") && !strings.EqualFold(origin.Host, r.Host) {
 		return errors.New("request from another site")
 	}

@@ -46,9 +46,9 @@ existing() { # existing <name>
   [ -s "$base" ] || die "no task '$1'"
 }
 
-workspace() { # the lasting task of the server; ro comes last, because the agent cannot remove it
+workspace() { # the lasting task of the server; every time, because the agent can remove all but ro
   T=$TASKS/workspace D=$TASKS/workspace/s
-  [ -d "$T/ro" ] || { mkdir -p "$T/s" "$T/home" "$T/tmp" "$T/vibe" && mkdir -p "$T/ro"; }
+  mkdir -p "$T/s" "$T/home" "$T/tmp" "$T/vibe" "$T/ro" || die "$T cannot be set up"
 }
 
 given() { # given <bundle> <commit>
