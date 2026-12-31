@@ -60,12 +60,14 @@ cpu_time() {
 # A running request holds two connections: client to server and server to runner. Without one of them nothing runs.
 request_open() {
   local state
-  state=$("$NETSTAT" -an -p tcp | awk -v server=".$SERVER_PORT" -v runner=".$port" '
-    function on(suffix) { return substr($4, length($4) - length(suffix) + 1) == suffix }
-    $6 == "LISTEN" && on(server) { server_listens = 1 }
-    $6 == "LISTEN" && on(runner) { runner_listens = 1 }
-    $6 == "ESTABLISHED" && on(server) { client = 1 }
-    $6 == "ESTABLISHED" && on(runner) { work = 1 }
+  # As a normal user, macOS' netstat prints nothing and exits 0.
+  state=$("$LSOF" -nP -iTCP:"$SERVER_PORT" -iTCP:"$port" -FnT 2>/dev/null | awk -v server=":$SERVER_PORT" -v runner=":$port" '
+    function on(suffix) { return substr(here, length(here) - length(suffix) + 1) == suffix }
+    /^n/ { here = substr($0, 2); sub(/->.*/, "", here) }
+    $0 == "TST=LISTEN" && on(server) { server_listens = 1 }
+    $0 == "TST=LISTEN" && on(runner) { runner_listens = 1 }
+    $0 == "TST=ESTABLISHED" && on(server) { client = 1 }
+    $0 == "TST=ESTABLISHED" && on(runner) { work = 1 }
     END {
       if (!server_listens || !runner_listens) print "unreadable"
       else if (client && work) print "open"
