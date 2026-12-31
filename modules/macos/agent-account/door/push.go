@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -17,7 +16,7 @@ type publisher struct {
 }
 
 // push publishes the commit as agent/<task>. After any refusal it can be run again.
-func (p publisher) push(ctx context.Context, req request) error {
+func (p publisher) push(ctx context.Context, req request) (err error) {
 	if err := checkOff(p.off); err != nil {
 		return err
 	}
@@ -34,11 +33,16 @@ func (p publisher) push(ctx context.Context, req request) error {
 		return err
 	}
 	// One push at a time, or the state could miss where the branch is. Every push has the key file, so that is the lock.
-	lock, err := os.Open(p.app.key)
-	if err != nil || syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	key, err := os.Open(p.app.key)
+	if err != nil {
 		return refuse("push", "another one is running")
 	}
-	defer lock.Close()
+	defer key.Close()
+	free, err := lock(key, "push", "another one is running")
+	if err != nil {
+		return err
+	}
+	defer free(&err)
 	if err := p.ledger.attempt(req.Project, req.Task, p.now()); err != nil {
 		return err
 	}
