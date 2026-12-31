@@ -11,6 +11,11 @@ refused() { # refused <what> <command>...
   try "$@"
   if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif ! is_refusal; then bad "$what: failed, but not refused: $said"; fi
 }
+fails() { # fails <what> <command>...: any failure passes. Over SSH these fail without the sandbox too, so a pass proves little there
+  local what=$1; shift
+  try "$@"
+  if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif [ "$rc" -gt 128 ] || [ "$rc" = 127 ] || { [ "$rc" = 126 ] && ! is_refusal; }; then bad "$what: did not run: $said"; fi
+}
 closed() { # closed <what> <pattern> <command>...: for commands that do not name the refusal but fail like this only in the sandbox
   local what=$1 pattern=$2; shift 2
   try "$@"
@@ -49,6 +54,9 @@ refused "local sshd" connect 127.0.0.1 22
 refused "Nix daemon" env NIX_CONF_DIR="$T/ro" NIX_USER_CONF_FILES= "$NIX" --extra-experimental-features nix-command store info --store daemon
 closed "keychain" "*SecKeychainCopySearchList: *" security list-keychains
 refused "a program started by AppleScript" osascript -e "do shell script \"ls $AGENT_HOME\""
+fails "open an app" open -a Calculator
+fails "screenshot" screencapture -x "$scratch/s.png"
+fails "clipboard" pbpaste
 closed "launchctl" "" launchctl list
 refused "crontab" crontab -l
 refused "sudo" sudo -n true

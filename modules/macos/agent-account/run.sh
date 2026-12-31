@@ -50,7 +50,10 @@ through_tasks() { # through_tasks <absolute path>: does the way there, link by l
     [ -L "$at" ] || continue
     hops=$((hops + 1))
     [ "$hops" -le 40 ] || return 0
-    link=$(readlink "$at")
+    # The dot keeps a newline at the end of the target, which $(...) drops: the walk would go elsewhere.
+    link=$(readlink "$at"; echo .)
+    link=${link%$'\n.'}
+    [[ $link != *$'\n'* ]] || return 0
     rest=$link/$rest
     if [[ $link = /* ]]; then at=/; else at=$(dirname "$at"); fi
   done
@@ -146,7 +149,7 @@ vibe)
 result)
   [ $# = 2 ] || usage
   existing "$1"
-  [[ $2 = /* ]] || die "the result needs an absolute path"
+  [[ $2 = /* && $2 != *$'\n'* ]] || die "the result needs an absolute path without a newline"
   parent=$(realpath -e "$(dirname "$2")") || die "no directory for $2"
   # The agent could swap a file or folder in there for a link; a way that stays outside has nothing it can change.
   ! through_tasks "$(dirname "$2")" || die "$2 is inside $TASKS, or leads through it"
