@@ -57,6 +57,9 @@ check "ports" [ "$(tr '\n' ' ' <"$T/wt/.env-kind-panda")" = "E2E_PORT=47120 E2E_
 check "packages through the proxy" grep -qx "bun install --frozen-lockfile --ignore-scripts proxy=http://127.0.0.1:47100 in=$T/wt/kind-panda" "$T/calls"
 check "worktree is clean" [ -z "$(git -C "$T/wt/kind-panda" status --porcelain)" ]
 
+setup_only kind-panda; expect "a second start in the same worktree" 128 "already exists"
+check "it keeps the ports and the branch" [ "$(port kind-panda) $(git -C "$T/wt/kind-panda" symbolic-ref --short HEAD)" = "47120 agent/kind-panda" ]
+
 start two; start three; start four
 check "a slot each" [ "$(port two) $(port three) $(port four)" = "47130 47140 47150" ]
 start five; expect "all slots taken" 1 "4 tasks are open, remove one first"

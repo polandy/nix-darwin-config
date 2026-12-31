@@ -11,9 +11,9 @@ git show-ref -q --verify refs/remotes/origin/main || die "no origin/main: run ag
 
 # OpenCode removes the worktree of a failed start, but neither branch nor file.
 undo() {
-  [ $? != 0 ] || return 0
+  [ $? != 0 ] && [ -n "$made" ] || return 0
   rm -f "$env"
-  [ -z "$made" ] || { git switch -q --detach && git branch -q -D "$branch"; }
+  git switch -q --detach && git branch -q -D "$branch"
 }
 trap undo EXIT
 git switch -q --no-track -c "$branch" refs/remotes/origin/main
