@@ -20,5 +20,6 @@ as_agent() { (cd / && sudo -H -u agent "$@"); }
 as_agent "$1" new t /Users/Shared/in.bundle "$(git -C "$S/repo" rev-parse HEAD)"
 [ "$(as_agent "$1" exec t -- echo ran)" = ran ]
 as_agent "$1" exec t -- chmod 500 "$T"
-rc=0; as_agent "$1" exec t -- echo ran || rc=$?
+rc=0; as_agent "$1" exec t -- echo ran 2>"$S/err" || rc=$?
 [ "$rc" = 70 ]
+grep "move a directory out of the task directory" "$S/err"
