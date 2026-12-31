@@ -348,6 +348,7 @@ check "close --discard through the server: gone" gone one app2
 add_to two own; : >"$T/calls"; run close opencode/two own; expect "close: a project that the server does not know" 0 "!DELETE"
 check "close: a project that the server does not know: gone" gone two own
 add_to one app; echo broken >"$T/server"; stays "server in trouble" "does not answer as it should: oops500" opencode/one app
+chmod 0 "$T/password"; stays "unreadable password" "is not readable" opencode/one app; chmod 600 "$T/password"
 echo up >"$T/server"; echo other >"$T/password"; stays "wrong password" "does not answer as it should: 401" opencode/one app
 
 setup; run refresh t "$S/next.bundle" "$next"; expect "refresh of a plain task" 0
@@ -356,7 +357,8 @@ check "plain task: new base" [ "$(cat "$T/experiments/t/base-commits/t.commit")"
 ready() { setup; touch "$T/loaded"; echo hush-hush >"$T/password"; chmod 440 "$T/password"; }
 ready; run serve; expect "serve" 0 "opencode serve --stdio --hostname 127.0.0.1 --port 47110" "!hush-hush"
 check "serve: password in the environment" grep -qx OPENCODE_PASSWORD=hush-hush "$T/env-opencode"
-check "serve: read-only config, none from clones" [ "$(grep -cxE "OPENCODE_CONFIG_DIR=/nix/store/opencode|OPENCODE_CONFIG_PROJECT_DISABLE=1|OPENCODE_DISABLE_[A-Z_]+=1" "$T/env-opencode")" = 5 ]
+check "serve: read-only config, none from clones" [ "$(grep -cxE "OPENCODE_CONFIG_DIR=/nix/store/opencode|OPENCODE_CONFIG_PROJECT_DISABLE=1|OPENCODE_DISABLE_[A-Z_]+=1" "$T/env-opencode")" = 6 ]
+check "serve: no file watcher" grep -qx OPENCODE_DISABLE_FILEWATCHER=1 "$T/env-opencode"
 check "serve: in the projects" grep -qx "PWD=$(W projects)" "$T/env-opencode"
 check "serve: only the password reached one tool" [ "$(grep -l hush-hush "$T"/env-* "$T/calls" "$T/out")" = "$T/env-opencode" ]
 check "serve: stdin does not end" [ "$(cat "$T/stdin")" -gt 128 ]

@@ -212,8 +212,9 @@ serve)
   sandbox -- rm -rf "$H/.agents" || die "$H/.agents cannot be removed"
   # The password goes through a pipe, never in arguments. With --stdio opencode hides it from its tools, and ends with stdin: a pipe that this process holds open itself.
   # shellcheck disable=SC2016 # expands inside
+  # The sandbox refuses the file watcher, and a refused watch can crash the server (docs/dev/agent-opencode.md).
   launch="exec" sandbox OPENCODE_CONFIG_DIR="$OPENCODE_CONFIG" OPENCODE_CONFIG_PROJECT_DISABLE=1 \
-    OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_CLAUDE_CODE=1 -- /bin/bash --norc -ec '
+    OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_FILEWATCHER=1 -- /bin/bash --norc -ec '
     IFS= read -r OPENCODE_PASSWORD
     export OPENCODE_PASSWORD
     pipe=$TMPDIR/stdin.$$
@@ -318,8 +319,12 @@ close)
   slug "$2"
   [ "$2" != "$project" ] || die "agent/$2 is the main checkout's branch, not a task's"
   probe
+  # Without the file there is no server to ask.
   password=""
-  [ ! -r "$PASSWORD_FILE" ] || read -r password <"$PASSWORD_FILE" || true
+  if [ -e "$PASSWORD_FILE" ]; then
+    [ -r "$PASSWORD_FILE" ] || die "$PASSWORD_FILE is not readable for $AGENT, nothing removed"
+    read -r password <"$PASSWORD_FILE" || true
+  fi
   password=${password//\\/\\\\}
   open_tasks close "$project" "$2" "${discard[@]}" < <(printf 'user = "opencode:%s"\n' "${password//\"/\\\"}")
   rm -f "$taken"
