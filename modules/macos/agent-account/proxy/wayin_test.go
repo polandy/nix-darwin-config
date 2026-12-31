@@ -29,7 +29,7 @@ func basic(password string) string {
 func wayInTo(t *testing.T, server *httptest.Server) (string, *syncBuffer) {
 	t.Helper()
 	out := &syncBuffer{}
-	front := httptest.NewServer(newWayIn(netip.MustParseAddrPort(server.Listener.Addr().String()), testKeys, log.New(out, "", 0)))
+	front := httptest.NewServer(newWayIn(netip.MustParseAddrPort(server.Listener.Addr().String()), testKeys, log.New(out, "", 0), time.Now))
 	t.Cleanup(front.Close)
 	return front.URL, out
 }
@@ -404,6 +404,60 @@ func TestWayInKeepsPassword(t *testing.T) {
 	}
 	if strings.Contains(out.String(), testKeys.outside) {
 		t.Errorf("log %s", out)
+	}
+}
+
+func TestWayInSaysWhyLoginFailed(t *testing.T) {
+	out, clock := &syncBuffer{}, time.Unix(1e9, 0)
+	handler := newWayIn(netip.MustParseAddrPort("127.0.0.1:9"), testKeys, log.New(out, "", 0), func() time.Time { return clock })
+	answers := map[string]bool{}
+	ask := func(authorization string) string {
+		t.Helper()
+		before := len(out.String())
+		r, w := httptest.NewRequest("GET", "/", nil), httptest.NewRecorder()
+		if authorization != "" {
+			r.Header.Set("Authorization", authorization)
+		}
+		handler.ServeHTTP(w, r)
+		if w.Code != 401 {
+			t.Errorf("status %d", w.Code)
+		}
+		answers[fmt.Sprint(w.Header(), w.Body)] = true
+		return out.String()[before:]
+	}
+	login := func(name, password string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(name+":"+password))
+	}
+	const name, password, server = "login refused: wrong user name", "login refused: wrong password", "login refused: the password is the server's own, not the way in's"
+	for _, c := range []struct{ authorization, want string }{
+		{"", ""},
+		{"Bearer hush", ""},
+		{"Basic hush", ""},
+		{login("Opencode", testKeys.outside), name + "\n"},
+		{login("opencode", "hush"), password + "\n"},
+		{login("opencode", testKeys.server), server + "\n"},
+		// The same again within a minute.
+		{login("x", "hush"), ""},
+		{login("opencode", ""), ""},
+		{login("opencode", testKeys.server), ""},
+	} {
+		if got := ask(c.authorization); got != c.want {
+			t.Errorf("%q: logged %q, want %q", c.authorization, got, c.want)
+		}
+	}
+	for range 1000 {
+		ask(login("opencode", "hush"))
+	}
+	clock = clock.Add(time.Minute - 1)
+	if got := ask(login("opencode", "hush")); got != "" {
+		t.Errorf("within the minute: %q", got)
+	}
+	clock = clock.Add(1)
+	if got := ask(login("opencode", "hush")); got != password+", 1002 more since the last such line\n" {
+		t.Errorf("a minute later: %q", got)
+	}
+	if len(answers) != 1 {
+		t.Errorf("the answers differ: %v", answers)
 	}
 }
 

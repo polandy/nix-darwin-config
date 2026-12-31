@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -87,17 +88,51 @@ func (k keys) hasSession(r *http.Request) bool {
 	return errors.Join(err, notNumber) == nil && hmac.Equal(got, k.sign(seconds)) && time.Now().Unix() < expires
 }
 
+// refusals logs why logins fail, each reason at most once a minute: whoever reaches the port decides how many there are.
+type refusals struct {
+	log                    *log.Logger
+	now                    func() time.Time
+	name, password, server limit
+}
+
+func newRefusals(logger *log.Logger, now func() time.Time) *refusals {
+	return &refusals{log: logger, now: now, name: limit{most: 1}, password: limit{most: 1}, server: limit{most: 1}}
+}
+
+func (f *refusals) add(reason *limit, text string) {
+	ok, missed := reason.take(f.now())
+	if !ok {
+		return
+	}
+	if missed > 0 {
+		text += fmt.Sprintf(", %d more since the last such line", missed)
+	}
+	f.log.Print("login refused: ", text)
+}
+
+func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
 // admit answers a request without the password or a session itself.
-func (k keys) admit(w http.ResponseWriter, r *http.Request) bool {
+func (k keys) admit(w http.ResponseWriter, r *http.Request, failed *refusals) bool {
 	if k.hasSession(r) {
 		return true
 	}
-	name, password, _ := r.BasicAuth()
-	if name == user && subtle.ConstantTimeCompare([]byte(password), []byte(k.outside)) == 1 {
+	name, password, given := r.BasicAuth()
+	rightName, rightPassword, serverPassword := same(name, user), same(password, k.outside), same(password, k.server)
+	if rightName && rightPassword {
 		// Browsers do not repeat the password on every WebSocket.
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: k.session(time.Now().Add(sessionFor)), Path: "/",
 			MaxAge: int(sessionFor.Seconds()), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		return true
+	}
+	switch {
+	case !given:
+	case !rightName:
+		failed.add(&failed.name, "wrong user name")
+	case serverPassword:
+		failed.add(&failed.server, "the password is the server's own, not the way in's")
+	default:
+		failed.add(&failed.password, "wrong password")
 	}
 	// Only a page or a program asks for the password, not a request of the web app.
 	if mode := r.Header.Get("Sec-Fetch-Mode"); mode == "" || mode == "navigate" {

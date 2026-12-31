@@ -97,8 +97,9 @@ refused() { # refused <what> <probe> <argument>... : works elsewhere, not for th
   esac
 }
 
-allowlist() { # allowlist <whose> <marker of its pf job>
-  if [ -n "$(find "$2" -mmin -10 2>/dev/null)" ] && [ "$(cat "$2")" -gt 0 ]; then
+loaded() { [ -n "$(find "$1" -mmin -10 2>/dev/null)" ] && [ "$(cat "$1")" -gt 0 ]; } # loaded <marker of a pf job>
+allowlist() { # allowlist <whose> <marker>
+  if loaded "$2"; then
     pass "$1's allowlist loaded: $(cat "$2") client entries"
   else
     fail "$1's allowlist not loaded in the last 10 minutes, or empty"
@@ -193,9 +194,12 @@ if [ -n "$RESEARCH" ]; then
     if [[ $got == *"this name is refused"* ]]; then pass "$refused_name: refused by the service"; else fail "$refused_name is not refused: '${got:0:200}'"; fi
     # The question that the service asks, and only the answers: IPv4, IPv6.
     got=$(for kind in A AAAA; do "$CURL" -q -s --max-time 15 -H 'Accept: application/dns-json' "https://1.1.1.1/dns-query?name=$refused_name&type=$kind" 2>/dev/null || true; done)
-    if [[ $got != *'"Status":'* ]]; then
-      warn "$refused_name: 1.1.1.1 does not say whether it has a public address"
-    elif ! grep -qE '"data": ?"([0-9]+(\.[0-9]+){3}|[0-9a-f]*:[0-9a-f:.]*)"' <<<"$got"; then
+    if grep -qE '"data": ?"([0-9]+(\.[0-9]+){3}|[0-9a-f]*:[0-9a-f:.]*)"' <<<"$got"; then
+      :
+    # 0: no such record, 3: no such name; anything else is an error of the resolver.
+    elif [ "$(grep -oE '"Status": ?[03][,}]' <<<"$got" | wc -l)" -lt 2 ]; then
+      warn "$refused_name: no answer from 1.1.1.1 on whether it has a public address"
+    else
       warn "$refused_name has no public address: if it leads home, list that address too"
     fi
   done
@@ -215,6 +219,7 @@ if [ -n "$OPENCODE" ]; then
   secret "the server's password file" "$PASSWORD_FILE" "$AGENT"
   secret "the way in's password file" "$WAY_IN_PASSWORD_FILE" "$PROXY_ACCOUNT"
   # The server shows its page without a password, the way in shows nothing.
+  locked=0
   for want in "$OPENCODE 200" "$WAY_IN 401"; do
     at=${want% *}
     page=$(http "$me" --noproxy '*' -w '%{http_code}' "http://$at/" || true)
@@ -223,19 +228,24 @@ if [ -n "$OPENCODE" ]; then
       fail "OpenCode on $at: the page answers '$page' instead of ${want#* }: /var/log/agent-opencode, /var/log/agent-proxy"
     elif [ "$api" = 401 ]; then
       pass "OpenCode on $at: no password, no API"
+      [ "$at" != "$WAY_IN" ] || locked=1
     else
       fail "OpenCode on $at: the API answers '$api' without a password"
     fi
   done
-  # Without a password the way in says 401 even when nothing is behind it. The password goes through a pipe, never in arguments.
-  behind=$("$SUDO" cat "$WAY_IN_PASSWORD_FILE" 2>/dev/null | sed 's/["\\]/\\&/g; s/.*/user = "opencode:&"/' |
-    http "$me" --noproxy '*' -K - -w '%{http_code}' "http://$WAY_IN/api/session" || true)
-  case $behind in
-  200) pass "OpenCode answers through the way in" ;;
-  502) warn "nothing answers behind the way in: /var/log/agent-opencode" ;;
-  *) warn "the way in answers '$behind' to its own password: /var/log/agent-proxy/opencode-in.log" ;;
-  esac
   allowlist "way in" "$WAY_IN_LOADED_FILE"
+  if [ "$locked" = 1 ] && loaded "$WAY_IN_LOADED_FILE"; then
+    # Without a password the way in says 401 even when nothing is behind it. The password goes through a pipe, never in arguments.
+    behind=$("$SUDO" cat "$WAY_IN_PASSWORD_FILE" 2>/dev/null | sed 's/["\\]/\\&/g; s/.*/user = "opencode:&"/' |
+      http "$me" --noproxy '*' -K - -w '%{http_code}' "http://$WAY_IN/api/session" || true)
+    case $behind in
+    200) pass "OpenCode answers through the way in" ;;
+    502) warn "nothing answers behind the way in: /var/log/agent-opencode" ;;
+    *) warn "the way in answers '$behind' to its own password: /var/log/agent-proxy/opencode-in.log" ;;
+    esac
+  else
+    warn "way in's password not tried: only where the page and the API ask for it and the allowlist is loaded"
+  fi
 fi
 
 echo "Everyone else"

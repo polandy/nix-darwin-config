@@ -90,7 +90,7 @@ func readRoots(file string) (*x509.CertPool, error) {
 }
 
 func newResearch(namesFile, searchFile string, owner uint32, roots *x509.CertPool, logger *log.Logger) *research {
-	r := &research{namesFile: namesFile, searchFile: searchFile, owner: owner, log: logger, dial: dialAddr, own: net.InterfaceAddrs, now: time.Now, slots: make(chan struct{}, maxAtOnce)}
+	r := &research{namesFile: namesFile, searchFile: searchFile, owner: owner, log: logger, dial: dialAddr, own: net.InterfaceAddrs, now: time.Now, limit: limit{most: maxPerMinute}, slots: make(chan struct{}, maxAtOnce)}
 	r.publicly = r.askPublicly
 	r.resolver = r.to(netip.MustParseAddrPort("1.1.1.1:443"))
 	r.resolver.TLSClientConfig = &tls.Config{RootCAs: roots}
@@ -111,6 +111,7 @@ func (r *research) to(target netip.AddrPort) *http.Transport {
 
 // limit counts calls in windows of one minute.
 type limit struct {
+	most int
 	sync.Mutex
 	start  time.Time
 	calls  int
@@ -124,7 +125,7 @@ func (l *limit) take(now time.Time) (ok bool, missed int) {
 	if now.Sub(l.start) >= time.Minute {
 		l.start, l.calls = now, 0
 	}
-	if l.calls >= maxPerMinute {
+	if l.calls >= l.most {
 		l.missed++
 		return false, 0
 	}

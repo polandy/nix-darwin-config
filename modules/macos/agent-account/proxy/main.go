@@ -85,7 +85,7 @@ func serve(o options, logger *log.Logger) error {
 			break
 		}
 		if k, err = readKeys(o.outsideFile, o.insideFile, o.owner, o.agentGroup); err == nil {
-			handler = newWayIn(addr, k, logger)
+			handler = newWayIn(addr, k, logger, time.Now)
 		}
 		network, host = "tcp4", "0.0.0.0"
 		condition = func() error {

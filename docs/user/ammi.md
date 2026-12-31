@@ -435,6 +435,7 @@ Take out only what is committed on `agent/<project>`. To remove a project: `rm -
 - Never use a link with `auth_token=`: it holds the password. The forward refuses it.
 - New password: write `way-in-password` again as above. Within a minute it signs out every device. The server's own, `opencode-password`: also `sudo pkill -KILL -U agent`, which ends other tasks too.
 - Logs: `/var/log/agent-opencode/serve.log` (why it does not start), `/var/log/agent-proxy/opencode-in.log`, and, as `agent`, `~/tasks/workspace/home/serve.log` (the run before: `.1`) and `~/tasks/workspace/home/.local/share/opencode/log`.
+- Login refused ("agent-proxy: password needed"): `login refused` in `/var/log/agent-proxy/opencode-in.log` says whether the user name or the password is wrong, or whether the password is the server's own; each reason at most once a minute. The right one is in `/etc/agent-account/way-in-password`, not in `opencode-password`; the user name is `opencode`, in lower case.
 - "port 47110 is taken": something the agent started has it; `sudo pkill -KILL -U agent`.
 
 **Off**: `my.agentAccount.opencode.enable = false`, `just switch`, then `sudo rm /etc/agent-account/{opencode-password,opencode-clients,way-in-password}`. The workspace stays until it is [deleted like a task](#run-a-task).
