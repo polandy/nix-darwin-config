@@ -22,8 +22,8 @@
     enable = true;
     privateHome = true;
     screenSharing.enable = true;
-    # 208 GiB for the GPU, 48 GiB for macOS; the sum is in docs/dev/ai-server.md.
-    gpuWiredLimitMb = 212992;
+    # 224 GiB for the GPU, 32 GiB for macOS; the sum is in docs/dev/ai-server.md.
+    gpuWiredLimitMb = 229376;
     # Reached over the LAN, no Tailscale.
     ssh.authorizedKeys = import ../../modules/macos/headless/authorized-keys.nix;
   };

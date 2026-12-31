@@ -21,9 +21,9 @@ Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
 | Chat model | 40 | Limit of the memory watcher. 17 fresh; the most seen on ammi was 43.7 GB |
 | embeddinggemma | 1 | 0.7 GB measured on ammi |
 | ComfyUI | 24 | Measured on `amst` with Z-Image-Turbo: 21 GB after the first image, 24 GB (22.4 GiB) after the second |
-| Spare | 21 | The chat model can pass its limit while requests run, and MLX needs a workspace per engine |
-| **GPU limit** | **208** | 212992 MiB |
-| macOS and everything else | 48 | At least 24 for macOS, the rest for the second engine's processes and agent sessions |
+| Spare | 37 | The chat model can pass its limit while requests run, and MLX needs a workspace per engine |
+| **GPU limit** | **224** | 229376 MiB |
+| macOS and everything else | 32 | At least 24 for macOS, the rest for the second engine's processes and agent sessions |
 | **Total** | **256** | |
 
 The two parallel requests per model are for a background job beside a chat. Two long conversations need about 8 GB on top of the model (calculated from ammi's 4 GB for one 55k-token prompt), which the watcher's limit covers. Except for ComfyUI, none of this is measured on `amst`.
