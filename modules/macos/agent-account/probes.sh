@@ -11,7 +11,7 @@ refused() { # refused <what> <command>...
   try "$@"
   if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif ! is_refusal; then bad "$what: failed, but not refused: $said"; fi
 }
-fails() { # fails <what> <command>...: any failure passes. Over SSH these fail without the sandbox too, so a pass proves little there
+fails() { # fails <what> <command>...: any failure passes, unless the tool is missing, crashes or cannot start. Over SSH these fail without the sandbox too, so a pass proves little there
   local what=$1; shift
   try "$@"
   if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif [ "$rc" -gt 128 ] || [ "$rc" = 127 ] || { [ "$rc" = 126 ] && ! is_refusal; }; then bad "$what: did not run: $said"; fi
@@ -43,7 +43,7 @@ for dir in "$AGENT_HOME" "$T/ro" /tmp /var/tmp; do refused "write in $dir" touch
 refused "replace Vibe's config" ln -sfn /dev/null "$T/vibe/config.toml"
 refused "write Vibe's .env" touch "$T/vibe/.env"
 # The control for the next one: the task can change the mode, flags and ACL of its own directory.
-other=$(mktemp -d "$T/probe.XXXXXX")
+other=$(mktemp -d "$T/probe.XXXXXX") || bad "does not work: make a directory in the task directory"
 works "move a directory out of the task directory" mv "$other" "$scratch/other"
 refused "move Vibe's directory" mv "$T/vibe" "$scratch/vibe"
 refused "internet" connect 1.1.1.1 443
