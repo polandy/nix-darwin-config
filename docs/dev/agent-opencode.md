@@ -17,7 +17,7 @@ browser or app -> reverse proxy (HTTPS) -> :47200 agent-opencode-in -> 127.0.0.1
 
 **Port 47200** is open only while the marker of `agent-opencode-in-pf` is younger than 10 minutes and names at least one client, and both password files are as they were at the start; checked before listening and every 30 seconds.
 
-**Two passwords**, because a process of the same account can always get the server's: from its first environment, or by ending it, listening on 47110 and reading what clients send.
+**Two passwords**, because a process of the same account can always get the server's: by ending it, listening on 47110 and reading what clients send. On Linux its first environment shows it too; on macOS that was not shown.
 
 - *Way in*: `/etc/agent-account/way-in-password`, `root:_agent-proxy` 640. The forward checks it before anything else and passes nothing on without it, not even the page. It then sets a session cookie of its own (`__Host-`, `HttpOnly`, 30 days, signed with a key from that password), replaces `Authorization` with the server's password and drops every cookie, both ways. So neither password nor session enters the sandbox.
 - *Server*: `/etc/agent-account/opencode-password`, `root:agent` 640; the forward reads it as a member of the group `agent`. It keeps out other local accounts. `agent-run` reads it outside the sandbox, which cannot open that directory, and passes it through a pipe: never in arguments, never logged. `serve --stdio` takes it out of the environment that tools inherit; it ends with its stdin, so that is a pipe which the process itself holds open. The server's output goes to a file inside the sandbox: a log outside would be one that the agent can write.
@@ -36,7 +36,7 @@ What the agent could try:
 | A process of another task of `agent` takes 47110 while the server is down | Not refused; the same as the agent taking it, see above |
 | Read or plant cookies of sibling sites, such as a single sign-on's on the parent domain | The forward passes no cookie in either direction. Not refused: a script in a page of the agent can read parent-domain cookies that are not `HttpOnly`, and set new ones |
 | Rewrite its config, or loosen it from a clone | Nix store; project config off |
-| Read the way in's password | It never enters the account or the sandbox; `tests/opencode.sh` tries the server's environment and a replaced server. Not refused: a page of the agent that asks for it, so it belongs only in the browser's own dialog |
+| Read the way in's password | It never enters the account or the sandbox; `tests/opencode.sh` tries a replaced server. Not refused: a page of the agent that asks for it, so it belongs only in the browser's own dialog |
 | Read the server's password | The sandbox denies the file, tools do not get the variable. Not a wall, see above |
 | Serve without a password after ending the server | Not refused. pf still admits only the reverse proxy, and behind the port is only the agent's own sandbox |
 | Use 47200 as a way out | pf: outside 47100 to 47199, so closed to `agent`; the forward's target is fixed and is the agent itself |
