@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"io"
 	"log"
 	"net"
@@ -182,6 +183,52 @@ func TestForwardRefusesOtherPaths(t *testing.T) {
 	}
 	if got := out.String(); !strings.Contains(got, `refused path "/api/push"`) || strings.Contains(got, "hush") {
 		t.Errorf("log %s", got)
+	}
+}
+
+// A 101 would turn the connection into a tunnel past the path list.
+func TestForwardNeverSwitchesProtocols(t *testing.T) {
+	for name, header := range map[string]string{"with Upgrade": "Connection: Upgrade\r\nUpgrade: x\r\n", "without Upgrade": "Connection: Upgrade\r\n"} {
+		asked, later := make(chan string, 1), make(chan string, 1)
+		model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked <- r.Header.Get("Upgrade") + r.Header.Get("Connection")
+			conn, rw, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\n"+header+"\r\n")
+			// Reached only when the forward leaves the connection open.
+			conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			rest, err := io.ReadAll(rw)
+			if err != nil {
+				t.Errorf("%s: connection not closed: %v", name, err)
+			}
+			later <- string(rest)
+		}))
+		defer model.Close()
+		url, _ := forwardTo(t, model)
+		conn, err := net.Dial("tcp", strings.TrimPrefix(url, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(conn, "GET /v1/models HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(conn, "POST /api/pull HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+		conn.Close()
+		if resp.StatusCode != 502 {
+			t.Errorf("%s: status %d", name, resp.StatusCode)
+		}
+		if got := <-asked; got != "" {
+			t.Errorf("%s: passed on %q", name, got)
+		}
+		if got := <-later; got != "" {
+			t.Errorf("%s: second request reached the model server: %q", name, got)
+		}
 	}
 }
 

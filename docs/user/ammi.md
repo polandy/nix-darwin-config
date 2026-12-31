@@ -280,7 +280,7 @@ Then it tries again up to four times, one second apart, and removes and ends as 
 
 ### Set up
 
-1. `dscl . -list /Users UniqueID | grep -w 551` and `dscl . -list /Groups PrimaryGroupID | grep -w 551` must print nothing. Over SSH the switch needs full disk access, as for [`worker`](#workers-from-fanind).
+1. `dscl . -list /Users UniqueID | grep -wE '551|552'` and `dscl . -list /Groups PrimaryGroupID | grep -wE '551|552'` must print nothing: 551 is `agent`, 552 the [proxy's account](#proxy-and-model-server). Over SSH the switch needs full disk access, as for [`worker`](#workers-from-fanind).
 2. `just switch`, then a password nobody knows, and the login over SSH:
 
    ```bash
@@ -322,7 +322,7 @@ Then it tries again up to four times, one second apart, and removes and ends as 
 Both run as the hidden account `_agent-proxy` (uid 552, no login), as the jobs `org.nixos.agent-proxy` and `org.nixos.agent-model`. When one is down, its way out is closed; nothing opens instead.
 
 - **Proxy**, `http://127.0.0.1:47100`: only `CONNECT`, only to the exact `<name>:<port>` in `my.agentAccount.allowedHosts`. It refuses a listed name that resolves to a private, loopback or link-local address, and a tunnel that does not start with TLS for the listed name. Programs find it through `HTTPS_PROXY`, which is not set for the account yet. Only npm's registry is listed. The Go hosts are not: their front end serves other Google services for another `Host` header, which the proxy cannot see, so listing them opens those. Go modules need a forward that sets the `Host` itself, later.
-- **Forward**, `http://127.0.0.1:47101`: passes the paths in `my.agentAccount.modelPaths` to the address in `/etc/agent-account/model-server`. Other paths are refused, because Ollama's API also sends models to any registry. If the file is missing, not owned by root, writable by others, or anything but one address and port of another machine, the job does not listen, logs why and tries again every 30 seconds. While it runs it checks the file every 30 seconds too, and closes when the file or the address no longer passes.
+- **Forward**, `http://127.0.0.1:47101`: passes the paths in `my.agentAccount.modelPaths` to the address in `/etc/agent-account/model-server`. Other paths are refused, because Ollama's API also sends models to any registry, and so is a switch of protocols (`Upgrade`), after which the path list would no longer apply. If the file is missing, not owned by root, writable by others, or anything but one address and port of another machine, the job does not listen, logs why and tries again every 30 seconds. While it runs it checks the file every 30 seconds too, and closes when the file or the address no longer passes.
 
 **Add a host**: in `hosts/ammi/default.nix`, then `just switch`, then `agent-account-check`. The list replaces the default, so name that too. Check first that the host refuses a foreign `Host` header: `curl -i -H 'Host: <another site of its CDN>' https://<name>/`.
 
@@ -341,7 +341,7 @@ pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only o
 - **ICMP** and every other protocol: `ping` works.
 - **Names**: programs ask macOS' resolver, a process of another user, which sends the query. A name can carry data out, although connecting to the result is refused.
 - **Services of other accounts** that act on request without TCP or UDP: the Nix daemon until step 4 is done, and macOS services. A service of another account that listens on a port from 47100 to 47199 is reachable too; none here does.
-- **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them. npm lets anyone with a token of their own publish. The proxy sees the TLS name but not the `Host` header inside the tunnel, so a host's CDN may serve another of its sites.
+- **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them. npm lets anyone with a token of their own publish. The proxy sees the TLS name but not the `Host` header inside the tunnel, so sister sites on the same front end can answer too. Known for npm: through `registry.npmjs.org`, `www.npmjs.org` and `api.npmjs.org` answer as well; sites outside `npmjs.org` were refused (tried 2026-12-31).
 - **Setuid programs** such as `traceroute`: their sockets belong to root.
 - **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.
 - **Incoming packets** are not filtered, only the answers, and not even those on a port with an allowlist ([Ollama](#access), [node_exporter](#host-metrics)): when its service is not running, the account can listen there, and pf lets the answers to the listed clients out, because it allowed their connection in.

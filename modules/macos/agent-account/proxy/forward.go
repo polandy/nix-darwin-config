@@ -42,6 +42,15 @@ func forward(target netip.AddrPort, paths []string, logger *log.Logger) http.Han
 	upstream := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(&url.URL{Scheme: "http", Host: target.String()})
+			r.Out.Header.Del("Upgrade")
+			r.Out.Header.Del("Connection")
+		},
+		// ReverseProxy would turn a 101 into a tunnel, where the path list no longer applies.
+		ModifyResponse: func(r *http.Response) error {
+			if r.StatusCode == http.StatusSwitchingProtocols {
+				return errors.New("refused to switch protocols")
+			}
+			return nil
 		},
 		// No proxy from the environment, and only ever this address.
 		Transport: &http.Transport{
