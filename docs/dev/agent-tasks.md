@@ -46,7 +46,7 @@ The plugin `task-env.js`, in the server's config directory, puts them into the e
 
 ## The door's checks
 
-**Not switched on**: no job, no account, no network and no push yet; CI only builds `modules/macos/agent-account/door/` (`my.agentAccount.doorPackage`) and runs its tests.
+**Not switched on**: no job, no account, no key, and no command that pushes yet; CI only builds `modules/macos/agent-account/door/` (`my.agentAccount.doorPackage`) and runs its tests.
 
 The door is to be the only way from a finished task to GitHub. It believes nobody: `agent-door` takes one request file and prints `refused: <rule>: <reason>`, or `passes` and its result. A reason names a commit or a path at most, the path in escaped ASCII, and repeats no other text of the request; for a private word it says where, not which. An error of git, a list that cannot be read or a request that takes too long is a refusal as well.
 
@@ -54,7 +54,7 @@ A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), th
 
 | Rule | Passes |
 |------|--------|
-| `off` | The off file does not exist, but its folder does. Looked at before the request; the push is to look again |
+| `off` | The off file does not exist, but its folder does. Looked at before the request, before the token is asked for and directly before the push |
 | `file` | A regular file, no link, of the expected owner; 5 MB at most, its first line 32 KB with exactly the five fields, each once, in this spelling |
 | `project`, `task` | The project is on the door's list; the task is a plain slug |
 | `bundle` | Version 2, exactly one ref `refs/judge/<task>` at the commit, exactly one prerequisite, which is a commit of main |
@@ -83,10 +83,20 @@ A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), th
 
 The owner's uid, the lists, the clones, git, the off file and the new repository are arguments. The repository stays for the caller, who is to push from it and to remove it. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
 
-**Checks and push stay apart.** The checks get the request, the lists, the clone of main and the off file; they have no code that reads a key or opens a connection. The push, still to be written, is to be a separate command that gets the checks' result, the quarantine repository, the key and the state.
+**Checks and push stay apart.** The checks get the request, the lists, the clone of main and the off file; their command has no flag for a key and no code path to one or to a connection. The push gets the checks' result, the quarantine repository, the key and the state, never the request file. Its separate command is still to be written.
 
-**Limits** (`door/limits.go`, for the push; nothing calls it yet): 12 attempts per task and 30 in all within 24 hours, and 4 tasks with an open PR. The caller passes the numbers and the time. An attempt is written to disk before it is made, so one that fails counts too; a task counts as open from its first attempt until the push reports its PR as closed or merged.
+**Push** (`door/push.go`, `door/github.go`; only tests call it yet). In this order, one push at a time (the lock is on the key file); after a refusal it can be run again:
 
-The count is in `state.json`, in a folder that only the door may use, and is replaced as a whole. A file that is missing, broken, locked by another run or not writable refuses the attempt. Only the setup may create folder and file, once: a door that made them itself would forget its limits.
+1. Off file, project, task and commit once more.
+2. With the App's key, which must not be open to everyone, a token for this one repository with exactly `contents: write` and `pull_requests: write` (GitHub adds `metadata: read`). A reply with other rights or another repository is refused. So is every unexpected answer, a redirect included; none is followed.
+3. The attempt is counted, see the limits.
+4. GitHub is asked where `agent/<task>` is. It must be where the door left it, or at the commit that an interrupted push was about to set; not there if the door never pushed it. Else the branch is someone else's, or was deleted: refused. Only one deleted before the door saw its first push confirmed is made again. A push that GitHub carries out only after a later run has begun is refused from then on, too: the owner has to look at it.
+5. The commit is written down, the off file looked at again, then `git push --force-with-lease` from the quarantine, with the place from step 4 as the lease. If the branch already is at the commit, only the state is brought up to date.
 
-**Tests**: `door/limits_test.go` (limits and state), `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start`, `task-new`, `task-remove` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).
+Git gets the token through its environment, never as an argument, for the one address of GitHub and with only that address's protocol allowed. The errors of git and of the connection are dropped, because they could repeat it. Still missing: the commands for push and setup, the fetch of main before the checks, the PR itself with the refusal of a closed one, and freeing the place of a task that has none.
+
+**Limits** (`door/limits.go`, for the push): 12 attempts per task and 30 in all within 24 hours, and 4 tasks with an open PR. The caller passes the numbers and the time. An attempt is written to disk before it is made, so one that fails counts too; a task counts as open from its first attempt until the push reports its PR as closed or merged.
+
+The count and the place of each branch are in `state.json`, in a folder that only the door may use, and is replaced as a whole. A file that is missing, broken, locked by another run or not writable refuses the attempt. Only the setup may create folder and file, once: a door that made them itself would forget its limits.
+
+**Tests**: `door/push_test.go` (token and push, with a fake GitHub API and a local bare repository), `door/limits_test.go` (limits and state), `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start`, `task-new`, `task-remove` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).

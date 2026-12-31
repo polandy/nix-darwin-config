@@ -20,8 +20,15 @@ type ledger struct {
 }
 
 type state struct {
-	Attempts []attempt `json:"attempts"`
-	Open     []string  `json:"open"`
+	Attempts []attempt         `json:"attempts"`
+	Open     []string          `json:"open"`
+	Branches map[string]branch `json:"branches"`
+}
+
+// branch is where the door left a task's branch, and the commit that it is about to push; empty means none.
+type branch struct {
+	Last string `json:"last"`
+	Next string `json:"next"`
 }
 
 type attempt struct {
@@ -46,7 +53,7 @@ func (l ledger) create() error {
 	if os.Mkdir(l.dir, 0o700) != nil {
 		return refuse("state", "its folder exists or cannot be made")
 	}
-	return l.save(state{Attempts: []attempt{}, Open: []string{}})
+	return l.save(state{Attempts: []attempt{}, Open: []string{}, Branches: map[string]branch{}})
 }
 
 // attempt counts one push of the task, before it is made. Attempts of the last 24 hours count, and those of a clock that was ahead.
@@ -84,6 +91,17 @@ func (l ledger) closed(project, task string) error {
 	})
 }
 
+// branch returns what is known of the task's branch, and replaces it unless next is nil.
+func (l ledger) branch(key string, next *branch) (known branch, err error) {
+	err = l.update(func(s *state) error {
+		if known = s.Branches[key]; next != nil {
+			s.Branches[key] = *next
+		}
+		return nil
+	})
+	return known, err
+}
+
 func (l ledger) update(change func(*state) error) error {
 	dir, err := os.Open(l.dir)
 	if err != nil {
@@ -102,7 +120,7 @@ func (l ledger) update(change func(*state) error) error {
 	decoder.DisallowUnknownFields()
 	err = decoder.Decode(&s)
 	_, end := decoder.Token()
-	if err != nil || end != io.EOF || s.Attempts == nil || s.Open == nil ||
+	if err != nil || end != io.EOF || s.Attempts == nil || s.Open == nil || s.Branches == nil ||
 		slices.ContainsFunc(s.Attempts, func(a attempt) bool { return a.Task == "" || a.Time <= 0 }) || slices.Contains(s.Open, "") {
 		return refuse("state", "it is broken")
 	}

@@ -88,6 +88,7 @@ let
     src = ./door;
     vendorHash = "sha256-9gTjOPk7+631t3IVuX8HRSDqFwhqoLskv7adxKBIL6Q=";
     nativeCheckInputs = [ pkgs.gitMinimal ];
+    __darwinAllowLocalNetworking = true;
   };
 
   proxyDaemon = job: args: {
