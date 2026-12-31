@@ -199,7 +199,12 @@ func TestForwardNeverSwitchesProtocols(t *testing.T) {
 			}
 			defer conn.Close()
 			io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\n"+header+"\r\n")
-			rest, _ := io.ReadAll(rw)
+			// Reached only when the forward leaves the connection open.
+			conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+			rest, err := io.ReadAll(rw)
+			if err != nil {
+				t.Errorf("%s: connection not closed: %v", name, err)
+			}
 			later <- string(rest)
 		}))
 		defer model.Close()
