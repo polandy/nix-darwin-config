@@ -24,9 +24,9 @@ func checkCommits(r repo, req request, base string) (commits []commit, err error
 			return nil, refuse("commits", "there are more than %d, or they do not start at the bundle's prerequisite", maxCommits)
 		}
 		// Unlike `cat-file commit`, --batch does not follow a tag to its commit.
-		out, err := r.run([]byte(next+"\n"), "cat-file", "--batch")
+		out, err := r.upTo(maxCommit).run([]byte(next+"\n"), "cat-file", "--batch")
 		if err != nil {
-			return nil, r.refuse("commits", "%s cannot be read", next)
+			return nil, r.refuse("commits", "%s cannot be read, or is too large", next)
 		}
 		head, raw, _ := strings.Cut(string(out), "\n")
 		raw = strings.TrimSuffix(raw, "\n")

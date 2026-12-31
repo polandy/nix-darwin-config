@@ -48,10 +48,14 @@ func checkChanges(r repo, commits []commit, main mainFiles, words []string) (foo
 	}
 	files := map[string]bool{}
 	for i, c := range commits {
-		if all[i], err = listChanges(r, c); err != nil {
+		if all[i], err = listChanges(r.upTo(maxList), c); err != nil {
 			return "", err
 		}
 		for _, ch := range all[i] {
+			// First, because the refusals below print the path.
+			if hasWord(ch.path, words) {
+				return "", refuse("words", "a path in %s contains a private word", c.hash)
+			}
 			problem := checkChange(ch, main)
 			lower := strings.ToLower(ch.path)
 			if other, known := spelling[lower]; problem == "" && known && other != ch.path {
@@ -65,9 +69,9 @@ func checkChanges(r repo, commits []commit, main mainFiles, words []string) (foo
 				files[ch.path] = true
 			}
 		}
-	}
-	if len(files) > maxFiles {
-		return "", refuse("size", "%d files are changed, more than %d", len(files), maxFiles)
+		if len(files) > maxFiles {
+			return "", refuse("size", "%d files are changed, more than %d", len(files), maxFiles)
+		}
 	}
 	lines := 0
 	for i, c := range commits {
@@ -82,8 +86,6 @@ func checkChanges(r repo, commits []commit, main mainFiles, words []string) (foo
 		for j, ch := range all[i] {
 			text := added[j].String()
 			switch {
-			case hasWord(ch.path, words):
-				return "", refuse("words", "a path in %s contains a private word", c.hash)
 			case strings.Contains(text, "\x00") || !utf8.ValidString(text):
 				return "", refuse("size", "%q in %s is not UTF-8 text", ch.path, c.hash)
 			case hasWord(text, words):
@@ -98,7 +100,7 @@ func listChanges(r repo, c commit) (list []change, err error) {
 	// -t shows folders: without it an empty one would go out unseen.
 	out, err := r.run(nil, "diff-tree", "-r", "-t", "--raw", "-z", "--no-abbrev", "--no-renames", c.parent, c.hash)
 	if err != nil {
-		return nil, r.refuse("paths", "the changes of %s cannot be listed", c.hash)
+		return nil, r.refuse("size", "the changes of %s cannot be listed, or are too many", c.hash)
 	}
 	fields := strings.Split(string(out), "\x00")
 	for ; len(fields) >= 3; fields = fields[2:] {

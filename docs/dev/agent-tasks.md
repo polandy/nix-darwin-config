@@ -46,7 +46,7 @@ The plugin `task-env.js`, in the server's config directory, puts them into the e
 
 ## The door's checks
 
-**Not switched on**: no job, no account and no network yet; CI only builds `modules/macos/agent-account/door/` (`my.agentAccount.doorPackage`) and runs its tests.
+**Not switched on**: no job, no account, no network and no push yet; CI only builds `modules/macos/agent-account/door/` (`my.agentAccount.doorPackage`) and runs its tests.
 
 The door is to be the only way from a finished task to GitHub. It believes nobody: `agent-door` takes one request file and prints `refused: <rule>: <reason>`, or `passes` and its result. A reason names a commit or a path at most, the path in escaped ASCII, and repeats no other text of the request; for a private word it says where, not which. An error of git, a list that cannot be read or a request that takes too long is a refusal as well.
 
@@ -54,14 +54,16 @@ A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), th
 
 | Rule | Passes |
 |------|--------|
+| `off` | The off file does not exist, but its folder does. Looked at before the request; the push is to look again |
 | `file` | A regular file, no link, of the expected owner; 5 MB at most, its first line 32 KB with exactly the five fields, each once, in this spelling |
 | `project`, `task` | The project is on the door's list; the task is a plain slug |
 | `bundle` | Version 2, exactly one ref `refs/judge/<task>` at the commit, exactly one prerequisite, which is a commit of main |
 | `pack` | `git index-pack --strict`, which also refuses unusual file modes here, in a new bare repository, with the door's clone of main beside it. Not `git fetch`, which does not check the objects of a bundle |
-| `title`, `commits` | 1 to 30 commits in a line from the prerequisite, each with one parent, no extra header, `agent <agent@localhost>` as author and committer, and a message of one line like `fix(scope): what it does`; the title too. Neither has `www.`, `GH-` before a digit or a CVE or GHSA number |
+| `title`, `commits` | 1 to 30 commits in a line from the prerequisite, each with one parent, no extra header, `agent <agent@localhost>` as author and committer, 8 KB at most, and a message of one line like `fix(scope): what it does`; the title too. Neither has `www.`, `GH-` before a digit or a CVE or GHSA number |
+| `base` | No protected file of main has changed since the prerequisite, so that a branch never carries old workflows. Else: rebase on main |
 | `paths` | **Every** commit against its parent: plain files only, executable only where main has it so; no empty folder; paths of printable ASCII without backslash, colon or backtick, 200 characters at most; no two that differ only in case, main's included; none protected |
-| `size` | 60 files, 3000 changed lines summed over the commits, 512 KB per file; added lines are UTF-8 without NUL |
-| `words` | No private word in an added line, a path, a commit message, the task, the title or the text; compared without regard to case, width, accents, the number of spaces, characters that show nothing and, in the PR text, emphasis and quotes |
+| `size` | 60 files, counted after each commit; 2 MB for the list of what one commit changes; 3000 changed lines summed over the commits, 512 KB per file; added lines are UTF-8 without NUL |
+| `words` | (A path is compared before any refusal that prints it.) No private word in an added line, a path, a commit message, the task, the title or the text; compared without regard to case, width, accents, the number of spaces, characters that show nothing and, in the PR text, emphasis and quotes |
 | `text` | 8 KB; letters, digits and punctuation of any language, spaces and line ends. Nothing that GitHub turns into a link, an image, an emoji, a formula, a mention or HTML (only a commit's hash still becomes a link), no backslash and no HTML entity, all compared after NFKC. Code blocks only between lines of three backticks, each closed, with a common language or none, so that the door's footer is always the last thing in the text and in plain sight. Its title is refused in the text, and so are words that mix Latin (the micro sign aside) with Cyrillic, Greek or Armenian letters |
 
 **Result**: after `passes` one line of JSON with the same five fields, `body` with the door's footer: the counts, and the tests of main that the branch changes. The push takes commit, title and body from there and **never reads the request file again**, which its owner could have changed since.
@@ -79,6 +81,12 @@ A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), th
 
 **Private words**: one or more files, one word per line, `#` starts a comment. An address with a mask counts as the address before the mask. A file that is missing, holds no word or is not plain UTF-8 (a byte order mark counts) refuses every request.
 
-The owner's uid, the lists, the clones, git and the new repository are arguments. The repository stays for the caller, who is to push from it and to remove it. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
+The owner's uid, the lists, the clones, git, the off file and the new repository are arguments. The repository stays for the caller, who is to push from it and to remove it. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
 
-**Tests**: `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start`, `task-new`, `task-remove` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).
+**Checks and push stay apart.** The checks get the request, the lists, the clone of main and the off file; they have no code that reads a key or opens a connection. The push, still to be written, is to be a separate command that gets the checks' result, the quarantine repository, the key and the state.
+
+**Limits** (`door/limits.go`, for the push; nothing calls it yet): 12 attempts per task and 30 in all within 24 hours, and 4 tasks with an open PR. The caller passes the numbers and the time. An attempt is written to disk before it is made, so one that fails counts too; a task counts as open from its first attempt until the push reports its PR as closed or merged.
+
+The count is in `state.json`, in a folder that only the door may use, and is replaced as a whole. A file that is missing, broken, locked by another run or not writable refuses the attempt. Only the setup may create folder and file, once: a door that made them itself would forget its limits.
+
+**Tests**: `door/limits_test.go` (limits and state), `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start`, `task-new`, `task-remove` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).

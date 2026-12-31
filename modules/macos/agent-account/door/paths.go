@@ -17,7 +17,7 @@ var (
 	// Protected in every project, in any folder, as a file or as a folder.
 	builtIn = []string{
 		".*", "claude*.md", "agents.md", "gemini.md", "package.json", "composer.*", "dockerfile*", "docker-compose*", "compose.*", "*.sh",
-		"*.lock", "*.lockb", "*-lock.json", "*-lock.yaml", "npm-shrinkwrap.json", "go.sum",
+		"*.lock", "*.lockb", "*-lock.json", "*-lock.yaml", "npm-shrinkwrap.json", "go.sum", "gradle.lockfile", "packages.lock.json",
 	}
 	errPattern = errors.New("not a pattern")
 )
