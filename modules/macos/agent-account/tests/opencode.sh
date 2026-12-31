@@ -135,7 +135,9 @@ slug=${task##*/}
 [ "$(as_agent git -C "$task" rev-parse HEAD)" = "$main" ]
 as_agent test -e "$task/node_modules/dep/package.json"
 command='env | grep PORT= | sort >ports; git add ports; git commit -q -m "task work"; touch ported'
-api -f -o /dev/null -d "$(jq -n --arg c "$command" '{command: $c}')" "http://127.0.0.1:47200/api/shell?location%5Bdirectory%5D=$task"
+# Through a session, as the agent does it: that waits for the plugins, /api/shell does not.
+session=$(api -f -d "{\"location\":{\"directory\":\"$task\"}}" http://127.0.0.1:47200/api/session | jq -er '.id // .data.id')
+api -f -o /dev/null -d "$(jq -n --arg c "$command" '{command: $c}')" "http://127.0.0.1:47200/api/session/$session/shell"
 until as_agent test -e "$task/ported"; do :; done
 [ "$(as_agent cat "$task/ports" | tr '\n' ' ')" = "E2E_CHRISTMAS_PORT=47123 E2E_FEED_PORT=47121 E2E_OIDC_PORT=47122 E2E_PORT=47120 PORT=47124 " ]
 as_agent "$1" result workspace/one "$slug" /Users/agent/task.bundle
@@ -150,7 +152,8 @@ grep '"forceRequired":true' "$S/removed"
 [ "$(remove_task "$task" true)" = 204 ]
 as_agent test ! -e "$task"
 as_agent git -C "$C" rev-parse -q --verify "refs/heads/agent/$slug"
-new_task | jq -e .directory
+# With a name: a random one could be that of the branch which stayed.
+api -d "{\"projectID\":\"$project\",\"name\":\"next-task\"}" http://127.0.0.1:47200/api/worktree | jq -e .directory
 
 # The way in's password must not reach a program that ends the server and listens in its place.
 server() { pgrep -U agent -f "serve --stdio" | head -1; }

@@ -28,7 +28,7 @@ On any failure it removes its branch and its file; OpenCode does not.
 | `E2E_CHRISTMAS_PORT` | +3 |
 | `PORT` | +4 |
 
-The plugin `task-env.js`, in the server's config directory, puts them into the environment of every shell command, by the folder of the command, else of the session. It takes only `<NAME>PORT=<number>` from the file, because the agent can write it.
+The plugin `task-env.js`, in the server's config directory, puts them into the environment of every shell command, by the folder of the command, else of the session. Everything that runs in a session waits for the plugins; a bare `POST /api/shell` right after the worktree was made does not, and gets no ports. It takes only `<NAME>PORT=<number>` from the file, because the agent can write it.
 
 **`origin/main`** is only a ref: the clone has no remote. `agent-run new` and `refresh` set it. `refresh` merges into `agent/<project>` as before and touches no other branch and no worktree; it sets the ref last, so when the merge fails nothing has changed. A running task takes the newer main with `git rebase origin/main`.
 

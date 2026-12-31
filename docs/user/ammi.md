@@ -446,7 +446,7 @@ Each task can have a git worktree, a branch and ports of its own, up to four at 
 |---------|----|
 | `4 tasks are open, remove one first` | Remove a worktree, see below |
 | `no origin/main: run agent-run refresh for this project` | Step 1 |
-| `a branch named ... already exists` | Try again, the next name is another |
+| `a branch named ... already exists` | Try again, the next name is another. It is the kept branch of a removed worktree: delete old ones, see below |
 
 **Find it again**: in the session list, by its title. The name of the worktree is in the session, under Settings, "Worktrees", and in `agent-run exec workspace/<project> -- git worktree list`.
 
