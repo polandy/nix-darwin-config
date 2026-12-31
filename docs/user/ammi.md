@@ -350,7 +350,8 @@ Before all but `new` it tries the walls from inside the sandbox and starts nothi
 
 - **Never run git in the clone outside the sandbox**, not even `git status`: its config can name programs. Fetch from the bundle instead: `git fetch <file> agent/<task>`, and review it like any foreign code.
 - Vibe's own directory and the task's `home/.agents` are emptied before each run, so no setting, hook, trust or skill carries over. Background processes of an earlier command are not ended and could write there again; `sudo pkill -U agent` ends everything of the account. Vibe does not trust the clone, so it ignores the repo's `AGENTS.md` and `.vibe`; the prompt has to say to read `AGENTS.md` and to commit.
-- Models are in `my.agentAccount.models`, the default in `defaultModel`. Browser tests need `my.agentAccount.playwrightBrowsers`, a store path with the browsers of exactly the Playwright version in the lock file. Without it there is no browser. The option does not keep the path from garbage collection: `nix-store --realise <path> --add-root <link>`.
+- Models are in `my.agentAccount.models`, the default in `defaultModel`.
+- Browser tests get the Chromium of exactly the Playwright version in Stella's lock file, from `pkgs/playwright-browsers.nix` (`my.agentAccount.playwrightBrowsers`); Firefox and WebKit are not there. To raise it with Stella: in that file, set the version, the revisions and `browserVersion` from the version's `packages/playwright-core/browsers.json`, set the hashes to `lib.fakeHash`, and take the right ones from the errors of `nix build --keep-going '.#darwinConfigurations.ammi.config.my.agentAccount.playwrightBrowsers'` on a Mac.
 - A task directory stays until `chmod -R u+w ~/tasks/<task> && rm -rf ~/tasks/<task>`; `rm` alone stops at the read-only folders that Vibe leaves behind.
 
 ### What the rules do not cover
