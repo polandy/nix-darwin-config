@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // web is a research service whose names all lead to one local site.
@@ -150,7 +151,7 @@ func TestReadAsksOnlyForThePage(t *testing.T) {
 		plain("hello")(w, r)
 	})
 	text, failed := w.tool("read", object{"url": "http://Docs.Example./#part"})
-	if failed || !strings.Contains(text, "\nhello\n") || !strings.HasPrefix(text, "Untrusted page http://other.example/next?x=1") {
+	if failed || !strings.Contains(text, "\nhello\n") || !strings.HasPrefix(text, "Untrusted page, between") || !strings.Contains(text, ">\nhttp://other.example/next?x=1\n\nhello\n<") {
 		t.Fatalf("%v %s", failed, text)
 	}
 	w.tool("read", object{"url": "http://docs.example/again"})
@@ -427,7 +428,7 @@ func TestReadable(t *testing.T) {
 	})
 	text, _ := w.tool("read", object{"url": "http://docs.example/a/"})
 	want := "# The title\n\n## One two\n\nSome text, [a link](http://docs.example/b?c=1&d).\nNext <line>\n\n- first\n- second\n\na\n  b\n\nx | y\n\npicture\n"
-	if !strings.Contains(text, ">\n"+want+"<") {
+	if !strings.Contains(text, ">\nhttp://docs.example/a/\n\n"+want+"<") {
 		t.Errorf("got %q", text)
 	}
 	// A menu without an end must not hide the page; neither may nesting cost memory.
@@ -612,6 +613,73 @@ func TestReadableIsCapped(t *testing.T) {
 	text, _ := w.tool("read", object{"url": base.String(), "offset": maxPage})
 	if !strings.HasSuffix(text, "longer than what can be read.") {
 		t.Errorf("ends %q", text[len(text)-100:])
+	}
+}
+
+func TestReadableCutsWhatDoesNotFit(t *testing.T) {
+	got, cut := readable("<p>start<pre>"+strings.Repeat("é", maxPage), nil)
+	if !cut || len(got) > maxPage || len(got) < maxPage-10 || !strings.HasPrefix(got, "start\n\néé") || !utf8.ValidString(got) {
+		t.Errorf("%d bytes, cut %v: %.20q", len(got), cut, got)
+	}
+}
+
+// net/http takes the handshake out of the call's context.
+func TestSilentHandshakeEnds(t *testing.T) {
+	before := helloTimeout
+	helloTimeout = 100 * time.Millisecond
+	defer func() { helloTimeout = before }()
+	for name, ask := range map[string]func(*web, context.Context) error{
+		"page": func(w *web, ctx context.Context) error {
+			_, _, err := w.read(ctx, "https://docs.example/", 0)
+			return err
+		},
+		"resolver": func(w *web, ctx context.Context) error {
+			_, err := w.askPublicly(ctx, "home.example")
+			return err
+		},
+	} {
+		silent, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer silent.Close()
+		w := newWeb(t, plain(""))
+		w.dial = func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", silent.Addr().String())
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			conn, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			conn.Read(make([]byte, 1))
+			// The call ends here, in the middle of the handshake.
+			cancel()
+			io.Copy(io.Discard, conn)
+		}()
+		if err := ask(w, ctx); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		select {
+		case <-closed:
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s: the connection outlives the call", name)
+		}
+	}
+}
+
+func TestPanicGivesThePlaceBack(t *testing.T) {
+	w := newWeb(t, plain(""))
+	func() {
+		defer func() { recover() }()
+		w.call(context.Background(), "read", "x", func(context.Context) (string, string, error) { panic("x") })
+	}()
+	if len(w.slots) != 0 {
+		t.Error("the place is lost")
 	}
 }
 

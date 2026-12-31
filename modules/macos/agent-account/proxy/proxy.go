@@ -20,10 +20,11 @@ import (
 
 const (
 	connectTimeout = 20 * time.Second
-	helloTimeout   = 10 * time.Second
 	// Encrypted Client Hello: the name in the clear is not the one asked for.
 	extensionECH = 0xfe0d
 )
+
+var helloTimeout = 10 * time.Second
 
 type proxy struct {
 	allowed map[string]bool
