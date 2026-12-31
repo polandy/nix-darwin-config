@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -208,6 +209,17 @@ func (f *fixture) mainWith(e entry) {
 	f.run(f.clone, "", "update-ref", "refs/heads/main", tip)
 }
 
+// oddMode offers a tree that git's own commands would not write.
+func (f *fixture) oddMode(mode string) {
+	f.Helper()
+	blob, err := hex.DecodeString(f.object(f.agent, "blob", "x\n"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.tree = f.run(f.agent, mode+" x\x00"+string(blob), "hash-object", "-w", "--stdin", "-t", "tree", "--literally")
+	f.offer(f.commit("fix: correct the text", f.base))
+}
+
 func (f *fixture) chain(n int) string {
 	f.Helper()
 	tip := f.base
@@ -221,6 +233,7 @@ func TestRules(t *testing.T) {
 	const (
 		notV2   = "refused: bundle: it is not a bundle of version 2"
 		message = `refused: commits: TIP has a message that is not one line like "fix(scope): what it does", in plain letters, without a sign such as # or @`
+		oddMode = "refused: pack: git index-pack --strict does not accept it"
 		badLine = "refused: file: its first line is not one JSON object with exactly the expected fields, each once and a string"
 	)
 	for _, test := range []struct {
@@ -286,6 +299,9 @@ func TestRules(t *testing.T) {
 			f.tree = f.treeWith(f.agent, ".GIT", "x\n")
 			f.offer(f.commit("fix: correct the text", f.base))
 		}},
+		{"mode 100664", oddMode, func(f *fixture) { f.oddMode("100664") }},
+		{"mode 100600", oddMode, func(f *fixture) { f.oddMode("100600") }},
+		{"mode 100000", oddMode, func(f *fixture) { f.oddMode("100000") }},
 		{"cut pack", "refused: pack: git index-pack --strict does not accept it", func(f *fixture) { f.bundle = f.bundle[:len(f.bundle)-1] }},
 		{"used quarantine", "refused: pack: the quarantine exists or cannot be made", func(f *fixture) {
 			if err := os.Mkdir(f.dir+"/quarantine", 0o700); err != nil {
@@ -494,6 +510,7 @@ func TestHasWord(t *testing.T) {
 		{"home.example", "home\x01.ex\x7fam\u0085ple", true},
 		{"home.example", "home\n.example", false},
 		{"Jane  Doe", "jane\u00a0 \n\tdoe", true},
+		{"Jane Doe", "jane\u2800doe", true},
 		{"home.example", "home\t.example", false},
 	} {
 		if got := hasWord(test.text, []string{fold(test.word)}); got != test.want {
@@ -527,7 +544,7 @@ func TestCheckBody(t *testing.T) {
 		`a\b`: "contains a backslash", "&commat;a": "contains an HTML entity",
 		"CVE-2024-1": "contains a CVE or GHSA number", "ghsa-a": "contains a CVE or GHSA number",
 		":shipit:": "contains an emoji code", ":+1:": "contains an emoji code", ":100:": "contains an emoji code", "a:1234:": "contains an emoji code", "10 \u00b5s": "",
-		"\u0415xisting": "contains a word of two alphabets", "ch\u03b1nged": "contains a word of two alphabets", "\u0395xisting": "contains a word of two alphabets", "ch*\u0430*nged": "contains a word of two alphabets", "te\u057dts": "contains a word of two alphabets", "GitHub\u306e": "", "ch\u1f70nged": "contains a word of two alphabets", "x\u0301\u0430": "contains a word of two alphabets", "ab\u03f3ab": "contains a word of two alphabets", "\u1d26a": "contains a word of two alphabets", "a1\u0430": "contains a word of two alphabets", "the \u03b1-value of \u041c\u0438\u0440": "", "ch\u00e1nged existing t\u00e9sts ch\u00e1nged": footer, "$$\na\n$$": "contains $", "\u041f\u0440\u0438\u0432\u0435\u0442 all": "", "at 12:30:45": "",
+		"\u0415xisting": "contains a word of two alphabets", "ch\u03b1nged": "contains a word of two alphabets", "\u0395xisting": "contains a word of two alphabets", "ch*\u0430*nged": "contains a word of two alphabets", "te\u057dts": "contains a word of two alphabets", "GitHub\u306e": "", "ch\u1f70nged": "contains a word of two alphabets", "x\u0301\u0430": "contains a word of two alphabets", "ab\u03f3ab": "contains a word of two alphabets", "\u1d26a": "contains a word of two alphabets", "a1\u0430": "contains a word of two alphabets", "\u039cike": "contains a word of two alphabets", "10 \u03bcs": "contains a word of two alphabets", "the \u03b1-value of \u041c\u0438\u0440": "", "ch\u00e1nged existing t\u00e9sts ch\u00e1nged": footer, "$$\na\n$$": "contains $", "\u041f\u0440\u0438\u0432\u0435\u0442 all": "", "at 12:30:45": "",
 		"existing Tests changed: none": footer, "Existing  tests\nchanged": footer, "Exi**sting** `tests` _changed_": footer,
 		"```sh\na\n```\nb\n```\n```": "",
 		"```\na":                     fence, "- a\n  ```\n```\nb": fence, "````\n```": fence, "~~~": fence, "```mermaid\n```": fence, "```math\n```": fence, "```a```\nb": fence, "```\na\n```sh": fence,

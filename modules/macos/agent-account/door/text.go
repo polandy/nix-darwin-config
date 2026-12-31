@@ -80,7 +80,7 @@ func checkBody(text string) string {
 	if strings.Contains(letters(shown(text)), letters(footerTitle)) {
 		return "contains the title of the door's own footer"
 	}
-	if slices.ContainsFunc(strings.FieldsFunc(shown(text), betweenWords), mixesAlphabets) {
+	if slices.ContainsFunc(strings.FieldsFunc(shown(strings.ReplaceAll(text, micro, "")), betweenWords), mixesAlphabets) {
 		return "contains a word of two alphabets"
 	}
 	if !fencesClosed(normal) {
@@ -89,14 +89,16 @@ func checkBody(text string) string {
 	return findMark(normal)
 }
 
+// micro is the micro sign, not the Greek letter that Unicode makes of it: that one could stand for an M.
+const micro = "\u00b5"
+
 func betweenWords(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
 
-// mixesAlphabets leaves out the Greek mu, because it is also the micro sign.
 func mixesAlphabets(word string) bool {
 	latin, other := false, false
 	for _, r := range word {
 		latin = latin || unicode.Is(unicode.Latin, r)
-		other = other || r != 'μ' && unicode.In(r, unicode.Cyrillic, unicode.Greek, unicode.Armenian)
+		other = other || unicode.In(r, unicode.Cyrillic, unicode.Greek, unicode.Armenian)
 	}
 	return latin && other
 }
@@ -137,6 +139,9 @@ func fold(text string) string {
 	plain := strings.Map(func(r rune) rune {
 		if invisible(r) || unicode.Is(unicode.Mn, r) || unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1
+		}
+		if r == '\u2800' { // An empty Braille cell looks like a space.
+			return ' '
 		}
 		return r
 	}, norm.NFKD.String(cases.Fold().String(norm.NFKD.String(text))))

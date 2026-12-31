@@ -67,7 +67,7 @@ func (r repo) unpack(main repo, pack []byte) error {
 	if os.WriteFile(alternates, []byte(filepath.Join(main.dir, "objects")+"\n"), 0o600) != nil {
 		return refuse("pack", "the quarantine cannot be made")
 	}
-	if _, err := r.run(pack, "index-pack", "--strict", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(maxRequest)); err != nil {
+	if _, err := r.run(pack, "index-pack", "--strict=badFilemode=error", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(maxRequest)); err != nil {
 		return r.refuse("pack", "git index-pack --strict does not accept it")
 	}
 	return nil
