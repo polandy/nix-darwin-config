@@ -26,7 +26,9 @@ let
     uid = 552;
   };
   logDir = "/var/log/agent-proxy";
+  # The agent can read this one, so it opens nothing from outside.
   passwordFile = "${hostDir}/opencode-password";
+  wayInPasswordFile = "${hostDir}/way-in-password";
   opencodeLogDir = "/var/log/agent-opencode";
   # Also the name of the pf anchor.
   wayIn = "agent-opencode-in";
@@ -112,6 +114,8 @@ let
       WAY_IN = "127.0.0.1:${toString ports.wayIn}";
       WAY_IN_LOADED_FILE = lib.optionalString cfg.opencode.enable config.my.pfAllowlist.${wayIn}.loadedFile;
       PASSWORD_FILE = passwordFile;
+      WAY_IN_PASSWORD_FILE = wayInPasswordFile;
+      PROXY_ACCOUNT = proxyAccount.name;
       CURL = "/usr/bin/curl";
       SUDO = "/usr/bin/sudo";
       NC = "/usr/bin/nc";
@@ -256,7 +260,11 @@ in
 
     # A group of its own: homes of other accounts are open to `staff`.
     users.knownGroups = [ name proxyAccount.name ];
-    users.groups.${name}.gid = uid;
+    users.groups.${name} = {
+      gid = uid;
+      # For the password of the OpenCode server.
+      members = lib.optional cfg.opencode.enable proxyAccount.name;
+    };
     users.groups.${proxyAccount.name}.gid = proxyAccount.uid;
     users.knownUsers = [ name proxyAccount.name ];
     users.users.${proxyAccount.name} = {
@@ -314,6 +322,10 @@ in
       "127.0.0.1:${toString ports.opencode}"
       "-ready"
       config.my.pfAllowlist.${wayIn}.loadedFile
+      "-password"
+      wayInPasswordFile
+      "-server-password"
+      passwordFile
     ]);
 
     # After the account exists and before the daemons start.

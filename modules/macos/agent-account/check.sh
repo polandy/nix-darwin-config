@@ -165,13 +165,18 @@ warn "not covered by pf: ICMP, names looked up by the system, what other account
 
 if [ -n "$OPENCODE" ]; then
   echo "OpenCode server"
-  if [ "$(stat -c '%U %G %a' "$PASSWORD_FILE" 2>/dev/null)" = "root $AGENT 640" ]; then pass "password file is closed to others"; else fail "$PASSWORD_FILE is not mode 640 of root and $AGENT"; fi
-  for at in "$OPENCODE" "$WAY_IN"; do
-    # The page itself needs no password: it shows that the server runs.
+  secret() { # secret <what> <file> <group>
+    if [ "$(stat -c '%U %G %a' "$2" 2>/dev/null)" = "root $3 640" ]; then pass "$1 is closed to others"; else fail "$2 is not mode 640 of root and $3"; fi
+  }
+  secret "the server's password file" "$PASSWORD_FILE" "$AGENT"
+  secret "the way in's password file" "$WAY_IN_PASSWORD_FILE" "$PROXY_ACCOUNT"
+  # The server shows its page without a password, the way in shows nothing.
+  for want in "$OPENCODE 200" "$WAY_IN 401"; do
+    at=${want% *}
     page=$(http "$me" --noproxy '*' -w '%{http_code}' "http://$at/" || true)
     api=$(http "$me" --noproxy '*' -w '%{http_code}' "http://$at/api/session" || true)
-    if [ "$page" != 200 ]; then
-      fail "OpenCode on $at: does not run: /var/log/agent-opencode, /var/log/agent-proxy"
+    if [ "$page" != "${want#* }" ]; then
+      fail "OpenCode on $at: the page answers '$page' instead of ${want#* }: /var/log/agent-opencode, /var/log/agent-proxy"
     elif [ "$api" = 401 ]; then
       pass "OpenCode on $at: no password, no API"
     else

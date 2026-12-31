@@ -51,7 +51,7 @@ case "$*" in -un) cat "$F/me" ;; "-u agent") cat "$F/uid" ;; esac
 FAKE
   cat >"$T/bin/stat" <<'FAKE'
 #!/usr/bin/env bash
-case "$*" in *opencode-password) cat "$F/password" ;; *) cat "$F/home" ;; esac
+case "$*" in *opencode-password) cat "$F/password" ;; *way-in-password) cat "$F/wayinpassword" ;; *) cat "$F/home" ;; esac
 FAKE
   printf '#!/usr/bin/env bash\ncat "$F/admin"\n' >"$T/bin/dseditgroup"
   printf '#!/usr/bin/env bash\ncat "$F/crontab" >&2; exit 1\n' >"$T/bin/crontab"
@@ -76,7 +76,8 @@ FAKE
   echo 2 >"$T/model"
   echo 1 >"$T/wayin"
   echo "root agent 640" >"$T/password"
-  printf '%s\n' "/api/session 401" "http://127.0.0.1:47110/ 200" "http://127.0.0.1:47200/ 200" >"$T/server"
+  echo "root _agent-proxy 640" >"$T/wayinpassword"
+  printf '%s\n' "/api/session 401" "http://127.0.0.1:47110/ 200" "http://127.0.0.1:47200/ 401" >"$T/server"
 }
 
 run() {
@@ -84,7 +85,7 @@ run() {
   env -i PATH="$T/bin:$PATH" F="$T" AGENT=agent AGENT_UID=551 AGENT_HOME=/Users/agent OTHERS="andy worker" CURL="$T/bin/curl" \
     PROXY=127.0.0.1:47100 MODEL_FORWARD=127.0.0.1:47101 MODEL_SERVER_FILE=/etc/agent-account/model-server \
     ALLOWED_HOSTS="open.example:443 second.example:443" UNLISTED=unlisted.example CLOSED="127.0.0.1:22 [::1]:22 127.0.0.1:11434 127.0.0.1:47200" LOADED_FILE="$T/loaded" \
-    OPENCODE="${OPENCODE-127.0.0.1:47110}" WAY_IN=127.0.0.1:47200 WAY_IN_LOADED_FILE="$T/wayin" PASSWORD_FILE=/etc/agent-account/opencode-password \
+    OPENCODE="${OPENCODE-127.0.0.1:47110}" WAY_IN=127.0.0.1:47200 WAY_IN_LOADED_FILE="$T/wayin" PASSWORD_FILE=/etc/agent-account/opencode-password WAY_IN_PASSWORD_FILE=/etc/agent-account/way-in-password PROXY_ACCOUNT=_agent-proxy \
     MODEL_URL="${MODEL_URL-http://127.0.0.1:11434}" MODEL_LOADED_FILE="${MODEL_URL+}${MODEL_URL-$T/model}" SUDO="$T/bin/sudo" NC="$T/bin/nc" DIG="$T/bin/dig" \
     SSHD="$T/bin/sshd" CRONTAB="$T/bin/crontab" AT="$T/bin/at" NIX="$T/bin/nix" DSEDITGROUP="$T/bin/dseditgroup" \
     bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1 || rc=$?
@@ -113,7 +114,7 @@ expect "all good" 0 "proxy port works for agent and andy worker" "LAN 192.0.2.10
   "open.example:443 through the proxy" "second.example:443 through the proxy" "open.example:443 without the proxy: refused for agent, works for andy worker" \
   "unlisted unlisted.example: refused by" "LAN 192.0.2.10:443 through the proxy: refused by" "LAN \[2001:db8::10\]:443 through the proxy: refused by" "plain HTTP: refused by" \
   "answers through the forward" "other paths: refused" "sshd admits andy" "sshd admits worker" "2 client entries" "not covered by pf" \
-  "loopback 127.0.0.1:47200: refused for agent" "password file is closed" "OpenCode on 127.0.0.1:47110: no password, no API" "OpenCode on 127.0.0.1:47200: no password, no API" "way in's allowlist loaded: 1 client"
+  "loopback 127.0.0.1:47200: refused for agent" "server.s password file is closed" "way in.s password file is closed" "OpenCode on 127.0.0.1:47110: no password, no API" "OpenCode on 127.0.0.1:47200: no password, no API" "way in's allowlist loaded: 1 client"
 
 setup; run --lan 192.0.2.10:443 --dns 192.0.2.53 --internet 198.51.100.1:443
 expect "no IPv6 target: said so" 0 "IPv6 not probed"
@@ -174,9 +175,10 @@ state "sshd locks the worker out" sshd "AllowUsers andy" "sshd does not admit wo
 state "password readable for all" password "root agent 644" "is not mode 640 of root and agent"
 state "password of the agent" password "agent agent 640" "is not mode 640 of root and agent"
 state "no password file" password "" "is not mode 640 of root and agent"
-state "API open without a password" server "http://127.0.0.1:47 200" "OpenCode on 127.0.0.1:47110: the API answers '200' without a password" "OpenCode on 127.0.0.1:47200: the API answers '200'"
-state "server down" server "/api/session 401" "OpenCode on 127.0.0.1:47110: does not run"
-state "forward's target down" server "http://127.0.0.1:47200/ 502" "OpenCode on 127.0.0.1:47200: does not run"
+state "way in's password readable for the agent" wayinpassword "root agent 640" "way-in-password is not mode 640 of root and _agent-proxy"
+state "API open without a password" server $'/api/session 200\nhttp://127.0.0.1:47110/ 200\nhttp://127.0.0.1:47200/ 401' "OpenCode on 127.0.0.1:47110: the API answers '200' without a password" "OpenCode on 127.0.0.1:47200: the API answers '200'"
+state "server down" server "/api/session 401" "OpenCode on 127.0.0.1:47110: the page answers ''"
+state "way in shows a page without a password" server "http://127.0.0.1:47200/ 200" "OpenCode on 127.0.0.1:47200: the page answers '200' instead of 401"
 state "way in without clients" wayin 0 "way in's allowlist not loaded"
 broken "way in open to the agent" "agent nc 47200 0" "loopback 127.0.0.1:47200: agent REACHES IT"
 state "allowlist empty" model 0 "allowlist not loaded"

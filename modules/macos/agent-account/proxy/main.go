@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -26,8 +27,10 @@ func run(args []string, owner uint32) error {
 	port := flags.Uint("port", 0, "port on 127.0.0.1")
 	logFile := flags.String("log", "", "log file")
 	target := flags.String("target", "", "forward HTTP to the address in this file; the arguments are the allowed paths. Without it: CONNECT proxy, the arguments are the allowed host:port")
-	server := flags.String("server", "", "pass everything to this <ip>:<port>, listening on every IPv4 address; needs -ready")
+	server := flags.String("server", "", "pass everything to this <ip>:<port>, listening on every IPv4 address; needs the next three")
 	ready := flags.String("ready", "", "marker of the pf job that limits the port")
+	outsideFile := flags.String("password", "", "file with the password that -server's clients need")
+	insideFile := flags.String("server-password", "", "file with the password of -server itself")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -39,18 +42,20 @@ func run(args []string, owner uint32) error {
 	defer out.Close()
 	logger := log.New(out, "", log.LstdFlags)
 
-	err = serve(options{*port, *target, owner, *server, *ready, flags.Args()}, logger)
+	err = serve(options{*port, *target, owner, *server, *ready, *outsideFile, *insideFile, flags.Args()}, logger)
 	logger.Print("not running: ", err)
 	return err
 }
 
 type options struct {
-	port    uint
-	target  string
-	owner   uint32
-	server  string
-	ready   string
-	allowed []string
+	port        uint
+	target      string
+	owner       uint32
+	server      string
+	ready       string
+	outsideFile string
+	insideFile  string
+	allowed     []string
 }
 
 func serve(o options, logger *log.Logger) error {
@@ -62,11 +67,20 @@ func serve(o options, logger *log.Logger) error {
 	switch {
 	case o.server != "":
 		var addr netip.AddrPort
-		if addr, err = netip.ParseAddrPort(o.server); err == nil {
-			handler = newWayIn(addr, logger)
+		var k keys
+		if addr, err = netip.ParseAddrPort(o.server); err != nil {
+			break
+		}
+		if k, err = readKeys(o.outsideFile, o.insideFile, o.owner); err == nil {
+			handler = newWayIn(addr, k, logger)
 		}
 		network, host = "tcp4", "0.0.0.0"
-		condition = func() error { return filtered(o.ready) }
+		condition = func() error {
+			if now, err := readKeys(o.outsideFile, o.insideFile, o.owner); err != nil || now != k {
+				return errors.Join(errors.New("a password changed"), err)
+			}
+			return filtered(o.ready)
+		}
 	case o.target != "":
 		var addr netip.AddrPort
 		if addr, err = readTarget(o.target, o.owner); err == nil {
