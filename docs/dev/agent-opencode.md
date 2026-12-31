@@ -28,6 +28,8 @@ What the agent could try:
 | Try | Refused by |
 |-----|------------|
 | Another local account takes 47110 while the server is down, and gets the password | Not refused; the other accounts here are the owner's own and the workers', and the password opens only this server |
+| A process of another task of `agent` takes 47110 while the server is down | Not refused; the same as the agent taking it, see above |
+| Read or plant cookies of sibling sites, such as a single sign-on's on the parent domain | The forward passes only `opencode_session` cookies, both ways, and none with a `Domain`. Not refused: a script in a page of the agent can read parent-domain cookies that are not `HttpOnly`, and set new ones |
 | Rewrite its config, or loosen it from a clone | Nix store; project config off |
 | Read the password | The sandbox denies the file, tools do not get the variable. Not a wall: the agent may find it in the memory or first environment of the server, end the server, listen on 47110 itself and read what clients send. So the password is used nowhere else |
 | Serve without a password after ending the server | Not refused. pf still admits only the reverse proxy, and behind the port is only the agent's own sandbox |
@@ -35,6 +37,6 @@ What the agent could try:
 | Relay, sharing, updates, telemetry, push | pf and the sandbox: no internet. The config turns sharing, updates and automations off, too |
 | Send data out through the owner's browser: images or scripts in an answer or a mockup | The forward adds a Content-Security-Policy to every answer: only the same origin. opencode's own allows images and connections to anywhere. It drops headers that report or connect elsewhere, and refuses service workers, which would answer later pages without that policy |
 | Use another site in the owner's browser | The forward refuses an `Origin` that is not its own `Host`, and `null` for all but reading; opencode alone trusts a few others |
-| The same through a link that the owner opens, a page that navigates away, WebRTC, looking up names (`dns-prefetch`), or a 103 answer | Not refused; in the docs |
+| The same through a link that the owner opens, a page that navigates away, WebRTC, or looking up names (`dns-prefetch`) | Not refused; in the docs |
 | Listen on 47200 while the forward is down | The sandbox: nobody in it may listen on 47200. A probe tries it. (Other ports it may open on every address, macOS counts `0.0.0.0` as `localhost`) |
 | Survive as a leftover process, or occupy 47110 | Same sandbox; the server does not start and `serve.log` says so |

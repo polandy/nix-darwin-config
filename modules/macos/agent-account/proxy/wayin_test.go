@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,8 @@ func TestWayInAddsPolicy(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "connect-src *")
 		w.Header().Add("Content-Security-Policy", "img-src 'none'; Report-URI https://elsewhere.example")
+		w.Header().Set("Alt-Svc", `h3="elsewhere.example:443"`)
+		w.Header().Set("Clear-Site-Data", `"cookies"`)
 		for _, name := range elsewhere {
 			w.Header().Set(name, "https://elsewhere.example")
 		}
@@ -115,7 +118,7 @@ func TestWayInAddsPolicy(t *testing.T) {
 	if got := resp.Header.Values("Content-Security-Policy"); len(got) != 2 || got[0] != "connect-src *" || got[1] != samePageOnly {
 		t.Errorf("policies %q", got)
 	}
-	for _, name := range elsewhere {
+	for _, name := range append(elsewhere, "Alt-Svc", "Clear-Site-Data") {
 		if got := resp.Header.Get(name); got != "" {
 			t.Errorf("%s: %s", name, got)
 		}
@@ -224,5 +227,57 @@ func TestWayInEndsWithFilter(t *testing.T) {
 	os.Remove(file)
 	if err := <-ended; err == nil {
 		t.Error("no error")
+	}
+}
+
+// A sign-on in front of sibling sites sets its cookie on the parent domain, so the browser sends it here too.
+func TestWayInPassesOnlyOwnCookies(t *testing.T) {
+	for _, upgrade := range []string{"", "Connection: Upgrade\r\nUpgrade: websocket\r\n"} {
+		asked := make(chan []string, 1)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked <- r.Header.Values("Cookie")
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			cookies := "Set-Cookie: opencode_session=1.a; Max-Age=60; Path=/; HttpOnly; SameSite=Lax\r\n" +
+				"Set-Cookie: opencode_session_8443=2.b\r\n" +
+				"Set-Cookie: opencode_session=evil; Domain=example\r\n" +
+				"Set-Cookie: opencode_session=3.c; Domain=example; Domain=\r\n" +
+				"Set-Cookie: sso=evil\r\n" +
+				"Set-Cookie: opencode_session_x=evil\r\n"
+			status := "200 OK"
+			if upgrade != "" {
+				status = "101 Switching Protocols"
+			}
+			io.WriteString(conn, "HTTP/1.1 103 Early Hints\r\nSet-Cookie: early=evil\r\nLink: <https://elsewhere.example>\r\n\r\n"+
+				"HTTP/1.1 "+status+"\r\n"+upgrade+cookies+"\r\n")
+		}))
+		defer server.Close()
+		url, _ := wayInTo(t, server)
+		conn, err := net.Dial("tcp", strings.TrimPrefix(url, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		io.WriteString(conn, "GET /api/pty HTTP/1.1\r\nHost: x\r\n"+upgrade+
+			"Cookie: sso=secret; opencode_session=1.a; opencode_session_8443=2.b; xopencode_session=secret\r\nCookie: opencode_session_x=secret\r\n\r\n")
+		if got := <-asked; !slices.Equal(got, []string{"opencode_session=1.a; opencode_session_8443=2.b"}) {
+			t.Errorf("%q: passed on %q", upgrade, got)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode == http.StatusEarlyHints {
+			t.Errorf("%q: interim answer passed on: %v", upgrade, resp.Header)
+			continue
+		}
+		want := []string{"opencode_session=1.a; Path=/; Max-Age=60; HttpOnly; SameSite=Lax", "opencode_session_8443=2.b", "opencode_session=3.c"}
+		if got := resp.Header.Values("Set-Cookie"); !slices.Equal(got, want) {
+			t.Errorf("%q: cookies %q", upgrade, got)
+		}
 	}
 }

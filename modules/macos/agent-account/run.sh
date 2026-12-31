@@ -1,6 +1,7 @@
 # `agent-run`: starts a coding agent in the sandbox, as the agent's account (docs/user/ammi.md). Its own refusals exit 70; Vibe uses 0 to 3.
 umask 077
 LC_ALL=C
+launch=""
 
 die() { echo "agent-run: $1" >&2; exit 70; }
 usage() {
