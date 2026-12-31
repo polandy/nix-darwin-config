@@ -241,6 +241,13 @@ let
       (builtins.readFile ./opencode-agents.md));
   };
 
+  boxPath = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ] ++ lib.optionals cfg.opencode.enable [ pkgs.opencode taskStart (taskCommand "task-new") (taskCommand "task-remove") ])}:/usr/bin:/bin";
+
+  # Read by each bash that is not interactive, after its login files: macOS' /etc/profile puts the system's directories first.
+  loginEnv = pkgs.writeText "agent-login-env" ''
+    if shopt -q login_shell; then PATH=${boxPath}:$PATH; fi
+  '';
+
   agentRun = pkgs.writeShellApplication {
     name = "agent-run";
     runtimeInputs = [ pkgs.coreutils ];
@@ -250,10 +257,12 @@ let
       PRIMARY_HOME = config.users.users.${primary}.home;
       TASKS = "${home}/tasks";
       SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+      ZSH = "/bin/zsh";
+      LOGIN_ENV = loginEnv;
       PROFILE = ./profile.sb;
       PROBES = ./probes.sh;
       CONFIG = vibeConfig;
-      BOX_PATH = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ] ++ lib.optionals cfg.opencode.enable [ pkgs.opencode taskStart (taskCommand "task-new") (taskCommand "task-remove") ])}:/usr/bin:/bin";
+      BOX_PATH = boxPath;
       BROWSERS = lib.optionalString (cfg.playwrightBrowsers != null) cfg.playwrightBrowsers;
       PROXY_PORT = toString ports.proxy;
       MODEL_URL = modelUrl;

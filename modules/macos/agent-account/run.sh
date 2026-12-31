@@ -24,9 +24,10 @@ sandbox() {
   while [ "$1" != -- ]; do vars+=("$1"); shift; done
   shift
   [ -z "$BROWSERS" ] || vars+=("PLAYWRIGHT_BROWSERS_PATH=$BROWSERS")
+  # The marker keeps nix-darwin's /etc/zshenv and /etc/bashrc from replacing PATH and adding the workers' limits; BASH_ENV undoes path_helper in a login bash.
   # --norc: with a socket as stdin, bash -c reads the task's ~/.bashrc.
   # shellcheck disable=SC2016 # expands inside
-  ${launch:+"$launch"} /usr/bin/env -i HOME="$T/home" TMPDIR="$T/tmp" VIBE_HOME="$T/vibe" LANG=en_US.UTF-8 PATH="$BOX_PATH" "${vars[@]}" \
+  ${launch:+"$launch"} /usr/bin/env -i HOME="$T/home" TMPDIR="$T/tmp" VIBE_HOME="$T/vibe" LANG=en_US.UTF-8 PATH="$BOX_PATH" __NIX_DARWIN_SET_ENVIRONMENT_DONE=1 BASH_ENV="$LOGIN_ENV" "${vars[@]}" \
     "$SANDBOX_EXEC" -D "T=$T" -f "$PROFILE" /bin/bash --norc -c 'cd "$0" && exec "$@"' "$D" "$@"
 }
 
@@ -170,6 +171,10 @@ serve)
   [ $((0$(stat -c %a "$PASSWORD_FILE") & 7)) = 0 ] && [ ! -w "$PASSWORD_FILE" ] || die "$PASSWORD_FILE must not be readable for everyone, or writable for $AGENT"
   workspace
   probe
+  # As opencode runs commands and a project's start command. HOME: without the agent's own files, which could hide a fault or keep the server down.
+  for shell in "$ZSH -c" "/bin/bash -lc"; do
+    sandbox HOME="$T/ro" -- "${shell% *}" "${shell#* }" "command -v task-new" </dev/null >/dev/null || die "$shell does not find task-new: do the files in /etc replace PATH?"
+  done
   ! sandbox -- nc -z -w 3 127.0.0.1 "$OPENCODE_PORT" 2>/dev/null || die "port $OPENCODE_PORT is taken"
   sandbox -- rm -rf "$T/home/.agents" || die "$T/home/.agents cannot be removed"
   # The password goes through a pipe, never in arguments. With --stdio opencode hides it from its tools, and ends with stdin: a pipe that this process holds open itself.
