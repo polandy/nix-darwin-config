@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -42,8 +43,6 @@ var (
 	}
 	// GitHub draws some languages, such as mermaid, instead of showing them.
 	fence = regexp.MustCompile("^```(|bash|console|css|diff|go|html|js|json|jsx|nix|php|python|sh|sql|svelte|text|toml|ts|tsx|yaml)$")
-	// Without the Greek mu, because it is also the micro sign.
-	mixed = regexp.MustCompile(`\p{Latin}[\p{Cyrillic}\p{Armenian}α-λν-ω]|[\p{Cyrillic}\p{Armenian}α-λν-ω]\p{Latin}`)
 )
 
 func findMark(text string) string {
@@ -81,13 +80,25 @@ func checkBody(text string) string {
 	if strings.Contains(letters(shown(text)), letters(footerTitle)) {
 		return "contains the title of the door's own footer"
 	}
-	if mixed.MatchString(shown(text)) {
+	if slices.ContainsFunc(strings.FieldsFunc(shown(text), betweenWords), mixesAlphabets) {
 		return "contains a word of two alphabets"
 	}
 	if !fencesClosed(normal) {
 		return "has a code block that is not closed, or a fence that is not three backticks at the start of a line, with a common language or none"
 	}
 	return findMark(normal)
+}
+
+func betweenWords(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
+
+// mixesAlphabets leaves out the Greek mu, because it is also the micro sign.
+func mixesAlphabets(word string) bool {
+	latin, other := false, false
+	for _, r := range word {
+		latin = latin || unicode.Is(unicode.Latin, r)
+		other = other || r != 'μ' && unicode.In(r, unicode.Cyrillic, unicode.Greek, unicode.Armenian)
+	}
+	return latin && other
 }
 
 // letters drops what Markdown does not show, such as emphasis and line ends.
@@ -132,10 +143,12 @@ func fold(text string) string {
 	return strings.Join(strings.Fields(plain), " ")
 }
 
-// shown is text as fold leaves it, without the signs of emphasis: they could split a word unseen.
-func shown(text string) string { return emphasis.Replace(fold(text)) }
+var markdown = strings.NewReplacer("*", "", "_", "", "~", "", "`", "", ">", "")
 
-var emphasis = strings.NewReplacer("*", "", "_", "", "~", "", "`", "")
+// shown is text as fold leaves it, without the signs of emphasis and quotes: they could split a word unseen.
+func shown(text string) string {
+	return strings.Join(strings.Fields(markdown.Replace(fold(text))), " ")
+}
 
 func hasWord(text string, words []string) bool {
 	text = fold(text)
