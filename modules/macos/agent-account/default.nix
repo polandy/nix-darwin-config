@@ -170,6 +170,9 @@ in
         qwen = { name = "qwen3.8-flash-next:125b-a6b-nvfp4"; max_context_length = 262144; auto_compact_threshold = 120000; supports_images = true; };
         nano = { name = "mistral-5-nano:95b-a7b-nvfp4"; max_context_length = 65536; auto_compact_threshold = 49152; supports_images = false; };
         gemma = { name = "gemma4:26b-mlx"; max_context_length = 65536; auto_compact_threshold = 49152; supports_images = true; };
+        qwen4 = { name = "qwen4:35b-a3b-nvfp4"; max_context_length = 262144; auto_compact_threshold = 120000; supports_images = true; };
+        qwen-small = { name = "qwen3.8-local:27b-4bit"; max_context_length = 262144; auto_compact_threshold = 120000; supports_images = true; };
+        muse = { name = "muse-glimmer1.5-local:30b-q4"; max_context_length = 65536; auto_compact_threshold = 49152; supports_images = false; };
       };
       description = "Models of the model server for `agent-run vibe --model <alias>`, by alias, with the fields of Vibe's `[[models]]`.";
     };
