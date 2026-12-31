@@ -2,7 +2,7 @@
 
 - **Flake inputs:** `update-flake-lock.yml` opens a weekly `chore(flake): update inputs` PR.
 - **GitHub Actions:** Dependabot (`.github/dependabot.yml`) opens one grouped weekly PR for minor and patch updates, with a 7-day cooldown. Every `uses:` is pinned to a commit hash with the tag as a trailing comment, which Dependabot keeps current.
-- **Go module of `agent-proxy`:** Dependabot opens weekly PRs for `modules/macos/agent-account/proxy`, with the same cooldown. Each needs a commit by hand: set `vendorHash` in `modules/macos/agent-account/default.nix` to the hash that the failed build names. Until then the check `ammi` is red. Auto-merge waits for it only if the `main` ruleset requires `ammi`; it did not on 2026-12-31.
+- **Go module of `agent-proxy`** (`modules/macos/agent-account/proxy`): updated by hand, together with `vendorHash` in `modules/macos/agent-account/default.nix`. Dependabot does not change that hash, and auto-merge would land its PR with a build that fails, because the check `ammi` is not required.
 - **Auto-merge:** `dependabot-automerge.yml` enables auto-merge (squash) on Dependabot PRs unless the update is a major one. It merges once the required checks are green.
 - **Major updates:** Dependabot opens them as separate PRs that stay open; each becomes its own narrow task.
 - **Workflow lint:** CI job `workflows` runs `actionlint` and `zizmor`; run both locally before pushing (see `CLAUDE.md`).

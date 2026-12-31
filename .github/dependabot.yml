@@ -9,9 +9,3 @@ updates:
     groups:
       actions:
         update-types: [minor, patch]
-  - package-ecosystem: gomod
-    directory: /modules/macos/agent-account/proxy
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
