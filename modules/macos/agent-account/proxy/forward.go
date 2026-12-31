@@ -21,12 +21,10 @@ import (
 
 var recheck = 30 * time.Second
 
-// watchTarget returns once the file no longer gives the address in use.
-func watchTarget(file string, owner uint32, inUse netip.AddrPort) error {
-	for range time.Tick(recheck) {
-		if now, err := readTarget(file, owner); err != nil || now != inUse {
-			return fmt.Errorf("address in use no longer valid: %s changed (%v)", file, err)
-		}
+// sameTarget fails once the file no longer gives the address in use.
+func sameTarget(file string, owner uint32, inUse netip.AddrPort) error {
+	if now, err := readTarget(file, owner); err != nil || now != inUse {
+		return fmt.Errorf("address in use no longer valid: %s changed (%v)", file, err)
 	}
 	return nil
 }

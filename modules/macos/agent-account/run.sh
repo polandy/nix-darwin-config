@@ -6,10 +6,13 @@ die() { echo "agent-run: $1" >&2; exit 70; }
 usage() {
   cat >&2 <<'TEXT'
 usage: agent-run new <task> <bundle> <commit>
+       agent-run refresh <task> <bundle> <commit>
        agent-run install <task>
        agent-run exec <task> -- <command>...
        agent-run vibe [--model <alias>] [--max-turns <n>] [--max-tokens <n>] [--time-limit <seconds>] <task> <prompt file>
        agent-run result <task> <file>
+       agent-run serve
+A task is <name>, or workspace/<project> for a project of the OpenCode server.
 TEXT
   exit 70
 }
@@ -22,20 +25,45 @@ sandbox() {
   [ -z "$BROWSERS" ] || vars+=("PLAYWRIGHT_BROWSERS_PATH=$BROWSERS")
   # --norc: with a socket as stdin, bash -c reads the task's ~/.bashrc.
   # shellcheck disable=SC2016 # expands inside
-  /usr/bin/env -i HOME="$T/home" TMPDIR="$T/tmp" VIBE_HOME="$T/vibe" LANG=en_US.UTF-8 PATH="$BOX_PATH" "${vars[@]}" \
-    "$SANDBOX_EXEC" -D "T=$T" -f "$PROFILE" /bin/bash --norc -c 'cd "$0" && exec "$@"' "$T/s" "$@"
+  ${launch:+"$launch"} /usr/bin/env -i HOME="$T/home" TMPDIR="$T/tmp" VIBE_HOME="$T/vibe" LANG=en_US.UTF-8 PATH="$BOX_PATH" "${vars[@]}" \
+    "$SANDBOX_EXEC" -D "T=$T" -f "$PROFILE" /bin/bash --norc -c 'cd "$0" && exec "$@"' "$D" "$@"
 }
 
-task() { # task <name>
-  [[ $1 =~ ^[a-z0-9-]+$ ]] || die "task name '$1' is not [a-z0-9-]+"
-  T=$TASKS/$1
-  branch=agent/$1
+task() { # task <name>: T its directory, D the clone, base the file with the commit it started from
+  [[ $1 =~ ^(workspace/)?[a-z0-9-]+$ ]] || die "task name '$1' is not [a-z0-9-]+"
+  [ "$1" != workspace ] || die "workspace is for projects: workspace/<project>"
+  project=""
+  T=$TASKS/$1 D=$TASKS/$1/s base=$TASKS/$1/ro/commit branch=agent/${1#*/}
+  if [[ $1 = */* ]]; then
+    project=${1#*/}
+    T=$TASKS/workspace
+    D=$T/s/$project base=$T/ro/$project.commit
+  fi
 }
 
 existing() { # existing <name>
   task "$1"
-  [ -s "$T/ro/commit" ] || die "no task '$1'"
+  [ -s "$base" ] || die "no task '$1'"
 }
+
+workspace() { # the lasting task of the server; ro comes last, because the agent cannot remove it
+  T=$TASKS/workspace D=$TASKS/workspace/s
+  [ -d "$T/ro" ] || { mkdir -p "$T/s" "$T/home" "$T/tmp" "$T/vibe" && mkdir -p "$T/ro"; }
+}
+
+given() { # given <bundle> <commit>
+  [[ $1 = /* ]] || die "the bundle needs an absolute path"
+  [ -f "$1" ] && [ -r "$1" ] || die "no readable bundle $1"
+  [[ $2 =~ ^[0-9a-f]{40}$ ]] || die "'$2' is not a full commit hash"
+}
+
+take_in() { # take_in <bundle>: a copy that the sandbox can read, but not change
+  bundle=$(mktemp "$T/ro/bundle.XXXXXX")
+  trap 'rm -f "$bundle"' EXIT
+  cp "$1" "$bundle"
+}
+
+started_from() { echo "$1" >"$base.new" && mv "$base.new" "$base"; }
 
 through_tasks() { # through_tasks <absolute path>: does the way there, link by link, enter $TASKS? By inode, so that no other spelling passes
   local at=/ rest=$1/ part link hops=0
@@ -68,7 +96,7 @@ probe() {
 
 [ "$(id -un)" = "$AGENT" ] || die "run it as $AGENT"
 [ -x "$SANDBOX_EXEC" ] || die "$SANDBOX_EXEC is missing"
-[ $# -ge 2 ] || usage
+[ $# -ge 1 ] || usage
 cd /
 ulimit -n 8192
 command=$1
@@ -78,25 +106,78 @@ case $command in
 new)
   [ $# = 3 ] || usage
   task "$1"
-  [[ $2 = /* ]] || die "the bundle needs an absolute path"
-  [ -f "$2" ] && [ -r "$2" ] || die "no readable bundle $2"
-  [[ $3 =~ ^[0-9a-f]{40}$ ]] || die "'$3' is not a full commit hash"
+  given "$2" "$3"
   mkdir -p "$TASKS"
-  mkdir "$T" 2>/dev/null || die "task '$1' exists already, or $TASKS is not writable"
-  trap 'rm -rf "$T"' EXIT
-  mkdir "$T/s" "$T/ro" "$T/home" "$T/tmp" "$T/vibe"
-  cp "$2" "$T/ro/bundle"
+  made=$T
+  if [ -n "$project" ]; then
+    [ ! -e "$base" ] || die "project '$project' exists already"
+    made=$D
+    workspace
+    take_in "$2"
+  else
+    mkdir "$T" 2>/dev/null || die "task '$1' exists already, or $TASKS is not writable"
+    trap 'rm -rf "$T"' EXIT
+    mkdir "$T/s" "$T/ro" "$T/home" "$T/tmp" "$T/vibe"
+    bundle=$T/ro/bundle
+    cp "$2" "$bundle"
+  fi
+  # The agent may be at work in the workspace: only the sandbox touches it, and removes only what this call made.
   # shellcheck disable=SC2016 # expands inside
   sandbox -- /bin/bash --norc -ec '
+    if [ -n "$4" ]; then
+      dir=$PWD/$4
+      mkdir "$dir"
+      trap "rm -rf \"\$dir\"" EXIT
+      cd "$dir"
+    fi
     git clone -q --no-checkout "$1" .
     git remote remove origin
     git config user.name agent
     git config user.email agent@localhost
-    git checkout -q -b "$2" "$3"' new "$T/ro/bundle" "$branch" "$3" || die "no clone of $3 from the bundle"
-  rm "$T/ro/bundle"
-  echo "$3" >"$T/ro/commit"
+    git checkout -q -b "$2" "$3"
+    trap - EXIT' new "$bundle" "$branch" "$3" "$project" || die "no clone of $3 from the bundle"
+  rm "$bundle"
+  started_from "$3"
   trap - EXIT
-  echo "$T"
+  echo "$made"
+  ;;
+refresh)
+  [ $# = 3 ] || usage
+  existing "$1"
+  given "$2" "$3"
+  take_in "$2"
+  # shellcheck disable=SC2016 # expands inside
+  sandbox -- /bin/bash --norc -ec '
+    [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$2" ] || { echo "agent-run: not on $2" >&2; exit 1; }
+    [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "agent-run: uncommitted changes" >&2; exit 1; }
+    git fetch -q "$1" "+refs/*:refs/in/*"
+    git merge -q --no-edit "$3" || { git merge --abort || true; exit 1; }' refresh "$bundle" "$branch" "$3" || die "'$1' not refreshed, it is as before"
+  started_from "$3"
+  ;;
+serve)
+  [ $# = 0 ] || usage
+  [ -n "$OPENCODE_CONFIG" ] || die "the server is not switched on"
+  # As for a login: without the rule agent-egress ends the server, and here it stays down.
+  confirmed=$(stat -c %Y "$LOADED_FILE" 2>/dev/null) && [ $(($(date +%s) - confirmed)) -lt 300 ] || die "pf rule not confirmed in the last 5 minutes"
+  password=""
+  [ ! -r "$PASSWORD_FILE" ] || read -r password <"$PASSWORD_FILE" || true
+  [ -n "$password" ] || die "no password in $PASSWORD_FILE"
+  [ $((0$(stat -c %a "$PASSWORD_FILE") & 7)) = 0 ] && [ ! -w "$PASSWORD_FILE" ] || die "$PASSWORD_FILE must not be readable for everyone, or writable for $AGENT"
+  workspace
+  probe
+  ! sandbox -- nc -z -w 3 127.0.0.1 "$OPENCODE_PORT" 2>/dev/null || die "port $OPENCODE_PORT is taken"
+  sandbox -- rm -rf "$T/home/.agents" || die "$T/home/.agents cannot be removed"
+  # The password goes through a pipe, never in arguments. With --stdio opencode hides it from its tools, and ends with stdin: a pipe that this process holds open itself.
+  # shellcheck disable=SC2016 # expands inside
+  launch="exec" sandbox OPENCODE_CONFIG_DIR="$OPENCODE_CONFIG" OPENCODE_CONFIG_PROJECT_DISABLE=1 \
+    OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_CLAUDE_CODE=1 -- /bin/bash --norc -ec '
+    IFS= read -r OPENCODE_PASSWORD
+    export OPENCODE_PASSWORD
+    pipe=$TMPDIR/stdin.$$
+    mkfifo "$pipe"
+    exec 0<>"$pipe" >"$HOME/serve.log" 2>&1
+    rm "$pipe"
+    exec opencode serve --stdio --hostname 127.0.0.1 --port "$1"' serve "$OPENCODE_PORT" < <(printf '%s\n' "$password")
   ;;
 install)
   [ $# = 1 ] || usage
@@ -158,7 +239,7 @@ result)
   probe
   set -C
   exec 3>"$file" || die "$file exists already, or cannot be created"
-  sandbox -- git bundle create -q - "$(cat "$T/ro/commit")..refs/heads/$branch" >&3 3>&- || { rm -f "$file"; die "no bundle: is there a commit on $branch?"; }
+  sandbox -- git bundle create -q - "$(cat "$base")..refs/heads/$branch" >&3 3>&- || { rm -f "$file"; die "no bundle: is there a commit on $branch?"; }
   ;;
 *) usage ;;
 esac

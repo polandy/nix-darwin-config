@@ -1,0 +1,39 @@
+# OpenCode server in the agent account
+
+Design of `my.agentAccount.opencode` (`modules/macos/agent-account`). Use and setup: [ammi.md](../user/ammi.md#opencode).
+
+```
+browser or app -> reverse proxy (HTTPS) -> :47200 agent-opencode-in -> 127.0.0.1:47110 opencode serve -> 127.0.0.1:47101 model forward
+                                           _agent-proxy                 agent, in the sandbox            _agent-proxy
+```
+
+| Job | Account | What |
+|-----|---------|------|
+| `agent-opencode` | `agent` | `agent-run serve`: checks, then `opencode serve` on loopback port 47110 in the sandbox of the task `workspace` |
+| `agent-opencode-in` | `_agent-proxy` | `agent-proxy -server`: listens on port 47200, passes to that one loopback port |
+| `agent-opencode-pf` | root | `my.pfAllowlist`: port 47200 only from `/etc/agent-account/opencode-clients` |
+
+**Start.** `agent-run serve` refuses, and launchd tries again every 30 seconds, unless: the pf marker of `agent-egress` is younger than 5 minutes (the same condition as a login); the password file is there, not empty, not readable for everyone and not writable for `agent`; every probe of the sandbox passes. When pf falls, `agent-egress` ends all processes of the account, and the marker keeps the server down until the rule stands.
+
+**Port 47200** is open only while the marker of `agent-opencode-in-pf` is younger than 10 minutes and names at least one client; checked before listening and every 30 seconds.
+
+**Password.** `/etc/agent-account/opencode-password`, `root:agent` 640. `agent-run` reads it outside the sandbox, which cannot open that directory, and passes it through a pipe: never in arguments, never logged. `serve --stdio` takes it out of the environment that tools inherit; it ends with its stdin, so that is a pipe which the process itself holds open. The server's output goes to a file inside the sandbox: a log outside would be one that the agent can write.
+
+**Config.** One directory in the Nix store, generated from `my.agentAccount.models`, as `OPENCODE_CONFIG_DIR`; `OPENCODE_CONFIG_PROJECT_DISABLE` drops `opencode.json`, `.opencode` and plugins of a clone, and its `AGENTS.md` too, so the directory has an `AGENTS.md` that says to read it. Permissions allow everything: the sandbox and pf are the wall, not the config.
+
+**Projects.** `agent-run new workspace/<project>` clones into `~/tasks/workspace/s/<project>`. The agent is at work meanwhile, so `agent-run` enters and writes `s` only inside the sandbox. The base commit is in `ro`, which the sandbox cannot write.
+
+What the agent could try:
+
+| Try | Refused by |
+|-----|------------|
+| Rewrite its config, or loosen it from a clone | Nix store; project config off |
+| Read the password | The sandbox denies the file, tools do not get the variable. Not a wall: the agent may find it in the memory or first environment of the server, end the server, listen on 47110 itself and read what clients send. So the password is used nowhere else |
+| Serve without a password after ending the server | Not refused. pf still admits only the reverse proxy, and behind the port is only the agent's own sandbox |
+| Use 47200 as a way out | pf: outside 47100 to 47199, so closed to `agent`; the forward's target is fixed and is the agent itself |
+| Relay, sharing, updates, telemetry, push | pf and the sandbox: no internet. The config turns sharing, updates and automations off, too |
+| Send data out through the owner's browser: images or scripts in an answer or a mockup | The forward adds a Content-Security-Policy to every answer: only the same origin. opencode's own allows images and connections to anywhere. It refuses service workers, which would answer later pages without that policy |
+| Use another site in the owner's browser | The forward refuses an `Origin` that is not its own `Host`; opencode alone trusts a few others |
+| The same through a link that the owner opens, a page that navigates away, or WebRTC | Not refused; in the docs |
+| Listen on 47200 while the forward is down | The sandbox: it may listen on loopback only. A probe tries it |
+| Survive as a leftover process, or occupy 47110 | Same sandbox; the server does not start and `serve.log` says so |

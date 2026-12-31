@@ -1,4 +1,4 @@
-// agent-proxy: the two ways out for the agent account, see docs/user/ammi.md.
+// agent-proxy: the two ways out for the agent account and the way in to its server, see docs/user/ammi.md.
 package main
 
 import (
@@ -26,6 +26,8 @@ func run(args []string, owner uint32) error {
 	port := flags.Uint("port", 0, "port on 127.0.0.1")
 	logFile := flags.String("log", "", "log file")
 	target := flags.String("target", "", "forward HTTP to the address in this file; the arguments are the allowed paths. Without it: CONNECT proxy, the arguments are the allowed host:port")
+	server := flags.String("server", "", "pass everything to this <ip>:<port>, listening on every IPv4 address; needs -ready")
+	ready := flags.String("ready", "", "marker of the pf job that limits the port")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -37,26 +39,50 @@ func run(args []string, owner uint32) error {
 	defer out.Close()
 	logger := log.New(out, "", log.LstdFlags)
 
-	err = serve(*port, *target, owner, flags.Args(), logger)
+	err = serve(options{*port, *target, owner, *server, *ready, flags.Args()}, logger)
 	logger.Print("not running: ", err)
 	return err
 }
 
-func serve(port uint, target string, owner uint32, allowed []string, logger *log.Logger) error {
+type options struct {
+	port    uint
+	target  string
+	owner   uint32
+	server  string
+	ready   string
+	allowed []string
+}
+
+func serve(o options, logger *log.Logger) error {
 	var handler http.Handler
-	var addr netip.AddrPort
 	var err error
-	if target != "" {
-		if addr, err = readTarget(target, owner); err == nil {
-			handler, err = newForward(addr, allowed, logger)
+	network, host := "tcp", "127.0.0.1"
+	// Must hold before the port opens and as long as it is open.
+	var condition func() error
+	switch {
+	case o.server != "":
+		var addr netip.AddrPort
+		if addr, err = netip.ParseAddrPort(o.server); err == nil {
+			handler = newWayIn(addr, logger)
 		}
-	} else {
-		handler, err = newProxy(allowed, logger)
+		network, host = "tcp4", "0.0.0.0"
+		condition = func() error { return filtered(o.ready) }
+	case o.target != "":
+		var addr netip.AddrPort
+		if addr, err = readTarget(o.target, o.owner); err == nil {
+			handler, err = newForward(addr, o.allowed, logger)
+		}
+		condition = func() error { return sameTarget(o.target, o.owner, addr) }
+	default:
+		handler, err = newProxy(o.allowed, logger)
+	}
+	if err == nil && condition != nil {
+		err = condition()
 	}
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	listener, err := net.Listen(network, fmt.Sprintf("%s:%d", host, o.port))
 	if err != nil {
 		return err
 	}
@@ -65,8 +91,18 @@ func serve(port uint, target string, owner uint32, allowed []string, logger *log
 	defer server.Close()
 	ended := make(chan error, 2)
 	go func() { ended <- server.Serve(listener) }()
-	if target != "" {
-		go func() { ended <- watchTarget(target, owner, addr) }()
+	if condition != nil {
+		go func() { ended <- watch(condition) }()
 	}
 	return <-ended
+}
+
+// watch returns once the condition no longer holds.
+func watch(condition func() error) error {
+	for range time.Tick(recheck) {
+		if err := condition(); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -11,7 +11,7 @@ Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGu
 | `modules/home-manager/generic/local-coding.nix` | opencode for `andy`, wired to the local Ollama and its default model, no cloud providers |
 | `pkgs/herdr-core.nix` | herdr-core (`hc`) pinned to the nuc's version, so the nuc and the herdr apps reach ammi as a machine ([herdr-core](#herdr-core)) |
 | `modules/macos/worker-host` | What coding workers (Claude Code) need: toolchains, PATH, limits, Docker in a Colima VM (currently off), `worker-check` ([Worker host](#worker-host), [Docker](#docker)), and an account for fanind's workers ([Workers from fanind](#workers-from-fanind)) |
-| `modules/macos/agent-account` | An account for a coding agent whose only ways out are a small proxy and a forward to the model server ([Agent account](#agent-account)) |
+| `modules/macos/agent-account` | An account for a coding agent whose only ways out are a small proxy and a forward to the model server ([Agent account](#agent-account)), and an OpenCode server in its sandbox ([OpenCode](#opencode)) |
 | `modules/macos/node-exporter` | Host metrics for Prometheus on port 9100, with a pf allowlist ([Host metrics](#host-metrics)) |
 | `modules/macos/nxnative` | Build toolchain for nxnative (Switch games as native Mac apps): Xcode selection, Metal toolchain, Python venv, repo checkout ([nxnative.md](./nxnative.md)) |
 
@@ -266,7 +266,8 @@ sudo rm -r /etc/worker-host
 |------|------|
 | 47100 | [Proxy](#proxy-and-model-server) to the package hosts on its list |
 | 47101 | [Forward](#proxy-and-model-server) to the model server |
-| 47102–47199 | Free, for test servers that the agent starts itself (TCP only) |
+| 47110 | [OpenCode server](#opencode) |
+| 47102–47199, except 47110 | Free, for test servers that the agent starts itself (TCP only) |
 
 Every other service on this Mac is closed to it, Ollama and sshd included, also on the Mac's own LAN address: that traffic goes through `lo0` too. The agent's servers may listen on any port, but the agent itself reaches them only in this range.
 
@@ -295,7 +296,7 @@ Then it tries again up to four times, one second apart, and removes and ends as 
    echo '<public key>' | sudo tee /etc/agent-account/authorized-key
    echo '<client-ip>' | sudo tee /etc/agent-account/allowed-clients
    echo '<ip>:<port>' | sudo tee /etc/agent-account/model-server
-   sudo chmod 644 /etc/agent-account/*
+   sudo chmod 644 /etc/agent-account/{authorized-key,allowed-clients,model-server}
    sudo launchctl kickstart -k system/org.nixos.agent-model                  # a change of model-server at once, not within a minute
    ```
 
@@ -341,8 +342,9 @@ Whatever the agent sends to a listed host leaves this Mac, so add only what it n
 | Command | What |
 |---------|------|
 | `agent-run new <task> <bundle> <commit>` | `~/tasks/<task>` with a clone of the git bundle in `s`, on the branch `agent/<task>` at the commit (full hash) |
+| `agent-run refresh <task> <bundle> <commit>` | Merges a newer commit from a bundle into `agent/<task>`, which must be checked out without uncommitted changes. On a conflict nothing changes. `result` then counts from the new commit |
 | `agent-run install <task>` | `bun install` with the frozen lock file, without install scripts, through the proxy |
-| `agent-run exec <task> -- <command>...` | A command in the clone. Test servers need ports from 47102 to 47199: `-- env PORT=47110 bun test` |
+| `agent-run exec <task> -- <command>...` | A command in the clone. Test servers need ports from 47102 to 47199, except 47110: `-- env PORT=47120 bun test` |
 | `agent-run vibe [options] <task> <prompt file>` | Vibe without questions. `--model` (`qwen`, `nano`, `gemma`, `qwen4`, `qwen-small`, `muse`; default `qwen`), `--max-turns` (150), `--max-tokens` (10000000), `--time-limit` in seconds (3600). Its export and journal go to `out/<time>` in the task directory |
 | `agent-run result <task> <file>` | A git bundle of what is committed on `agent/<task>` since the commit, as a new file outside `~/tasks`; the path must not lead through it by a link either |
 
@@ -354,6 +356,50 @@ Before all but `new` it tries the walls from inside the sandbox and starts nothi
 - Browser tests get the Chromium of exactly the Playwright version in Stella's lock file, from `pkgs/playwright-browsers.nix` (`my.agentAccount.playwrightBrowsers`); Firefox and WebKit are not there. To raise it with Stella: in that file, set the version, the revisions and `browserVersion` from the version's `packages/playwright-core/browsers.json`, set the hashes to `lib.fakeHash`, and take the right ones from the errors of `nix build --keep-going '.#darwinConfigurations.ammi.config.my.agentAccount.playwrightBrowsers'` on a Mac.
 - A task directory stays until `chmod -R u+w ~/tasks/<task> && rm -rf ~/tasks/<task>`; `rm` alone stops at the read-only folders that Vibe leaves behind.
 
+### OpenCode
+
+`my.agentAccount.opencode`: an OpenCode server that runs as `agent` in the same sandbox, for a browser or the OpenCode phone app. It uses the models in `my.agentAccount.models`. It runs only while the pf rule is confirmed and every probe passes, and always with a password. Design and what the agent could try: [agent-opencode.md](../dev/agent-opencode.md).
+
+The reverse proxy that adds HTTPS runs on another machine and reaches port 47200 here; pf refuses everyone else. It must be reachable only from the home network and the VPN, pass WebSockets and `Host` unchanged, and not buffer answers.
+
+**Set up**, once:
+
+```bash
+echo '<ip of the reverse proxy>' | sudo tee /etc/agent-account/opencode-clients
+sudo chmod 644 /etc/agent-account/opencode-clients
+sudo install -m 640 -o root -g agent /dev/null /etc/agent-account/opencode-password
+openssl rand -base64 24 | sudo tee /etc/agent-account/opencode-password >/dev/null
+sudo cat /etc/agent-account/opencode-password                     # into the password manager; use it nowhere else
+sudo launchctl kickstart system/org.nixos.agent-opencode-in-pf    # a new address at once, not within 5 minutes
+agent-account-check --lan <ip>:<port> --dns <ip> --internet <ip>:<port>
+```
+
+Without the password file or without an address nothing listens; the jobs try again every 30 seconds.
+
+**Daily use**: open the reverse proxy's address, or add it as a server in the app; user `opencode` and the password. Open the project's folder, `/Users/agent/tasks/workspace/s/<project>`, and start or continue a session.
+
+**Projects** all live in one lasting task, `workspace`. The task commands [above](#run-a-task) take `workspace/<project>`, over the login of `agent`:
+
+```bash
+git bundle create p.bundle main                                   # on your machine; then copy it to ammi
+agent-run new workspace/<project> <absolute path>/p.bundle <commit>
+agent-run install workspace/<project>
+agent-run refresh workspace/<project> <absolute path>/p.bundle <commit>
+agent-run result workspace/<project> <absolute path of a new file>
+```
+
+Take out only what is committed on `agent/<project>`. To remove a project: `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
+
+- The agent does everything without asking: the sandbox is the wall, not OpenCode's permissions. It can read and change every project in the workspace, and the sessions.
+- A project's `opencode.json`, `.opencode` and plugins are ignored. The server's own settings are in the Nix store. The agent is told to read the project's `AGENTS.md`.
+- Treat the password as known to the agent: it could end the server and take its place. The same goes for what a page shows. The forward keeps pages from loading or sending anything elsewhere, but not a link that you open, nor what the phone app loads itself.
+- Never use a link with `auth_token=`: it holds the password. The forward refuses it.
+- New password: write the file again as above, then `sudo pkill -KILL -U agent`, which also ends other tasks. This signs out every device.
+- Logs: `/var/log/agent-opencode/serve.log` (why it does not start), `/var/log/agent-proxy/opencode-in.log`, and, as `agent`, `~/tasks/workspace/home/serve.log` and `~/tasks/workspace/home/.local/share/opencode/log`.
+- "port 47110 is taken": something the agent started has it; `sudo pkill -KILL -U agent`.
+
+**Off**: `my.agentAccount.opencode.enable = false`, `just switch`, then `sudo rm /etc/agent-account/opencode-{password,clients}`. The workspace stays until it is [deleted like a task](#run-a-task).
+
 ### What the rules do not cover
 
 pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only of the socket that sends them. Open therefore:
@@ -364,7 +410,7 @@ pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only o
 - **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them. npm lets anyone with a token of their own publish. The proxy sees the TLS name but not the `Host` header inside the tunnel, so sister sites on the same front end can answer too. Known for npm: through `registry.npmjs.org`, `www.npmjs.org` and `api.npmjs.org` answer as well; sites outside `npmjs.org` were refused (tried 2026-12-31).
 - **Setuid programs** such as `traceroute`: their sockets belong to root.
 - **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.
-- **Incoming packets** are not filtered, only the answers, and not even those on a port with an allowlist ([Ollama](#access), [node_exporter](#host-metrics)): when its service is not running, the account can listen there, and pf lets the answers to the listed clients out, because it allowed their connection in.
+- **Incoming packets** are not filtered, only the answers, and not even those on a port with an allowlist ([Ollama](#access), [node_exporter](#host-metrics), [OpenCode](#opencode)): when its service is not running, the account can listen there, and pf lets the answers to the listed clients out, because it allowed their connection in.
 
 **Off**: `my.agentAccount.enable = false` in `hosts/ammi/default.nix`. The switch removes the jobs but neither the two accounts nor the processes of `agent`, so end them first:
 
@@ -376,7 +422,7 @@ sudo sysadminctl -deleteUser agent         # with its home
 sudo dscl . -delete /Groups/agent
 sudo dscl . -delete /Users/_agent-proxy
 sudo dscl . -delete /Groups/_agent-proxy
-sudo rm -r /etc/agent-account /var/run/agent-egress.loaded /var/log/agent-proxy
+sudo rm -r /etc/agent-account /var/run/agent-egress.loaded /var/log/agent-proxy /var/log/agent-opencode
 ```
 
 The anchor stays until the next reboot, the entries in `/usr/lib/cron/*.deny` for good; both are harmless.
