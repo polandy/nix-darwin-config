@@ -8,10 +8,13 @@ cd "$S"
 npm install --silent --no-save --ignore-scripts "playwright@$2"
 node -e '
   const { chromium } = require("playwright");
+  const { browsers } = JSON.parse(require("fs").readFileSync("node_modules/playwright-core/browsers.json"));
+  const wanted = browsers.find(b => b.name === "chromium").browserVersion;
   (async () => {
     // Without a channel the headless shell, with it the full Chromium.
     for (const channel of [undefined, "chromium"]) {
       const browser = await chromium.launch({ channel });
+      if (browser.version() !== wanted) throw new Error(browser.version() + " instead of " + wanted);
       const context = await browser.newContext({ recordVideo: { dir: "video" } });
       const page = await context.newPage();
       await page.setContent("<title>works</title>");
