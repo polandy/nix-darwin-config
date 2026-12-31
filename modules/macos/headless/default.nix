@@ -37,11 +37,12 @@ in
     privateHome = lib.mkEnableOption "mode 700 on the primary user's home directory (set at activation)";
 
     gpuWiredLimitMb = lib.mkOption {
-      type = lib.types.nullOr lib.types.ints.positive;
+      type = lib.types.nullOr lib.types.ints.unsigned;
       default = null;
       description = ''
         Value for `sysctl iogpu.wired_limit_mb`: how much unified memory the GPU
-        may wire. null keeps the macOS default (about 2/3 of RAM up to 36 GB).
+        may wire. 0 sets the macOS default (about 2/3 of RAM up to 36 GB) at once,
+        null only removes the daemon: the old value then stays until a reboot.
       '';
     };
   };

@@ -39,7 +39,7 @@ EOF
 n=$(cat "$F/pf_running" 2>/dev/null || echo 0)
 if [ "$n" -gt 0 ]; then echo $((n - 1)) >"$F/pf_running"; echo "	state = running"; else echo "	state = not running"; fi
 EOF
-  printf '#!/usr/bin/env bash\necho 26624\n' >"$T/bin/sysctl"
+  printf '#!/usr/bin/env bash\ncat "$F/limit" 2>/dev/null || echo 26624\n' >"$T/bin/sysctl"
   printf '#!/usr/bin/env bash\necho "$1" >>"$F/sleeps"\n' >"$T/bin/sleep"
   cat >"$T/bin/ps" <<'EOF'
 #!/usr/bin/env bash
@@ -55,7 +55,7 @@ EOF
 run() {
   env -i PATH="$T/bin:$PATH" F="$T" \
     PF_LOADED_FILE="$T/pf.loaded" PF_JOB=system/org.nixos.ollama-pf CLIENTS_FILE=/etc/ollama/allowed-clients \
-    OLLAMA_URL=http://127.0.0.1:11434 GPU_WIRED_LIMIT_MB=26624 LOG_FILE=/tmp/ollama.log \
+    OLLAMA_URL=http://127.0.0.1:11434 GPU_WIRED_LIMIT_MB="${GPU_WIRED_LIMIT_MB-26624}" LOG_FILE=/tmp/ollama.log \
     CHECK_MODEL="${CHECK_MODEL-m:mlx}" WAIT_SECONDS=10 LOAD_TIMEOUT_SECONDS=300 \
     MEMORY_LIMIT_MB="${MEMORY_LIMIT_MB-24576}" MEMORY_LOG_FILE=/tmp/watch.log PS="$T/bin/ps" FOOTPRINT="$T/bin/footprint" \
     LAUNCHCTL="$T/bin/launchctl" SYSCTL="$T/bin/sysctl" SLEEP="$T/bin/sleep" \
@@ -108,6 +108,9 @@ expect "--load reports the loaded model" 0 "m:mlx loaded: 20480 MiB" 0
 
 setup; echo '{"models":[{"name":"m:mlx","size_vram":32212254720}]}' >"$T/ps_after_load"; run --load
 expect "--load above the GPU limit" 1 "above the GPU limit" 0
+
+setup; echo 0 >"$T/limit"; echo '{"models":[{"name":"m:mlx","size_vram":21474836480}]}' >"$T/ps_after_load"; GPU_WIRED_LIMIT_MB=0 run --load
+expect "--load with limit 0, the macOS default" 0 "m:mlx loaded: 20480 MiB" 0
 
 setup; touch "$T/generate_fails"; run --load
 expect "--load request fails" 1 "loading m:mlx failed" 0
