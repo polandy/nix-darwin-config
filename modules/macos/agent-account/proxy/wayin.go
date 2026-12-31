@@ -76,7 +76,8 @@ func filtered(marker string) error {
 }
 
 // newWayIn passes what has the password to target, the agent's server: that one can be the agent itself, so password and browser are protected here.
-func newWayIn(target netip.AddrPort, k keys, logger *log.Logger) http.Handler {
+func newWayIn(target netip.AddrPort, k keys, logger *log.Logger, now func() time.Time) http.Handler {
+	failed := newRefusals(logger, now)
 	upstream := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(&url.URL{Scheme: "http", Host: target.String()})
@@ -123,7 +124,7 @@ func newWayIn(target netip.AddrPort, k keys, logger *log.Logger) http.Handler {
 			http.Error(w, "agent-proxy: "+err.Error(), http.StatusForbidden)
 			return
 		}
-		if !k.admit(w, r) {
+		if !k.admit(w, r, failed) {
 			return
 		}
 		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {

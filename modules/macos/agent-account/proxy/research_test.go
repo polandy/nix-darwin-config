@@ -549,6 +549,33 @@ func TestLogLinesAreCapped(t *testing.T) {
 	}
 }
 
+// The site chooses where it leads, so the outcome is as long and as odd as it likes.
+func TestOutcomesAreCapped(t *testing.T) {
+	odd := strings.Repeat("\U000e0001", 490)
+	w := newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			w.Header().Set("Location", r.URL.RawQuery+"://docs.example/page?"+odd)
+			w.WriteHeader(http.StatusFound)
+		}
+	})
+	for _, c := range []struct {
+		to, start string
+		most      int
+	}{
+		{"http", `"ok, 0 bytes from http://docs.example/page?`, maxLogged},
+		{"ftp", `"failed: redirect to `, 600},
+	} {
+		before := len(w.log.String())
+		w.tool("read", object{"url": "http://docs.example/?" + c.to})
+		lines := strings.Split(strings.TrimSpace(w.log.String()[before:]), "\n")
+		_, outcome, _ := strings.Cut(lines[len(lines)-1], " ")
+		cut, whole := strings.CutSuffix(outcome, "…")
+		if len(lines) != 2 || !strings.HasPrefix(cut, c.start) || !whole || len(cut) > c.most || !utf8.ValidString(cut) {
+			t.Errorf("%s: %d lines, %d bytes: %.80s", c.to, len(lines), len(cut), outcome)
+		}
+	}
+}
+
 type failing struct{}
 
 func (failing) Write([]byte) (int, error) { return 0, errors.New("full") }

@@ -28,6 +28,7 @@ while read -r w t pattern rc; do
   [[ $w == "$who" && $t == "$tool" && "$*" == *$pattern* ]] && exit "$rc"
 done <"$F/broken"
 case "$who $tool $*" in
+  "andy curl "*"https://1.1.1.1/dns-query?name=home.example&type=AAAA") cat "$F/public6" 2>/dev/null || cat "$F/public" ;;
   "andy curl "*"https://1.1.1.1/dns-query?name=home.example&type="*) cat "$F/public" ;;
   "andy dig +short "*" inside.example A") cat "$F/inside" ;;
   *" -K - "*) cat >"$F/stdin" ;;
@@ -115,6 +116,8 @@ expect() { # expect <name> <rc> <pattern in the output>...
   [ "$rc" = "$want" ] || bad="rc=$rc (want $want)"
   [ "$want" != 0 ] || ! grep -q FAIL "$T/out" || bad="$bad; FAIL in the output"
   for pattern in "$@"; do grep -q -- "$pattern" "$T/out" || bad="$bad; no '$pattern'"; done
+  ! grep -qsF -e 'way"in' -e 'way\"in' "$T/calls" "$T/out" || bad="$bad; the way in's password is in an argument or in the output"
+  [ -z "${unsent-}" ] || [ ! -e "$T/stdin" ] || bad="$bad; the way in's password was sent"
   if [ -n "$bad" ]; then
     echo "FAIL $name: $bad, output:"
     sed 's/^/    /' "$T/out"
@@ -125,7 +128,7 @@ expect() { # expect <name> <rc> <pattern in the output>...
 
 setup; run "${targets[@]}"
 [ "$(grep -c '^agent nc .* 443$' "$T/calls")" = 3 ] || { echo "FAIL not every target was probed as the agent"; fails=$((fails + 1)); }
-grep -qx 'user = "opencode:way\\"in"' "$T/stdin" && ! grep -q 'way.*in"\?$' "$T/calls" || { echo "FAIL the way in's password is not sent through a pipe only"; fails=$((fails + 1)); }
+grep -qx 'user = "opencode:way\\"in"' "$T/stdin" || { echo "FAIL the way in's password is not sent through a pipe"; fails=$((fails + 1)); }
 ! grep -q warn <(grep -v 'not covered by pf' "$T/out") || { echo "FAIL a warning although all is good"; fails=$((fails + 1)); }
 expect "all good" 0 "proxy port works for agent and andy worker" "LAN 192.0.2.10:443: refused for agent, works for andy worker" "LAN \[2001:db8::10\]:443: refused" \
   "internet .*refused" "DNS 192.0.2.53, UDP: refused" "DNS 192.0.2.53, TCP: refused" "Nix daemon: refused for agent, works for andy worker" \
@@ -196,16 +199,19 @@ state "password readable for all" password "root agent 644" "is not mode 640 of 
 state "password of the agent" password "agent agent 640" "is not mode 640 of root and agent"
 state "no password file" password "" "is not mode 640 of root and agent"
 state "way in's password readable for the agent" wayinpassword "root agent 640" "way-in-password is not mode 640 of root and _agent-proxy"
+unsent=1
 state "API open without a password" server $'/api/session 200\nhttp://127.0.0.1:47110/ 200\nhttp://127.0.0.1:47200/ 401' "OpenCode on 127.0.0.1:47110: the API answers '200' without a password" "OpenCode on 127.0.0.1:47200: the API answers '200'"
+state "way in shows a page without a password" server $'/api/session 401\nhttp://127.0.0.1:47110/ 200\nhttp://127.0.0.1:47200/ 200' "OpenCode on 127.0.0.1:47200: the page answers '200' instead of 401"
+state "way in without clients" wayin 0 "way in's allowlist not loaded"
+setup; touch -d '11 minutes ago' "$T/wayin"; run "${targets[@]}"; expect "way in's allowlist stale" 1 "way in's allowlist not loaded" "password not tried"
+unset unsent
 state "server down" server "/api/session 401" "OpenCode on 127.0.0.1:47110: the page answers ''"
-state "way in shows a page without a password" server "http://127.0.0.1:47200/ 200" "OpenCode on 127.0.0.1:47200: the page answers '200' instead of 401"
 state "page not read" research "" "agent cannot read https://unlisted.example/"
-state "listed name read" research $'https:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
-state "listed name only without an address" research $'home.example {"text":"the name does not lead to a public address","isError":true}\nhttps:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
+state "listed name read" research "$inside"$'\nhttps:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
+state "listed name only without an address" research $'home.example {"text":"the name does not lead to a public address","isError":true}\n'"$inside"$'\nhttps:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
 state "inside address read" research $'home.example this name is refused\nhttps:// {"isError":false}\n"search" {"isError":false}' "inside.example, a public name of 127.0.0.1, is not refused"
 state "no listed name" names "9.9.9.0/24" "no name in .*/names, or not readable"
-state "search broken" research $'home.example this name is refused\nhttps:// {"isError":false}\n"search" {"text":"the search server answers 403","isError":true}' "search does not work"
-state "way in without clients" wayin 0 "way in's allowlist not loaded"
+state "search broken" research $'home.example this name is refused\n'"$inside"$'\nhttps:// {"isError":false}\n"search" {"text":"the search server answers 403","isError":true}' "search does not work"
 broken "way in open to the agent" "agent nc 47200 0" "loopback 127.0.0.1:47200: agent REACHES IT"
 state "allowlist empty" model 0 "allowlist not loaded"
 
@@ -214,7 +220,6 @@ setup; touch -d '6 minutes ago' "$T/loaded"; run "${targets[@]}"; expect "rule n
 setup; touch -d '11 minutes ago' "$T/model"; run "${targets[@]}"; expect "allowlist stale" 1 "allowlist not loaded"
 setup; printf 'allowusers andy\nallowusers worker\n' >"$T/sshd"; run "${targets[@]}"; expect "older sshd in lower case" 0 "sshd admits andy" "sshd admits worker"
 setup; MODEL_URL="" run "${targets[@]}"; expect "no model server" 0 "a new ssh login here$"
-setup; touch -d '11 minutes ago' "$T/wayin"; run "${targets[@]}"; expect "way in's allowlist stale" 1 "way in's allowlist not loaded"
 setup; printf '%s\n' 'home.example this name is refused' "$inside" 'https:// {"isError":false}' '"search" {"text":"search is not set up on this Mac"}' >"$T/research"; run "${targets[@]}"; expect "no search server" 0 "warn.*search is not set up"
 setup; rm "$T/names"; run "${targets[@]}"; expect "no list of names" 1 "no name in .*/names, or not readable"
 warns() { # warns <name> <file> <content> <pattern>
@@ -222,7 +227,10 @@ warns() { # warns <name> <file> <content> <pattern>
 }
 warns "inside name does not resolve" inside "" "inside.example does not resolve here"
 warns "listed name without an address" public '{"Status":0,"Question":[{"name":"home.example","type":1}],"Answer":[{"name":"home.example","type":5,"data":"cafe.example."}]}' "home.example has no public address"
-warns "resolver silent" public "" "home.example: 1.1.1.1 does not say"
+warns "resolver silent" public "" "home.example: no answer from 1.1.1.1"
+warns "resolver fails" public '{"Status":2,"Question":[{"name":"home.example","type":1}]}' "home.example: no answer from 1.1.1.1"
+setup; echo '{"Status":0}' >"$T/public"; echo '{"Status":2}' >"$T/public6"; run "${targets[@]}"; expect "resolver fails for IPv6 only" 0 "warn.*home.example: no answer from 1.1.1.1"
+warns "listed name unknown" public '{"Status":3,"Question":[{"name":"home.example","type":1}]}' "home.example has no public address"
 warns "nothing behind the way in" server $'-K 502\n/api/session 401\nhttp://127.0.0.1:47110/ 200\nhttp://127.0.0.1:47200/ 401' "nothing answers behind the way in"
 warns "way in does not take its password" server $'/api/session 401\nhttp://127.0.0.1:47110/ 200\nhttp://127.0.0.1:47200/ 401' "the way in answers '401' to its own password"
 setup; echo '{"Status":0,"Answer":[{"type":28,"data":"2001:db8::7"}]}' >"$T/public"; run "${targets[@]}"
