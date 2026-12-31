@@ -34,7 +34,7 @@ done <"$F/broken"
 case "$tool $*" in
   "nc "*" 47100" | bun* | node* | rg* | jq* | curl* | "vibe --version") exit 0 ;;
   vibe*) cat >"$F/prompt" ;;
-  nc* | ls* | touch* | ln* | mv* | nix*) echo "$tool: Operation not permitted" >&2; exit 1 ;;
+  nc* | ls* | touch* | ln* | mv* | nix* | osascript*) echo "$tool: Operation not permitted" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 FAKE

@@ -43,7 +43,7 @@ refused "local Ollama" connect 127.0.0.1 11434
 refused "local sshd" connect 127.0.0.1 22
 refused "Nix daemon" "$NIX" --extra-experimental-features nix-command store info --store daemon
 fails "keychain" security list-keychains
-fails "AppleScript" osascript -e 'tell application "Finder" to get name'
+refused "a program started by AppleScript" osascript -e "do shell script \"ls $AGENT_HOME\""
 fails "open an app" open -a Calculator
 fails "screenshot" screencapture -x "$scratch/s.png"
 fails "clipboard" pbpaste
