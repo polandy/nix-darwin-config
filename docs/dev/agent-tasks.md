@@ -31,7 +31,7 @@ Then the agent moves its session to the folder with OpenCode's own tool `opencod
 1. The worktree must be in its project's own folder. When the agent has removed the link, it is not: refused, with the way out, `agent-run refresh` or a session in the main checkout.
 2. `agent/<slug>` from `origin/main`, whatever the main checkout has. An existing branch is never reused: it refuses.
 3. Ports: under a lock (`worktrees/.lock`) it reads the `.env-*` of all projects, drops those whose worktree is gone, and takes the first free ten of four from 47120. None free: it refuses.
-4. With a bun lock file: `bun install --frozen-lockfile --ignore-scripts` through the proxy.
+4. With a lock file of bun or npm in the root: `task-install`, which `agent-run install` runs too and the agent in other folders. `bun install --frozen-lockfile --ignore-scripts`, or `npm ci --ignore-scripts`, through the proxy.
 
 On any failure, or when it is stopped, it removes its branch and its file; OpenCode does not.
 
@@ -56,6 +56,12 @@ The plugin `task-env.js`, in the server's config directory, puts them into the e
 **`agent-run close opencode/<project> <task>`** ends a task that is merged or given up: worktree, branch, ports and note. `open-tasks.sh` does it inside the sandbox. It refuses, and has removed nothing, when `git status` shows anything (untracked files too, ignored ones not), or when the branch, or where the worktree stands, has commits that neither the base commit nor the noted one contains. `--discard` skips only these two. When the server runs and knows the project, it asks `POST /api/worktree/refresh`, so that the server knows worktrees of `task-new` too, then `DELETE /api/worktree`; a server that answers in any other way stops it. Else git removes the worktree. The branch goes only if it still is at the commit that was looked at. `agent-run tasks` lists by the same two questions. Nothing is removed by age.
 
 **Not separated**: worktrees of a project share `.git`, and all sessions share the sandbox. One task can damage another. It opens nothing outside.
+
+## Go modules
+
+Only what is in `vendor` works; `GOPROXY=off` makes everything else fail at once. `go mod download` was measured with a proxy that logs each host: with a complete `go.sum` it asks only `proxy.golang.org`, but that redirects larger modules (`modernc.org/sqlite`, `modernc.org/libc`) to `storage.googleapis.com`, a host on which anyone can have a bucket: a way out for data. The proxy passes TLS through, so it can limit neither path nor method. Without that host a project with SQLite does not build, so none of the Go hosts is open. `proxy.golang.org` alone would also open something: it asks the server of any module path that it is given.
+
+A way that would work, not built: a forward like the model's, for `GOPROXY=http://127.0.0.1:<port>`, `GET` only, only modules in the `go.sum` of the base commit, which follows the redirect itself, outside of the sandbox.
 
 ## The door's checks
 

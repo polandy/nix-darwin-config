@@ -37,7 +37,5 @@ while [[ $used = *" $port "* ]]; do port=$((port + 10)); done
 printf '%s\n' "E2E_PORT=$port" "E2E_FEED_PORT=$((port + 1))" "E2E_OIDC_PORT=$((port + 2))" "E2E_CHRISTMAS_PORT=$((port + 3))" "PORT=$((port + 4))" >"$env"
 exec 9>&-
 
-if [ -f bun.lock ] || [ -f bun.lockb ]; then
-  HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" bun install --frozen-lockfile --ignore-scripts
-fi
+if [ -f bun.lock ] || [ -f bun.lockb ] || [ -f package-lock.json ]; then task-install; fi
 made=""

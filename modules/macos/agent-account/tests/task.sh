@@ -31,6 +31,8 @@ echo "bun $* proxy=$HTTPS_PROXY in=$PWD" >>"$F/calls"
 [ ! -e "$F/stopped" ] || { kill -TERM 0; sleep 60; }
 FAKE
   { echo '#!/usr/bin/env -S bash -euo pipefail'; cat "$here/../task-start.sh"; } >"$T/bin/task-start"
+  sed 's/^echo "bun/echo "npm/' "$T/bin/bun" >"$T/bin/npm"
+  { printf '#!/usr/bin/env -S bash -euo pipefail\nPROXY_PORT=47100\n'; cat "$here/../task-install.sh"; } >"$T/bin/task-install"
   for name in new remove; do
     { echo '#!/usr/bin/env -S bash -euo pipefail'; cat "$here/../task-checkout.sh" "$here/../task-$name.sh"; } >"$T/bin/task-$name"
   done
@@ -45,12 +47,12 @@ start() { # start <slug>: as OpenCode does it, in a detached worktree that it re
 }
 setup_only() {
   rc=0
-  (cd "$T/worktrees/one/$1" && env PATH="$T/bin:$PATH" OPENCODE_WORKTREE_PATH="$T/worktrees/one/$1" OPENCODE_WORKTREE_BASE="$repo" PROJECTS_DIR="$T/projects" WORKTREES_DIR="$T/worktrees" FIRST_PORT=47120 SLOTS=4 PROXY_PORT=47100 \
+  (cd "$T/worktrees/one/$1" && env PATH="$T/bin:$PATH" OPENCODE_WORKTREE_PATH="$T/worktrees/one/$1" OPENCODE_WORKTREE_BASE="$repo" PROJECTS_DIR="$T/projects" WORKTREES_DIR="$T/worktrees" FIRST_PORT=47120 SLOTS=4 \
     bash -euo pipefail "$here/../task-start.sh") >"$T/out" 2>&1 || rc=$?
 }
 in_box() { # in_box <folder> <command>...: as the agent's shell does it, in a process group of its own
   rc=0
-  (cd "$1" && exec env HOME="$T/home" PATH="$T/bin:$PATH" PROJECTS_DIR="$T/projects" WORKTREES_DIR="$T/worktrees" FIRST_PORT=47120 SLOTS=4 PROXY_PORT=47100 setsid --wait "${@:2}") >"$T/out" 2>&1 || rc=$?
+  (cd "$1" && exec env HOME="$T/home" PATH="$T/bin:$PATH" PROJECTS_DIR="$T/projects" WORKTREES_DIR="$T/worktrees" FIRST_PORT=47120 SLOTS=4 setsid --wait "${@:2}") >"$T/out" 2>&1 || rc=$?
 }
 left() { echo "$(branches)$(find "$T/worktrees/one" -mindepth 1 -maxdepth 1 ! -name .lock -printf '%f ')$(git -C "$repo" worktree list | wc -l)"; }
 check() { # check <name> <command>...
@@ -100,6 +102,12 @@ check "no file left" [ ! -e "$T/worktrees/one/.env-one" ]
 setup; git -C "$repo" update-ref -d refs/remotes/origin/main; start early; expect "no origin/main" 1 "agent-run refresh"
 setup; git -C "$repo" rm -q bun.lock; git -C "$repo" commit -q -m php; git -C "$repo" update-ref refs/remotes/origin/main HEAD; start php
 check "no lock file: nothing to install" [ "$rc$(cat "$T/calls")" = 0 ]
+setup; git -C "$repo" mv bun.lock package-lock.json; mkdir "$repo/client"; touch "$repo/client/package-lock.json"; git -C "$repo" add .; git -C "$repo" commit -q -m npm; git -C "$repo" update-ref refs/remotes/origin/main HEAD; start npm
+check "npm lock file" [ "$rc $(cat "$T/calls")" = "0 npm ci --ignore-scripts --no-audit --no-fund proxy=http://127.0.0.1:47100 in=$T/worktrees/one/npm" ]
+in_box "$T/worktrees/one/npm/client" task-install; check "a lock file in a folder" grep -q "^npm ci .*in=$T/worktrees/one/npm/client$" "$T/calls"
+touch "$T/broken"; before=$(left); in_box "$repo" task-new red; expect "npm fails" 1 "no such package"; check "npm fails: nothing left" [ "$(left)" = "$before" ]
+setup; git -C "$repo" mv bun.lock go.mod; git -C "$repo" commit -q -m go; git -C "$repo" update-ref refs/remotes/origin/main HEAD; start go
+check "only go.mod: a worktree all the same" [ "$rc$(cat "$T/calls")" = 0 ]
 rc=0; (cd "$repo" && env -u OPENCODE_WORKTREE_PATH bash -euo pipefail "$here/../task-start.sh") >"$T/out" 2>&1 || rc=$?
 expect "by hand in the main checkout" 1 "only OpenCode"
 check "main checkout is as before" [ "$(git -C "$repo" symbolic-ref --short HEAD)" = agent/one ]
@@ -166,7 +174,7 @@ in_box "$T/projects/two" task-new five; check "two projects: the place is free f
 setup
 for folder in "$repo/.git/opencode-worktrees" "$T/worktrees/two" "$T/worktrees"; do
   mkdir -p "$folder"; git -C "$repo" worktree add -q --detach "$folder/stray"
-  rc=0; (cd "$folder/stray" && env PATH="$T/bin:$PATH" OPENCODE_WORKTREE_PATH="$folder/stray" PROJECTS_DIR="$T/projects" WORKTREES_DIR="$T/worktrees" FIRST_PORT=47120 SLOTS=4 PROXY_PORT=47100 task-start) >"$T/out" 2>&1 || rc=$?
+  rc=0; (cd "$folder/stray" && env PATH="$T/bin:$PATH" OPENCODE_WORKTREE_PATH="$folder/stray" PROJECTS_DIR="$T/projects" WORKTREES_DIR="$T/worktrees" FIRST_PORT=47120 SLOTS=4 task-start) >"$T/out" 2>&1 || rc=$?
   expect "worktree in ${folder#"$T/"}" 1 "start the session in the main checkout and let the agent call task-new"
   git -C "$repo" worktree remove "$folder/stray"
 done
