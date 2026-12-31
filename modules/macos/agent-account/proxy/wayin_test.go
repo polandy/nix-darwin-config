@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -263,7 +265,7 @@ func TestWayInNeedsFilter(t *testing.T) {
 		"no option":  "",
 	} {
 		logFile := filepath.Join(t.TempDir(), "log")
-		if err := run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server}, me); err == nil {
+		if err := run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server, "-agent-group", anotherGroup(t, outside)}, me); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 		if got, _ := os.ReadFile(logFile); strings.Contains(string(got), "listening") {
@@ -283,7 +285,7 @@ func TestWayInEndsWithFilterOrPassword(t *testing.T) {
 		file, logFile := marker(t, "1\n", 0), filepath.Join(t.TempDir(), "log")
 		ended := make(chan error, 1)
 		go func() {
-			ended <- run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server}, me)
+			ended <- run([]string{"-log", logFile, "-server", "127.0.0.1:9", "-ready", file, "-password", outside, "-server-password", server, "-agent-group", anotherGroup(t, outside)}, me)
 		}()
 		for listening := false; !listening; {
 			select {
@@ -301,6 +303,20 @@ func TestWayInEndsWithFilterOrPassword(t *testing.T) {
 			t.Errorf("%s: no error", what)
 		}
 	}
+}
+
+func groupOf(t *testing.T, file string) uint32 {
+	t.Helper()
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Sys().(*syscall.Stat_t).Gid
+}
+
+func anotherGroup(t *testing.T, file string) string {
+	t.Helper()
+	return fmt.Sprint(groupOf(t, file) + 1)
 }
 
 func passwordFile(t *testing.T, content string) string {
@@ -393,7 +409,8 @@ func TestWayInKeepsPassword(t *testing.T) {
 
 func TestReadKeys(t *testing.T) {
 	good, other := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.server)
-	if got, err := readKeys(good, other, me); err != nil || got != testKeys {
+	agents := groupOf(t, good) + 1
+	if got, err := readKeys(good, other, me, agents); err != nil || got != testKeys {
 		t.Fatalf("%v, %v", got, err)
 	}
 	open, writable := passwordFile(t, testKeys.outside), passwordFile(t, testKeys.outside)
@@ -410,12 +427,17 @@ func TestReadKeys(t *testing.T) {
 		"everyone reads":   {open, other},
 		"its group writes": {writable, other},
 	} {
-		if _, err := readKeys(files[0], files[1], me); err == nil || strings.Contains(err.Error(), testKeys.outside) {
+		if _, err := readKeys(files[0], files[1], me, agents); err == nil || strings.Contains(err.Error(), testKeys.outside) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := readKeys(good, other, me+1); err == nil {
+	if _, err := readKeys(good, other, me+1, agents); err == nil {
 		t.Error("another owner passes")
+	}
+	for _, group := range []uint32{groupOf(t, good), 0} {
+		if _, err := readKeys(good, other, me, group); err == nil {
+			t.Errorf("the agent's group %d passes", group)
+		}
 	}
 }
 

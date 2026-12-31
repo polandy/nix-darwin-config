@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,8 +38,9 @@ const (
 	callTimeout  = 25 * time.Second
 	// How long a new public address of the home can go unnoticed.
 	publicFor = 5 * time.Minute
-	// The address and the query of every call count, and the agent decides how many there are.
+	// The address and the query of every call count, and the agent decides how many there are: at the limit both files last for about 20 hours.
 	maxResearchLog = 50 << 20
+	maxLogged      = maxAddress + 50 // bytes of one quoted text: room for the longest address and what the outcome says about it
 )
 
 // research reads the web for the agent. The agent chooses an address or a query, nothing else.
@@ -143,8 +145,12 @@ func (r *research) call(ctx context.Context, tool, subject string, run func(cont
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	call := r.calls.Add(1)
-	if err := r.log.Output(2, fmt.Sprintf("%d %s %.*q", call, tool, maxAddress, subject)); err != nil {
+	line, whole := quoted(subject, maxLogged)
+	if err := r.log.Output(2, fmt.Sprintf("%d %s %s", call, tool, line)); err != nil {
 		return "", said("the log cannot be written")
+	}
+	if !whole {
+		return "", said("too long, or too many characters that are not printable")
 	}
 	text, outcome, err := "", "", error(said("too many calls at once"))
 	select {
@@ -156,10 +162,12 @@ func (r *research) call(ctx context.Context, tool, subject string, run func(cont
 	case <-ctx.Done():
 	}
 	if err == nil {
-		r.log.Printf("%d %.*q", call, maxAddress, outcome)
+		line, _ = quoted(outcome, maxLogged)
+		r.log.Printf("%d %s", call, line)
 		return text, nil
 	}
-	r.log.Printf("%d %.600q", call, "failed: "+err.Error())
+	line, _ = quoted("failed: "+err.Error(), 600)
+	r.log.Printf("%d %s", call, line)
 	var certificate *tls.CertificateVerificationError
 	var plain said
 	switch {
@@ -169,6 +177,14 @@ func (r *research) call(ctx context.Context, tool, subject string, run func(cont
 		return "", said("the site's certificate is not valid")
 	}
 	return "", said("no usable answer from the site")
+}
+
+// quoted limits bytes, not characters: one that is not printable takes up to 10.
+func quoted(s string, most int) (line string, whole bool) {
+	if line = strconv.Quote(s); len(line) <= most {
+		return line, true
+	}
+	return strings.ToValidUTF8(line[:most], "") + "…", false
 }
 
 type refusedNames struct {

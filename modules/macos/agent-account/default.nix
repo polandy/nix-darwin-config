@@ -366,6 +366,8 @@ in
       wayInPasswordFile
       "-server-password"
       passwordFile
+      "-agent-group"
+      (toString uid)
     ]);
 
     # After the account exists and before the daemons start.

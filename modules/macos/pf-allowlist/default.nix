@@ -40,7 +40,7 @@ in
           type = lib.types.str;
           readOnly = true;
           default = "/var/run/${name}-pf.loaded";
-          description = "Holds the number of clients once the anchor is loaded; cleared at boot. The service must wait for it.";
+          description = "Holds the number of clients once the anchor is loaded; cleared at boot and when a load fails. The service must wait for it.";
         };
       };
     }));

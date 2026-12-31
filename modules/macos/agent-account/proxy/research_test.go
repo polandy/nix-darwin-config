@@ -873,7 +873,7 @@ func TestReadRoots(t *testing.T) {
 	}
 }
 
-// A certificate can name an address to fetch its issuer from; macOS' own verifier follows it, past dialPublic.
+// A certificate can name an address to fetch its issuer from; macOS' own verifier may follow it, past dialPublic.
 func TestCertificatesFetchNothing(t *testing.T) {
 	var fetched atomic.Int32
 	issuer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { fetched.Add(1) }))

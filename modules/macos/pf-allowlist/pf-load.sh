@@ -14,7 +14,12 @@ block return in quick proto tcp to port $PORT
 
 until load_anchor "$rules"; do
   tries=$((tries - 1))
-  [ "$tries" -gt 0 ] || { log "$load_error"; exit 1; }
+  if [ "$tries" -le 0 ]; then
+    # The rules may be gone: what checks this marker closes its port.
+    rm -f "$LOADED_FILE" || log "$LOADED_FILE not removed"
+    log "$load_error"
+    exit 1
+  fi
   pause
 done
 if [ "$(cat "$LOADED_FILE" 2>/dev/null)" != "${#clients[@]}" ]; then

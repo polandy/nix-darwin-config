@@ -24,15 +24,33 @@ const samePageOnly = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blo
 // Headers that reach other sites whatever the policy says.
 var elsewhere = []string{"Content-Security-Policy-Report-Only", "Reporting-Endpoints", "Report-To", "NEL", "Link", "Refresh", "Speculation-Rules", "Alt-Svc", "Clear-Site-Data"}
 
-// finalOnly drops interim answers such as 103: they pass ModifyResponse by.
-type finalOnly struct{ http.ResponseWriter }
+// finalOnly drops interim answers such as 103: they pass ModifyResponse by. ReverseProxy also clears all headers after one, so the forward's own cookies are set again.
+type finalOnly struct {
+	http.ResponseWriter
+	cookies []string
+}
 
 func (w finalOnly) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w finalOnly) WriteHeader(status int) {
 	if status >= 200 || status == http.StatusSwitchingProtocols {
+		if len(w.cookies) > 0 {
+			w.Header()["Set-Cookie"] = w.cookies
+		}
 		w.ResponseWriter.WriteHeader(status)
 	}
+}
+
+// noTrailers drops them once the body is read: ReverseProxy copies them after ModifyResponse.
+type noTrailers struct {
+	io.ReadCloser
+	from *http.Response
+}
+
+func (b noTrailers) Close() error {
+	err := b.ReadCloser.Close()
+	b.from.Trailer = nil
+	return err
 }
 
 // The pf job renews its marker every 5 minutes.
@@ -77,6 +95,11 @@ func newWayIn(target netip.AddrPort, k keys, logger *log.Logger) http.Handler {
 				return strings.Contains(strings.ToLower(policy), "report-")
 			})
 			r.Header["Content-Security-Policy"] = append(own, samePageOnly)
+			// After a 101 the body is the connection.
+			if r.StatusCode != http.StatusSwitchingProtocols {
+				r.Trailer = nil
+				r.Body = noTrailers{r.Body, r}
+			}
 			return nil
 		},
 		Transport: &http.Transport{
@@ -106,13 +129,13 @@ func newWayIn(target netip.AddrPort, k keys, logger *log.Logger) http.Handler {
 		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
 			logger.Printf("full duplex: %v", err)
 		}
-		upstream.ServeHTTP(finalOnly{w}, r)
+		upstream.ServeHTTP(finalOnly{w, w.Header().Values("Set-Cookie")}, r)
 	})
 }
 
 func unwanted(r *http.Request) error {
-	// Sandboxed frames send "null", but so can any other site; opencode runs commands on a POST.
-	if r.Header.Get("Origin") == "null" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+	// Sandboxed frames send "null", but so can any other site; opencode runs commands on a POST, and a WebSocket is a terminal.
+	if r.Header.Get("Origin") == "null" && (r.Method != http.MethodGet && r.Method != http.MethodHead || r.Header.Get("Upgrade") != "") {
 		return errors.New("request from an unknown site")
 	}
 	// opencode trusts a few foreign origins whatever its config says. Apps send none, or not http.
