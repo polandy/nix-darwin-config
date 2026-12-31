@@ -23,6 +23,8 @@ let
     uid = 552;
   };
   logDir = "/var/log/agent-proxy";
+  modelUrl = "http://127.0.0.1:${toString ports.model}/v1";
+  nix = "/nix/var/nix/profiles/default/bin/nix";
   modelServerFile = "${hostDir}/model-server";
   primary = config.system.primaryUser;
   workerHost = lib.attrByPath [ "my" "workerHost" ] { enable = false; } config;
@@ -105,10 +107,45 @@ let
       SSHD = "/usr/sbin/sshd";
       CRONTAB = "/usr/bin/crontab";
       AT = "/usr/bin/at";
-      NIX = "/nix/var/nix/profiles/default/bin/nix";
+      NIX = nix;
       DSEDITGROUP = "/usr/sbin/dseditgroup";
     };
     text = builtins.readFile ./check.sh;
+  };
+
+  vibeConfig = (pkgs.formats.toml { }).generate "agent-vibe.toml" {
+    active_model = cfg.defaultModel;
+    default_approval_policy = "auto-approve";
+    enable_telemetry = false;
+    enable_update_checks = false;
+    providers = [{
+      name = "ollama";
+      api_base = modelUrl;
+      api_key_env_var = "";
+    }];
+    models = lib.mapAttrsToList (alias: m: { inherit alias; provider = "ollama"; } // m) cfg.models;
+  };
+
+  agentRun = pkgs.writeShellApplication {
+    name = "agent-run";
+    runtimeInputs = [ pkgs.coreutils ];
+    runtimeEnv = {
+      AGENT = name;
+      AGENT_HOME = home;
+      PRIMARY_HOME = config.users.users.${primary}.home;
+      TASKS = "${home}/tasks";
+      SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+      PROFILE = ./profile.sb;
+      PROBES = ./probes.sh;
+      CONFIG = vibeConfig;
+      BOX_PATH = "${lib.makeBinPath [ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ]}:/usr/bin:/bin";
+      BROWSERS = lib.optionalString (cfg.playwrightBrowsers != null) cfg.playwrightBrowsers;
+      PROXY_PORT = toString ports.proxy;
+      MODEL_URL = modelUrl;
+      DEFAULT_MODEL = cfg.defaultModel;
+      NIX = nix;
+    };
+    text = builtins.readFile ./run.sh;
   };
 in
 {
@@ -125,6 +162,28 @@ in
       type = lib.types.nonEmptyListOf (lib.types.strMatching "/[A-Za-z0-9/_-]+");
       default = [ "/v1/models" "/v1/chat/completions" "/api/chat" "/api/show" "/api/tags" "/api/version" ];
       description = "Exact paths of the model server that the forward passes. Not those that make it load or send models elsewhere.";
+    };
+
+    models = lib.mkOption {
+      type = lib.types.attrsOf (pkgs.formats.toml { }).type;
+      default = {
+        qwen = { name = "qwen3.8-flash-next:125b-a6b-nvfp4"; max_context_length = 262144; auto_compact_threshold = 120000; supports_images = true; };
+        nano = { name = "mistral-5-nano:95b-a7b-nvfp4"; max_context_length = 65536; auto_compact_threshold = 49152; supports_images = false; };
+        gemma = { name = "gemma4:26b-mlx"; max_context_length = 65536; auto_compact_threshold = 49152; supports_images = true; };
+      };
+      description = "Models of the model server for `agent-run vibe --model <alias>`, by alias, with the fields of Vibe's `[[models]]`.";
+    };
+
+    defaultModel = lib.mkOption {
+      type = lib.types.enum (lib.attrNames cfg.models);
+      default = "qwen";
+      description = "Alias that `agent-run vibe` uses without `--model`.";
+    };
+
+    playwrightBrowsers = lib.mkOption {
+      type = lib.types.nullOr lib.types.pathInStore;
+      default = null;
+      description = "Playwright browsers of the version that the tasks' lock files ask for. Null: no browser in the sandbox.";
     };
   };
 
@@ -157,7 +216,7 @@ in
     };
 
     environment.etc."ssh/sshd_config.d/111-${name}.conf".text = login.sshdConfig;
-    environment.systemPackages = [ check ];
+    environment.systemPackages = [ check agentRun ];
 
     launchd.daemons.agent-egress = {
       command = "${egressLoad}/bin/agent-egress-load";

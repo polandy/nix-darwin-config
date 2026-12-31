@@ -1,0 +1,37 @@
+(version 1)
+(deny default)
+(import "system.sb")
+; T = task directory. agent-run probes these walls before every command.
+(allow process-fork)
+(allow process-exec*)
+(allow sysctl-read)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+(allow file-read*
+  (literal "/")
+  (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System")
+  (subpath "/Library/Developer") (subpath "/Library/Apple") (subpath "/Library/Fonts")
+  (subpath "/nix/store")
+  (subpath "/private/etc") (subpath "/private/var/db/timezone")
+  (literal "/private/var/db/xcode_select_link") (subpath "/private/var/select"))
+(allow file-read-metadata
+  (literal "/Users") (literal "/Users/agent") (literal "/Users/agent/tasks")
+  (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/var") (literal "/tmp") (literal "/etc") (literal "/nix"))
+(allow file-read* file-write* (subpath (param "T")))
+(deny file-write* (subpath (string-append (param "T") "/ro")))
+; agent-run links the config here from outside the sandbox: no name may be replaced, and .env would override it
+(deny file-write* (literal (string-append (param "T") "/vibe")) (literal (string-append (param "T") "/vibe/config.toml")) (literal (string-append (param "T") "/vibe/.env")))
+(allow file-read* file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))
+(allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))
+(allow pseudo-tty)
+(allow file-read* (literal "/dev/random") (literal "/dev/urandom"))
+(deny file-read* (subpath "/private/etc/agent-account"))
+; loopback only; pf narrows it further to 47100-47199
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-bind network-inbound network-outbound (subpath (param "T")))
+(deny network-outbound (remote ip "localhost:11434"))
+(deny network-outbound (remote ip "localhost:22"))
+; Chromium: its own processes find each other through one named port per browser
+(allow mach-register mach-lookup (global-name-regex #"^org\.chromium\.Chromium\.MachPortRendezvousServer\.[0-9]+$"))
