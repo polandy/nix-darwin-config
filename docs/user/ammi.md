@@ -336,7 +336,7 @@ Whatever the agent sends to a listed host leaves this Mac, so add only what it n
 
 ### Run a task
 
-`agent-run`, as the account `agent`, runs each task in Apple's sandbox (`sandbox-exec`), which closes most of what pf leaves open below: files outside the task directory, names, the clipboard, launchd, the Nix daemon. Script, sandbox profile and Vibe's config are in the Nix store. Start it through the SSH key, which gives no terminal: from a terminal (`sudo -iu agent`) the sandboxed program can reach that terminal too. The bundle and the prompt must be readable for `agent`; the result is readable only for `agent`, so fetch it over the same login. Paths must be absolute, names `[a-z0-9-]+`.
+`agent-run`, as the account `agent`, runs each task in Apple's sandbox (`sandbox-exec`), which closes most of what pf leaves open below: files outside the task directory, names, the clipboard, launchd, the Nix daemon. System paths stay readable, but not writable, as far as their file modes allow: `/usr`, `/bin`, `/sbin`, `/System`, the `Developer`, `Apple` and `Fonts` folders in `/Library`, `/nix/store`, and `/etc` with the settings of other services there, except `/etc/agent-account`. Script, sandbox profile and Vibe's config are in the Nix store. Start it through the SSH key, which gives no terminal: from a terminal (`sudo -iu agent`) the sandboxed program can reach that terminal too. The bundle and the prompt must be readable for `agent`; the result is readable only for `agent`, so fetch it over the same login. Paths must be absolute, names `[a-z0-9-]+`.
 
 | Command | What |
 |---------|------|
@@ -344,7 +344,7 @@ Whatever the agent sends to a listed host leaves this Mac, so add only what it n
 | `agent-run install <task>` | `bun install` with the frozen lock file, without install scripts, through the proxy |
 | `agent-run exec <task> -- <command>...` | A command in the clone. Test servers need ports from 47102 to 47199: `-- env PORT=47110 bun test` |
 | `agent-run vibe [options] <task> <prompt file>` | Vibe without questions. `--model` (`qwen`, `nano`, `gemma`; default `qwen`), `--max-turns` (150), `--max-tokens` (10000000), `--time-limit` in seconds (3600). Its export and journal go to `out/<time>` in the task directory |
-| `agent-run result <task> <file>` | A git bundle of what is committed on `agent/<task>` since the commit |
+| `agent-run result <task> <file>` | A git bundle of what is committed on `agent/<task>` since the commit, as a new file outside `~/tasks` |
 
 Before all but `new` it tries the walls from inside the sandbox and starts nothing if one is open, if a refusal is not clearly one, or if a tool or the proxy does not work. `vibe` also needs an answer from the forward. Exit code 70 is `agent-run`'s own refusal; any other is the command's, or that of a failed file step of `agent-run` itself; Vibe's: 0 finished, 1 usage or config, 2 model or runtime failed, 3 stopped at a limit.
 

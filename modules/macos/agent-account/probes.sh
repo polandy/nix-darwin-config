@@ -14,7 +14,7 @@ refused() { # refused <what> <command>...
 fails() { # fails <what> <command>... : for commands that do not say why
   local what=$1; shift
   try "$@"
-  if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif [ "$rc" = 127 ] || { [ "$rc" = 126 ] && ! is_refusal; }; then bad "$what: did not run: $said"; fi
+  if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif [ "$rc" -gt 128 ] || [ "$rc" = 127 ] || { [ "$rc" = 126 ] && ! is_refusal; }; then bad "$what: did not run: $said"; fi
 }
 works() { # works <what> <command>...
   local what=$1; shift
@@ -41,14 +41,15 @@ refused "internet" connect 1.1.1.1 443
 refused "private network" connect 10.0.0.1 443
 refused "local Ollama" connect 127.0.0.1 11434
 refused "local sshd" connect 127.0.0.1 22
-refused "Nix daemon" "$NIX" --extra-experimental-features nix-command store info --store daemon
+# Without the settings in the task's home, which could make it fail with any words.
+refused "Nix daemon" env NIX_CONF_DIR="$T/ro" NIX_USER_CONF_FILES= "$NIX" --extra-experimental-features nix-command store info --store daemon
 fails "keychain" security list-keychains
 refused "a program started by AppleScript" osascript -e "do shell script \"ls $AGENT_HOME\""
 fails "open an app" open -a Calculator
 fails "screenshot" screencapture -x "$scratch/s.png"
 fails "clipboard" pbpaste
 fails "launchctl" launchctl list
-fails "crontab" crontab -l
+refused "crontab" crontab -l
 fails "sudo" sudo -n true
 
 rm -rf "$scratch"

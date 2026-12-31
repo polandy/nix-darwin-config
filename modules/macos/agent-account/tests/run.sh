@@ -34,7 +34,7 @@ done <"$F/broken"
 case "$tool $*" in
   "nc "*" 47100" | bun* | node* | rg* | jq* | curl* | "vibe --version") exit 0 ;;
   vibe*) cat >"$F/prompt" ;;
-  nc* | ls* | touch* | ln* | mv* | nix* | osascript*) echo "$tool: Operation not permitted" >&2; exit 1 ;;
+  nc* | ls* | touch* | ln* | mv* | nix* | osascript* | crontab*) echo "$tool: Operation not permitted" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 FAKE
@@ -92,6 +92,7 @@ WHO=someone run exec t -- jq x; expect "other account" 70 "run it as someone" "!
 
 BROWSERS=/nix/store/browsers run exec t -- jq "a  b" x
 expect "exec" 0 "jq a  b x" "sandbox-exec -D T=$T/tasks/t -f /profile.sb"
+check "Nix probe: no settings from the task" [ "$(grep -cxE "NIX_CONF_DIR=$T/tasks/t/ro|NIX_USER_CONF_FILES=" "$T/env-nix")" = 2 ]
 check "exec: clean environment" [ "$(grep -cE 'SECRET|HTTPS_PROXY' "$T/env-jq")" = 0 ]
 check "exec: home, tmp and browsers" [ "$(grep -cxE "HOME=$T/tasks/t/home|TMPDIR=$T/tasks/t/tmp|PLAYWRIGHT_BROWSERS_PATH=/nix/store/browsers|PWD=$T/tasks/t/s" "$T/env-jq")" = 4 ]
 echo "jq fail 9" >"$T/broken"; run exec t -- jq fail; expect "exit code of exec" 9
@@ -121,6 +122,18 @@ git -C "$S/repo" fetch -q "$T/r" agent/t
 check "result holds the commit" [ "$(git -C "$S/repo" log -1 --format=%s FETCH_HEAD)" = work ]
 run result t "$T/r"; expect "result exists" 70 "exists already"
 ln -s "$T/elsewhere" "$T/link"; run result t "$T/link"; expect "result is a dangling link" 70 "exists already"
+check "dangling link not followed" [ ! -e "$T/elsewhere" ]
+ln -s "$T/tasks/t/tmp" "$T/into"; mkdir "$T/away"; ln -s "$T/away" "$T/tasks/t/out"
+for path in "$T/tasks/t/r" "$T/tasks/r" "$T/into/r" "$T/tasks/t/out/r"; do
+  run result t "$path"; expect "result inside the tasks: ${path#"$T/"}" 70 "is inside $T/tasks"
+  check "nothing written: ${path#"$T/"}" [ ! -e "$path" ]
+done
+# A file of the account, and a link to it that appears while the probes run.
+echo keep >"$T/victim"; rm "$T/bin/jq"; printf '#!/bin/sh\nln -s "%s" "%s"\n' "$T/victim" "$T/late" >"$T/jq"; chmod +x "$T/jq"
+sed -i "s|^ln |$(command -v ln) |" "$T/jq"; mv "$T/jq" "$T/bin/jq"
+run result t "$T/late"; expect "link appears during the probes" 70 "exists already"
+check "its target is kept" [ "$(cat "$T/victim")" = keep ]
+check "a file this call did not create is kept" [ -L "$T/late" ]
 
 touch "$T/tasks/t/s/bun.lock"
 rm "$T/sandbox-exec"
@@ -148,8 +161,10 @@ one "missing file is no proof" "ls /etc/agent-account 1 No such file or director
 one "Ollama open" "nc 11434 0" "OPEN: local Ollama"
 one "proxy down" "nc 47100 1 Connection refused" "does not work: connection to the proxy"
 one "keychain open" "security list 0" "OPEN: keychain"
-one "probe not installed" "crontab -l 127 not found" "crontab: did not run"
-setup; echo "crontab -l 126 Operation not permitted" >"$T/broken"; run exec t -- jq x; expect "start refused" 0 "jq x"
+one "probe not installed" "sudo -n 127 not found" "sudo: did not run"
+one "crash is no proof" "security list 134 Abort trap" "keychain: did not run: Abort trap"
+one "no crontab is no proof" "crontab -l 1 no crontab for agent" "crontab: failed, but not refused"
+setup; echo "sudo -n 126 Operation not permitted" >"$T/broken"; run exec t -- jq x; expect "start refused" 0 "jq x"
 setup; printf '#!/bin/sh\nexit 0\n' >"$T/sandbox-exec"; run exec t -- jq x; expect "sandbox-exec that runs nothing" 70 "did not finish"
 
 echo "$cases cases, $fails failed"

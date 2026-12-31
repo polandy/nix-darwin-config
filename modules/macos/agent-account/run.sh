@@ -36,6 +36,15 @@ existing() { # existing <name>
   [ -s "$T/ro/commit" ] || die "no task '$1'"
 }
 
+in_tasks() { # in_tasks <absolute path>; by inode, so that no other spelling of the path passes
+  local p=$1
+  while [ "$p" != / ]; do
+    [ ! "$p" -ef "$TASKS" ] || return 0
+    p=$(dirname "$p")
+  done
+  return 1
+}
+
 probe() {
   local said
   said=$(sandbox T="$T" AGENT_HOME="$AGENT_HOME" PRIMARY_HOME="$PRIMARY_HOME" PROXY_PORT="$PROXY_PORT" NIX="$(readlink -f "$NIX")" -- /bin/bash "$PROBES" </dev/null) || die "the sandbox does not hold, nothing started"
@@ -124,10 +133,15 @@ result)
   [ $# = 2 ] || usage
   existing "$1"
   [[ $2 = /* ]] || die "the result needs an absolute path"
-  [ ! -e "$2" ] && [ ! -L "$2" ] || die "$2 exists already"
+  parent=$(realpath -e "$(dirname "$2")") || die "no directory for $2"
+  # The agent could swap a file or folder in there for a link; the resolved path outside has nothing it can change.
+  if in_tasks "$2" || in_tasks "$parent"; then die "$2 is inside $TASKS"; fi
+  file=$parent/$(basename "$2")
+  [ ! -e "$file" ] && [ ! -L "$file" ] || die "$file exists already"
   probe
-  # Through stdout: a file inside the task directory could be the agent's link to somewhere else.
-  sandbox -- git bundle create -q - "$(cat "$T/ro/commit")..refs/heads/$branch" >"$2" || { rm -f "$2"; die "no bundle: is there a commit on $branch?"; }
+  set -C
+  exec 3>"$file" || die "$file exists already, or cannot be created"
+  sandbox -- git bundle create -q - "$(cat "$T/ro/commit")..refs/heads/$branch" >&3 3>&- || { rm -f "$file"; die "no bundle: is there a commit on $branch?"; }
   ;;
 *) usage ;;
 esac
