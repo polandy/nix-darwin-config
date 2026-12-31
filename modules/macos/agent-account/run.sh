@@ -11,9 +11,9 @@ usage: agent-run new <task> <bundle> <commit>
        agent-run install <task>
        agent-run exec <task> -- <command>...
        agent-run vibe [--model <alias>] [--max-turns <n>] [--max-tokens <n>] [--time-limit <seconds>] <task> <prompt file>
-       agent-run result <task> <file>
+       agent-run result <task> [<slug>] <file>
        agent-run serve
-A task is <name>, or workspace/<project> for a project of the OpenCode server.
+A task is <name>, or workspace/<project> for a project of the OpenCode server. <slug> is one of the project's worktrees.
 TEXT
   exit 70
 }
@@ -137,6 +137,7 @@ new)
     git config user.name agent
     git config user.email agent@localhost
     git checkout -q -b "$2" "$3"
+    git update-ref refs/remotes/origin/main "$3"
     trap - EXIT' new "$bundle" "$branch" "$3" "$project" || die "no clone of $3 from the bundle"
   rm "$bundle"
   started_from "$3"
@@ -154,7 +155,8 @@ refresh)
     [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$2" ] || { echo "agent-run: not on $2" >&2; exit 1; }
     [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "agent-run: uncommitted changes" >&2; exit 1; }
     git fetch -q "$1" "+refs/*:refs/in/*"
-    git merge -q --no-edit "$3" || { git merge --abort || true; exit 1; }' refresh "$bundle" "$branch" "$3" || die "'$1' not refreshed, it is as before"
+    git merge -q --no-edit "$3" || { git merge --abort || true; exit 1; }
+    git update-ref refs/remotes/origin/main "$3"' refresh "$bundle" "$branch" "$3" || die "'$1' not refreshed, it is as before"
   started_from "$3"
   ;;
 serve)
@@ -232,8 +234,14 @@ vibe)
   sandbox -- vibe -p --approval-policy auto-approve --model "$model" --max-turns "$turns" --max-tokens "$tokens" --time-limit "$seconds" --output-dir "$out" <"$2"
   ;;
 result)
-  [ $# = 2 ] || usage
+  [ $# = 2 ] || [ $# = 3 ] || usage
   existing "$1"
+  if [ $# = 3 ]; then
+    [ -n "$project" ] || die "only a project has tasks of its own"
+    [[ $2 =~ ^[a-z0-9-]+$ && $2 != -* ]] || die "'$2' is not a task's name"
+    branch=agent/$2
+    shift
+  fi
   [[ $2 = /* && $2 != *$'\n'* ]] || die "the result needs an absolute path without a newline"
   parent=$(realpath -e "$(dirname "$2")") || die "no directory for $2"
   # The agent could swap a file or folder in there for a link; a way that stays outside has nothing it can change.

@@ -26,7 +26,7 @@ browser or app -> reverse proxy (HTTPS) -> :47200 agent-opencode-in -> 127.0.0.1
 
 **Web.** `agent-research` (`agent-proxy -refused-names`, account `_agent-proxy`) is an MCP server on 47102, plain JSON answers without sessions. In the config it is `mcp.servers.web`, with `codemode = false`, so the model gets `web_search` and `web_read` as tools of their own. opencode's `webfetch` and `websearch` are denied, which takes them off the model's list. The account may connect anywhere, before and after: pf does not limit it, each of its programs does. Text is taken from HTML token by token, without a tree, so nesting costs nothing. Use and limits: [ammi.md](../user/ammi.md#web-research).
 
-**Projects.** `agent-run new workspace/<project>` clones into `~/tasks/workspace/s/<project>`. The agent is at work meanwhile, so `agent-run` enters and writes `s` only inside the sandbox. The base commit is in `ro`, which the sandbox cannot write.
+**Projects.** `agent-run new workspace/<project>` clones into `~/tasks/workspace/s/<project>`. The agent is at work meanwhile, so `agent-run` enters and writes `s` only inside the sandbox. The base commit is in `ro`, which the sandbox cannot write. Several tasks of a project at once: [agent-tasks.md](agent-tasks.md).
 
 What the agent could try:
 

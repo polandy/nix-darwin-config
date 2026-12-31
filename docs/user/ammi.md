@@ -268,7 +268,8 @@ sudo rm -r /etc/worker-host
 | 47101 | [Forward](#proxy-and-model-server) to the model server |
 | 47102 | [Web search and pages as text](#web-research) |
 | 47110 | [OpenCode server](#opencode) |
-| 47103–47199, except 47110 | Free, for test servers that the agent starts itself (TCP only) |
+| 47120–47159 | [Tasks in worktrees](#tasks-in-parallel), ten each |
+| 47103–47199, except those above | Free, for test servers that the agent starts itself (TCP only) |
 
 Every other service on this Mac is closed to it, Ollama and sshd included, also on the Mac's own LAN address: that traffic goes through `lo0` too. The agent's servers may listen on any port, but the agent itself reaches them only in this range.
 
@@ -381,9 +382,9 @@ sudo chmod 644 /etc/agent-account/{refused-names,search-server}
 | `agent-run new <task> <bundle> <commit>` | `~/tasks/<task>` with a clone of the git bundle in `s`, on the branch `agent/<task>` at the commit (full hash) |
 | `agent-run refresh <task> <bundle> <commit>` | Merges a newer commit from a bundle into `agent/<task>`, which must be checked out without uncommitted changes. On a conflict nothing changes. `result` then counts from the new commit |
 | `agent-run install <task>` | `bun install` with the frozen lock file, without install scripts, through the proxy |
-| `agent-run exec <task> -- <command>...` | A command in the clone. Test servers need ports from 47103 to 47199, except 47110: `-- env PORT=47120 bun test` |
+| `agent-run exec <task> -- <command>...` | A command in the clone. Test servers need free ports from 47160 to 47199: `-- env PORT=47160 bun test` |
 | `agent-run vibe [options] <task> <prompt file>` | Vibe without questions. `--model` (`qwen`, `nano`, `gemma`, `qwen4`, `qwen-small`, `muse`; default `qwen`), `--max-turns` (150), `--max-tokens` (10000000), `--time-limit` in seconds (3600). Its export and journal go to `out/<time>` in the task directory |
-| `agent-run result <task> <file>` | A git bundle of what is committed on `agent/<task>` since the commit, as a new file outside `~/tasks`; the path must not lead through it by a link either |
+| `agent-run result <task> [<slug>] <file>` | A git bundle of what is committed on `agent/<task>` since the commit, as a new file outside `~/tasks`; the path must not lead through it by a link either. With a slug: of that [worktree's](#tasks-in-parallel) branch |
 
 Before all but `new <task>` for a plain task it tries the walls from inside the sandbox and starts nothing if one is open, if a refusal is not clearly the sandbox's, or if a tool or the proxy does not work. For opening apps, screenshots and the clipboard any failure counts as closed, except that a tool that is missing, crashes or cannot start stops `agent-run` with 70. Over SSH these three fail without the sandbox too, so there a pass proves little; the profile closes them. Nothing starts either once a command has made the task directory itself read-only: `chmod 700 ~/tasks/<task>`. `vibe` also needs an answer from the forward. Exit code 70 is `agent-run`'s own refusal; any other is the command's, or that of a failed file step of `agent-run` itself; Vibe's: 0 finished, 1 usage or config, 2 model or runtime failed, 3 stopped at a limit.
 
@@ -427,7 +428,35 @@ agent-run refresh workspace/<project> <absolute path>/p.bundle <commit>
 agent-run result workspace/<project> <absolute path of a new file>
 ```
 
-Take out only what is committed on `agent/<project>`. To remove a project: `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
+`result` holds only what is committed on `agent/<project>`; for a worktree, see below. To remove a project, first remove its worktrees in the app, then `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
+
+#### Tasks in parallel
+
+Each task can have a git worktree, a branch and ports of its own, up to four at a time in all projects. Two work at once; the model server lets the others wait. Design: [agent-tasks.md](../dev/agent-tasks.md).
+
+**Set once**
+
+1. For a project that was there before this: `agent-run refresh workspace/<project> ...` as above, also with the commit it already has. It sets the `origin/main` that tasks start from.
+2. In the app, for each project: "Edit project", "Worktree startup script": `task-start`.
+3. On each device: Settings, "Default environment": "New worktree".
+
+**Start**: open the project, New session, under "Run session in" choose "New worktree" (preselected after step 3), write the task. The worktree gets a name such as `kind-panda`, the branch `agent/kind-panda`, and the packages of the lock file. It starts from the commit of the last `new` or `refresh`, not from the main checkout, so `refresh` first when main has moved. If that fails, the app shows why and no worktree is left:
+
+| Message | Do |
+|---------|----|
+| `4 tasks are open, remove one first` | Remove a worktree, see below |
+| `no origin/main: run agent-run refresh for this project` | Step 1 |
+| `a branch named ... already exists` | Try again, the next name is another |
+
+**Find it again**: in the session list, by its title. The name of the worktree is in the session, under Settings, "Worktrees", and in `agent-run exec workspace/<project> -- git worktree list`.
+
+**Take it out**: `agent-run result workspace/<project> kind-panda <absolute path of a new file>`, then `git fetch <file> agent/kind-panda` on your machine.
+
+**Remove it**: Settings, "Worktrees", delete. That frees its place and its ports. Work that is not committed is lost; the app warns. The sessions stay, and so does the branch, whatever the app says: `result` still works. To delete that too: `agent-run exec workspace/<project> -- git branch -D agent/kind-panda`.
+
+A session in the main checkout ("Local repository") works as before.
+
+#### Good to know
 
 - The agent does everything without asking: the sandbox is the wall, not OpenCode's permissions. It can read and change every project in the workspace, and the sessions.
 - A project's `opencode.json`, `.opencode` and plugins are ignored. The server's own settings are in the Nix store. The agent is told to read the project's `AGENTS.md`. Settings in its home (`~/.config/opencode`) are not loaded, but skills in `~/.agents/skills` are, as soon as they are there: the agent can leave itself instructions for later sessions, in all projects, until the server starts again. They open nothing that it could not do anyway.

@@ -18,6 +18,8 @@ let
     research = 47102;
     # The rest: servers that the agent starts itself.
     opencode = 47110;
+    # Ten for each open task (docs/dev/agent-tasks.md).
+    tasks = 47120;
     last = 47199;
     # Outside of the range, so closed to the agent; also in profile.sb and probes.sh.
     wayIn = 47200;
@@ -156,6 +158,17 @@ let
     mcp_servers = [{ name = "web"; transport = "streamable-http"; url = researchUrl; }];
   });
 
+  taskStart = pkgs.writeShellApplication {
+    name = "task-start";
+    runtimeInputs = [ pkgs.coreutils pkgs.gnused pkgs.git pkgs.bun pkgs.flock ];
+    runtimeEnv = {
+      FIRST_PORT = toString ports.tasks;
+      SLOTS = "4";
+      PROXY_PORT = toString ports.proxy;
+    };
+    text = builtins.readFile ./task-start.sh;
+  };
+
   # Everything opencode reads as its own settings; read-only, because it is in the store.
   opencodeConfig = pkgs.linkFarm "agent-opencode-config" {
     "opencode.json" = (pkgs.formats.json { }).generate "opencode.json" ({
@@ -165,6 +178,8 @@ let
       automations = false;
       websearch = false;
       model = "studio/${cfg.defaultModel}";
+      # Relative to the project's main checkout: beside `s`, in the sandbox's directory.
+      worktree.directory = "../../wt";
       # The sandbox and pf are the wall. Denied is only what goes out directly, which cannot work: a tool that is always denied is not offered.
       permissions = [
         { action = "*"; resource = "*"; effect = "allow"; }
@@ -204,6 +219,7 @@ let
         codemode = false;
       };
     });
+    "plugins/task-env.js" = ./task-env.js;
     "AGENTS.md" = pkgs.writeText "AGENTS.md" (builtins.replaceStrings [ "@internet@" ]
       [ (lib.trim (if cfg.research.enable then builtins.readFile ./opencode-web.md else "- There is no internet.")) ]
       (builtins.readFile ./opencode-agents.md));
@@ -221,7 +237,7 @@ let
       PROFILE = ./profile.sb;
       PROBES = ./probes.sh;
       CONFIG = vibeConfig;
-      BOX_PATH = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ] ++ lib.optional cfg.opencode.enable pkgs.opencode)}:/usr/bin:/bin";
+      BOX_PATH = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ] ++ lib.optionals cfg.opencode.enable [ pkgs.opencode taskStart ])}:/usr/bin:/bin";
       BROWSERS = lib.optionalString (cfg.playwrightBrowsers != null) cfg.playwrightBrowsers;
       PROXY_PORT = toString ports.proxy;
       MODEL_URL = modelUrl;
