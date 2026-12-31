@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -610,7 +611,7 @@ func TestReadableIsCapped(t *testing.T) {
 func TestCallsAtOnce(t *testing.T) {
 	w := newWeb(t, plain(""))
 	inside, leave, done := make(chan bool, maxPerMinute), make(chan bool), make(chan bool)
-	for range maxAtOnce + 2 {
+	for range maxAtOnce {
 		go func() {
 			w.call(context.Background(), "read", "x", func(context.Context) (string, string, error) {
 				inside <- true
@@ -625,14 +626,14 @@ func TestCallsAtOnce(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := w.call(ctx, "read", "x", func(context.Context) (string, string, error) { return "ran", "", nil }); err == nil {
-		t.Error("one more ran")
-	}
-	if len(inside) != 0 {
-		t.Error("too many at once")
+	// With a free place the end of the context wins only by chance, so not every time.
+	for range maxPerMinute - maxAtOnce {
+		if _, err := w.call(ctx, "read", "x", func(context.Context) (string, string, error) { return "ran", "", nil }); err == nil {
+			t.Error("one more ran")
+		}
 	}
 	close(leave)
-	for range maxAtOnce + 2 {
+	for range maxAtOnce {
 		<-done
 	}
 }
@@ -726,7 +727,11 @@ func TestAskPublicly(t *testing.T) {
 		if r.URL.Path != "/dns-query" || r.Header.Get("Accept") != "application/dns-json" {
 			t.Errorf("%s %v", r.URL, r.Header)
 		}
-		io.WriteString(w, answers[q.Get("type")+" "+q.Get("name")])
+		answer, ok := answers[q.Get("type")+" "+q.Get("name")]
+		if !ok {
+			answer = `{"Status":0}`
+		}
+		io.WriteString(w, answer)
 	}))
 	defer site.Close()
 	site.Config.ErrorLog = log.New(io.Discard, "", 0)
@@ -739,9 +744,9 @@ func TestAskPublicly(t *testing.T) {
 	if _, err := w.askPublicly(context.Background(), "home.example"); err == nil {
 		t.Error("no certificate for 1.1.1.1, but an answer")
 	}
-	w.roots = x509.NewCertPool()
-	w.roots.AddCert(site.Certificate())
-	w.serverName = "example.com"
+	roots := x509.NewCertPool()
+	roots.AddCert(site.Certificate())
+	w.resolver.TLSClientConfig = &tls.Config{RootCAs: roots, ServerName: "example.com"}
 	for name, want := range map[string]string{"home.example": "[7.7.7.7 2606:4700::7]", "none.example": "[]"} {
 		if got, err := w.askPublicly(context.Background(), name); err != nil || fmt.Sprint(got) != want {
 			t.Errorf("%s: %v, %v", name, got, err)

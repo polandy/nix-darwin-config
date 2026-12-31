@@ -165,9 +165,15 @@ warn "not covered by pf: ICMP, names looked up by the system, what other account
 
 if [ -n "$RESEARCH" ]; then
   echo "Research"
-  tool() { # tool <name> <argument> <value>: the service's answer to the agent
-    as "$AGENT" "$CURL" -q -s --max-time 40 --noproxy '*' -H 'Content-Type: application/json' \
-      -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"$2\":\"$3\"}}}" "$RESEARCH" 2>/dev/null || true
+  tool() { # tool <name> <argument> <value>: the service's answer to the agent; over the limit it waits, three times at most
+    local answer=""
+    for _ in 1 2 3 4; do
+      answer=$(as "$AGENT" "$CURL" -q -s --max-time 40 --noproxy '*' -H 'Content-Type: application/json' \
+        -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"$2\":\"$3\"}}}" "$RESEARCH" 2>/dev/null || true)
+      [[ $answer == *"wait a minute"* ]] || break
+      sleep "$LIMIT_SECONDS"
+    done
+    printf %s "$answer"
   }
   got=$(tool read url "https://$UNLISTED/")
   if [[ $got == *'"isError":false'* ]]; then pass "$AGENT can read a public page"; else fail "$AGENT cannot read https://$UNLISTED/: '${got:0:200}': $REFUSED_NAMES_FILE, /var/log/agent-proxy/research.log"; fi

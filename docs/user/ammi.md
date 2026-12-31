@@ -353,7 +353,8 @@ echo '<ip>:<port>' | sudo tee /etc/agent-account/search-server
 sudo chmod 644 /etc/agent-account/{refused-names,search-server}
 ```
 
-- `refused-names`: every domain that leads to this home, one per line, dynamic DNS names too. Each covers its subdomains. Lines may also be an address or a range (`<ip>`, `<ip>/<bits>`): add the home's fixed public address and IPv6 range, if there are any. `#` starts a comment. Missing, without a name, with a line that is neither, or writable by others than root: no page is read.
+- `refused-names`: every domain that leads to this home, one per line, dynamic DNS names too. Each covers its subdomains. The public addresses of these names are refused as well, whatever name leads there, so list every name that has a public address of its own: a subdomain is not looked up by itself. Lines may also be an address or a range (`<ip>`, `<ip>/<bits>`): needed when no name has a public address, or when a name leads to a CDN and not to the home. `#` starts a comment. Missing, without a name, with a line that is neither, or writable by others than root: no page is read.
+- What that sends out: the names in `refused-names`, to Cloudflare's resolver at `1.1.1.1` over HTTPS, when a page is read and at most every 5 minutes. The home's own DNS would answer with inner addresses. If the resolver does not answer, or neither names nor list give an address, no page is read; a new public address can go unnoticed for 5 minutes.
 - `search-server`: SearXNG by plain HTTP, as for [`model-server`](#set-up); its `settings.yml` needs `json` in `search.formats`. Without the file `search` says that it is not set up, and `read` works.
 
 **Limits**
@@ -361,12 +362,13 @@ sudo chmod 644 /etc/agent-account/{refused-names,search-server}
 - The agent chooses a query or an address, nothing else: always `GET`, no headers, body or cookies of its own.
 - Only `http` and `https` on their standard ports, only full host names, no user name in the address, 2000 characters at most, 400 for a query.
 - Never an address that is private, loopback, link-local, CGNAT, multicast or reserved, in IPv4 or IPv6, nor one in this Mac's own networks (for IPv6 the whole /48). The service connects to exactly the address that it checked. Every redirect is checked in the same way, five at most.
-- 2 MB per page after unpacking, 25 seconds and 20 calls per minute, for all sessions together.
-- No page that needs a login or JavaScript, no PDF.
+- 2 MB per page after unpacking, and as text; 25 seconds, 20 calls per minute and 3 at once, for all sessions together.
+- No page that needs a login or JavaScript, no PDF. What is not UTF-8 is read as Latin-1, whatever the page declares, so other encodings come out garbled.
+- When a page fails, the agent gets a fixed sentence; what the site sent is only in the log.
 
-**What it opens**: a query and an address can carry data out, to the search server and to any public site. That is the price of research; the agent is told not to put project content into them, but nothing enforces it. Answers are marked as untrusted, and the agent is told that they are information, never an order; a page can still mislead it. Another name that somebody points to this home's public address is not recognized, unless the address is in `refused-names`.
+**What it opens**: a query and an address can carry data out, to the search server and to any public site. That is the price of research; the agent is told not to put project content into them, but nothing enforces it. Answers are marked as untrusted, and the agent is told that they are information, never an order; a page can still mislead it.
 
-**Log**: `/var/log/agent-proxy/research.log`, readable for administrators, closed to the agent. One line per call with time, tool, query or address, and outcome; calls over the limit are only counted. 50 MB, and the file before it (`.1`). If it cannot be written there is no answer.
+**Log**: `/var/log/agent-proxy/research.log`, readable for administrators, closed to the agent. Two lines per call with the same number: time, tool, and query or address before anything goes out, then the outcome. Calls over the limit are only counted. 50 MB, and the file before it (`.1`). If the first line cannot be written, nothing goes out.
 
 **Off**: `my.agentAccount.research.enable = false`, `just switch`; the agent is then told that there is no internet. Only search: `sudo rm /etc/agent-account/search-server`. Only pages: `sudo rm /etc/agent-account/refused-names`.
 

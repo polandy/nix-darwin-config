@@ -18,10 +18,16 @@ type page struct {
 	strings.Builder
 	breaks int // line breaks at the end
 	space  bool
+	full   bool
 }
 
 func (p *page) put(s string) {
-	if s == "" {
+	if s == "" || p.full {
+		return
+	}
+	// A short link becomes a full address, so the text can be much longer than the page.
+	if p.Len()+len(s) >= maxPage {
+		p.full = true
 		return
 	}
 	if p.space && p.breaks == 0 {
@@ -51,8 +57,8 @@ func (p *page) words(s string) {
 	}
 }
 
-// readable goes through the tokens once and builds no tree, so nesting costs nothing.
-func readable(source string, base *url.URL) string {
+// readable goes through the tokens once and builds no tree, so nesting costs nothing. cut: there is more than maxPage of text.
+func readable(source string, base *url.URL) (text string, cut bool) {
 	var out page
 	tokens := html.NewTokenizer(strings.NewReader(source))
 	skip, depth, pre, title := "", 0, 0, false
@@ -65,9 +71,9 @@ func readable(source string, base *url.URL) string {
 	}
 	for {
 		kind := tokens.Next()
-		if kind == html.ErrorToken {
+		if kind == html.ErrorToken || out.full {
 			endLink()
-			return strings.TrimSpace(out.String())
+			return strings.TrimSpace(out.String()), out.full
 		}
 		token := tokens.Token()
 		name := token.Data

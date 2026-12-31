@@ -118,6 +118,7 @@ let
       RESEARCH = lib.optionalString cfg.research.enable researchUrl;
       REFUSED_NAMES_FILE = refusedNamesFile;
       SEARCH_SERVER_FILE = searchServerFile;
+      LIMIT_SECONDS = "61";
       WAY_IN = "127.0.0.1:${toString ports.wayIn}";
       WAY_IN_LOADED_FILE = lib.optionalString cfg.opencode.enable config.my.pfAllowlist.${wayIn}.loadedFile;
       PASSWORD_FILE = passwordFile;

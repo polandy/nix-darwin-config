@@ -3,6 +3,7 @@ package main
 import (
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -29,7 +31,10 @@ const (
 	maxRedirects = 5
 	maxResults   = 10
 	maxPerMinute = 20
+	maxAtOnce    = 3
 	callTimeout  = 25 * time.Second
+	// How long a new public address of the home can go unnoticed.
+	publicFor = 5 * time.Minute
 	// The address and the query of every call count, and the agent decides how many there are.
 	maxResearchLog = 50 << 20
 )
@@ -44,18 +49,45 @@ type research struct {
 	own        func() ([]net.Addr, error)
 	now        func() time.Time
 	transport  *http.Transport
+	resolver   *http.Transport
+	publicly   func(context.Context, string) ([]netip.Addr, error)
 	log        *log.Logger
 	limit      limit
+	slots      chan struct{}
+	calls      atomic.Int64
+	home       home
 }
 
+// home keeps the public addresses of the listed names for a while.
+type home struct {
+	sync.Mutex
+	list  refusedNames
+	addrs []netip.Addr
+	until time.Time
+}
+
+// said is an error for the agent. All others can quote the site, so they go only to the log.
+type said string
+
+func (s said) Error() string { return string(s) }
+
 func newResearch(namesFile, searchFile string, owner uint32, logger *log.Logger) *research {
-	r := &research{namesFile: namesFile, searchFile: searchFile, owner: owner, log: logger, dial: dialAddr, own: net.InterfaceAddrs, now: time.Now}
+	r := &research{namesFile: namesFile, searchFile: searchFile, owner: owner, log: logger, dial: dialAddr, own: net.InterfaceAddrs, now: time.Now, slots: make(chan struct{}, maxAtOnce)}
+	r.publicly = r.askPublicly
+	r.resolver = r.to(netip.MustParseAddrPort("1.1.1.1:443"))
 	r.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	}
 	// No proxy from the environment and no connection kept: every request dials, and every dial is checked.
 	r.transport = &http.Transport{DialContext: r.dialPublic, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 256 << 10}
 	return r
+}
+
+// to connects to one address, whatever the request says.
+func (r *research) to(target netip.AddrPort) *http.Transport {
+	return &http.Transport{DisableKeepAlives: true, DisableCompression: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return r.dial(ctx, target)
+	}}
 }
 
 // limit counts calls in windows of one minute.
@@ -82,25 +114,42 @@ func (l *limit) take(now time.Time) (ok bool, missed int) {
 	return true, missed
 }
 
-// call runs one tool and writes its line in the log; without the line there is no answer.
+// call logs what will go out, runs the tool and logs the outcome; without the first line nothing goes out.
 func (r *research) call(ctx context.Context, tool, subject string, run func(context.Context) (text, outcome string, err error)) (string, error) {
 	ok, missed := r.limit.take(r.now())
 	if !ok {
-		return "", fmt.Errorf("more than %d calls in a minute: wait a minute", maxPerMinute)
+		return "", said(fmt.Sprintf("more than %d calls in a minute: wait a minute", maxPerMinute))
 	}
 	if missed > 0 {
 		r.log.Printf("refused %d calls over the limit", missed)
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	text, outcome, err := run(ctx)
-	if err != nil {
-		outcome = "failed: " + err.Error()
+	call := r.calls.Add(1)
+	if err := r.log.Output(2, fmt.Sprintf("%d %s %.*q", call, tool, maxAddress, subject)); err != nil {
+		return "", said("the log cannot be written")
 	}
-	if err := r.log.Output(2, fmt.Sprintf("%s %.*q: %.600q", tool, maxAddress, subject, outcome)); err != nil {
-		return "", errors.New("the log cannot be written")
+	text, outcome, err := "", "", error(said("too many calls at once"))
+	select {
+	case r.slots <- struct{}{}:
+		text, outcome, err = run(ctx)
+		<-r.slots
+	case <-ctx.Done():
 	}
-	return text, err
+	if err == nil {
+		r.log.Printf("%d %.*q", call, maxAddress, outcome)
+		return text, nil
+	}
+	r.log.Printf("%d %.600q", call, "failed: "+err.Error())
+	var certificate *tls.CertificateVerificationError
+	var plain said
+	switch {
+	case errors.As(err, &plain):
+		return "", plain
+	case errors.As(err, &certificate):
+		return "", said("the site's certificate is not valid")
+	}
+	return "", said("no usable answer from the site")
 }
 
 type refusedNames struct {
@@ -142,7 +191,7 @@ func (r *research) refused() (refusedNames, error) {
 	list, err := readNames(r.namesFile, r.owner)
 	if err != nil {
 		r.log.Print("no pages: ", err)
-		return list, errors.New("reading pages is not set up on this Mac")
+		return list, said("reading pages is not set up on this Mac")
 	}
 	return list, nil
 }
@@ -156,20 +205,82 @@ func (r *research) check(u *url.URL) error {
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	switch port := u.Port(); {
 	case len(u.String()) > maxAddress:
-		return fmt.Errorf("address longer than %d characters", maxAddress)
+		return said(fmt.Sprintf("address longer than %d characters", maxAddress))
 	case u.Scheme != "http" && u.Scheme != "https":
-		return errors.New("only http and https")
+		return said("only http and https")
 	case u.User != nil:
-		return errors.New("no user name or password in the address")
+		return said("no user name or password in the address")
 	case !domain.MatchString(host):
-		return errors.New("the address needs a full host name, in ASCII (xn--), not a number")
+		return said("the address needs a full host name, in ASCII (xn--), not a number")
 	case port != "" && port != map[string]string{"http": "80", "https": "443"}[u.Scheme]:
-		return errors.New("only the standard ports")
+		return said("only the standard ports")
 	case slices.ContainsFunc(list.names, func(name string) bool { return host == name || strings.HasSuffix(host, "."+name) }):
-		return errors.New("this name is refused")
+		return said("this name is refused")
 	}
 	u.Host = host
 	return nil
+}
+
+// atHome gives the public addresses of the listed names. The usual resolver would answer with the inner ones.
+func (r *research) atHome(ctx context.Context, list refusedNames) ([]netip.Addr, error) {
+	r.home.Lock()
+	defer r.home.Unlock()
+	if r.now().Before(r.home.until) && slices.Equal(list.names, r.home.list.names) && slices.Equal(list.prefixes, r.home.list.prefixes) {
+		return r.home.addrs, nil
+	}
+	var all []netip.Addr
+	for _, name := range list.names {
+		addrs, err := r.publicly(ctx, name)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", errHome, name, err)
+		}
+		all = append(all, addrs...)
+	}
+	if len(all)+len(list.prefixes) == 0 {
+		return nil, errHome
+	}
+	r.home.list, r.home.addrs, r.home.until = list, all, r.now().Add(publicFor)
+	return all, nil
+}
+
+const errHome = said("the home's public address is not known, so no page is read")
+
+// askPublicly asks a public resolver by its address and over HTTPS, so nothing at home can answer in its place.
+func (r *research) askPublicly(ctx context.Context, name string) (addrs []netip.Addr, err error) {
+	for kind, number := range map[string]int{"A": 1, "AAAA": 28} {
+		resp, err := r.get(ctx, &http.Client{Transport: r.resolver}, "https://1.1.1.1/dns-query?"+url.Values{"name": {name}, "type": {kind}}.Encode(), "application/dns-json")
+		if err != nil {
+			return nil, err
+		}
+		content, _, err := body(resp)
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		var answer struct {
+			Status *int
+			Answer []struct {
+				Type int
+				Data string
+			}
+		}
+		// 0: answered, 3: no such name.
+		if err := json.Unmarshal(content, &answer); err != nil || answer.Status == nil || *answer.Status != 0 && *answer.Status != 3 {
+			return nil, fmt.Errorf("resolver: %.100q", content)
+		}
+		for _, a := range answer.Answer {
+			if a.Type != number {
+				continue
+			}
+			addr, err := netip.ParseAddr(a.Data)
+			if err != nil {
+				return nil, err
+			}
+			addrs = append(addrs, addr)
+		}
+	}
+	slices.SortFunc(addrs, netip.Addr.Compare)
+	return addrs, nil
 }
 
 // Besides what allPublic refuses: documentation and relays.
@@ -186,9 +297,13 @@ func (r *research) dialPublic(ctx context.Context, _, address string) (net.Conn,
 	defer cancel()
 	addrs, err := r.lookup(ctx, target)
 	if err != nil || len(addrs) == 0 {
-		return nil, errors.New("name not resolved")
+		return nil, said("name not resolved")
 	}
 	list, err := r.refused()
+	if err != nil {
+		return nil, err
+	}
+	home, err := r.atHome(ctx, list)
 	if err != nil {
 		return nil, err
 	}
@@ -198,15 +313,15 @@ func (r *research) dialPublic(ctx context.Context, _, address string) (net.Conn,
 	}
 	refused := func(a netip.Addr) bool {
 		a = a.Unmap()
-		return nearOwn(a, own) || slices.ContainsFunc(slices.Concat(reserved, list.prefixes), func(p netip.Prefix) bool { return p.Contains(a) })
+		return nearOwn(a, own) || slices.Contains(home, a) || slices.ContainsFunc(slices.Concat(reserved, list.prefixes), func(p netip.Prefix) bool { return p.Contains(a) })
 	}
 	if !allPublic(addrs) || slices.ContainsFunc(addrs, refused) {
-		return nil, errors.New("the name leads to an address that is not public")
+		return nil, said("the name leads to an address that is not public")
 	}
 	if conn := connect(ctx, r.dial, addrs, port); conn != nil {
 		return conn, nil
 	}
-	return nil, errors.New("no connection")
+	return nil, said("no connection")
 }
 
 // nearOwn covers the networks of this Mac. IPv6 needs no NAT, so the home's other networks have public addresses too: a site gets a /48 at most.
@@ -225,13 +340,16 @@ func nearOwn(addr netip.Addr, own []net.Addr) bool {
 	})
 }
 
-func (r *research) get(ctx context.Context, client *http.Client, address string) (*http.Response, error) {
+func (r *research) get(ctx context.Context, client *http.Client, address, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, errors.New("not an address")
+		return nil, said("not an address")
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; agent-proxy)")
 	req.Header.Set("Accept-Encoding", "gzip")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
 	resp, err := client.Do(req)
 	var wrapped *url.Error
 	if errors.As(err, &wrapped) {
@@ -244,14 +362,14 @@ func (r *research) get(ctx context.Context, client *http.Client, address string)
 // body reads at most maxPage bytes, counted after unpacking.
 func body(resp *http.Response) (content []byte, cut bool, err error) {
 	var from io.Reader = resp.Body
-	switch encoding := strings.ToLower(resp.Header.Get("Content-Encoding")); encoding {
-	case "", "identity":
+	switch strings.ToLower(resp.Header.Get("Content-Encoding")) {
+	case "":
 	case "gzip":
 		if from, err = gzip.NewReader(resp.Body); err != nil {
 			return nil, false, err
 		}
 	default:
-		return nil, false, fmt.Errorf("packed as %.20q", encoding)
+		return nil, false, said("the answer is packed in a way that is not supported")
 	}
 	content, err = io.ReadAll(io.LimitReader(from, maxPage+1))
 	if len(content) > maxPage {
@@ -263,17 +381,17 @@ func body(resp *http.Response) (content []byte, cut bool, err error) {
 func (r *research) read(ctx context.Context, address string, offset int) (text, outcome string, err error) {
 	u, err := url.Parse(address)
 	if err != nil {
-		return "", "", errors.New("not an address")
+		return "", "", said("not an address")
 	}
 	if offset < 0 {
-		return "", "", errors.New("offset below 0")
+		return "", "", said("offset below 0")
 	}
 	if err := r.check(u); err != nil {
 		return "", "", err
 	}
 	client := &http.Client{Transport: r.transport, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 		if len(via) > maxRedirects {
-			return fmt.Errorf("more than %d redirects", maxRedirects)
+			return said(fmt.Sprintf("more than %d redirects", maxRedirects))
 		}
 		next.Header.Del("Referer")
 		if err := r.check(next.URL); err != nil {
@@ -281,13 +399,13 @@ func (r *research) read(ctx context.Context, address string, offset int) (text, 
 		}
 		return nil
 	}}
-	resp, err := r.get(ctx, client, u.String())
+	resp, err := r.get(ctx, client, u.String(), "")
 	if err != nil {
 		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("the site answers %d", resp.StatusCode)
+		return "", "", said(fmt.Sprintf("the site answers %d", resp.StatusCode))
 	}
 	content, cut, err := body(resp)
 	if err != nil {
@@ -299,14 +417,16 @@ func (r *research) read(ctx context.Context, address string, offset int) (text, 
 	}
 	kind, _, err := mime.ParseMediaType(contentType)
 	if err != nil {
-		return "", "", errors.New("unknown kind of content")
+		return "", "", fmt.Errorf("content type %.100q", contentType)
 	}
 	page := toUTF8(content, cut)
 	switch {
 	case kind == "text/html" || kind == "application/xhtml+xml":
-		page = readable(page, resp.Request.URL)
+		var full bool
+		page, full = readable(page, resp.Request.URL)
+		cut = cut || full
 	case !strings.HasPrefix(kind, "text/") && kind != "application/json" && !strings.HasSuffix(kind, "+json"):
-		return "", "", fmt.Errorf("%.100s is not text", kind)
+		return "", "", said("the answer is not text")
 	}
 	all := []rune(page)
 	from := min(offset, len(all))
@@ -340,23 +460,21 @@ func toUTF8(content []byte, cut bool) string {
 
 func (r *research) search(ctx context.Context, query string) (text, outcome string, err error) {
 	if query = strings.TrimSpace(query); query == "" || len(query) > maxQuery {
-		return "", "", fmt.Errorf("the query needs 1 to %d characters", maxQuery)
+		return "", "", said(fmt.Sprintf("the query needs 1 to %d characters", maxQuery))
 	}
 	target, err := readTarget(r.searchFile, r.owner)
 	if err != nil {
 		r.log.Print("no search: ", err)
-		return "", "", errors.New("search is not set up on this Mac")
+		return "", "", said("search is not set up on this Mac")
 	}
 	client := &http.Client{
-		Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return r.dial(ctx, target)
-		}},
+		Transport:     r.to(target),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	resp, err := r.get(ctx, client, "http://"+target.String()+"/search?"+url.Values{"q": {query}, "format": {"json"}}.Encode())
+	resp, err := r.get(ctx, client, "http://"+target.String()+"/search?"+url.Values{"q": {query}, "format": {"json"}}.Encode(), "")
 	if err != nil {
 		r.log.Print("search server: ", err)
-		return "", "", errors.New("no answer from the search server")
+		return "", "", said("no answer from the search server")
 	}
 	defer resp.Body.Close()
 	content, _, err := body(resp)
@@ -364,7 +482,7 @@ func (r *research) search(ctx context.Context, query string) (text, outcome stri
 		Results []struct{ Title, URL, Content string }
 	}
 	if resp.StatusCode != http.StatusOK || err != nil || json.Unmarshal(content, &answer) != nil {
-		return "", "", fmt.Errorf("the search server answers %d, or not in JSON", resp.StatusCode)
+		return "", "", said(fmt.Sprintf("the search server answers %d, or not in JSON", resp.StatusCode))
 	}
 	results := answer.Results[:min(maxResults, len(answer.Results))]
 	var out strings.Builder

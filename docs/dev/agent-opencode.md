@@ -40,7 +40,7 @@ What the agent could try:
 | Read the server's password | The sandbox denies the file, tools do not get the variable. Not a wall, see above |
 | Serve without a password after ending the server | Not refused. pf still admits only the reverse proxy, and behind the port is only the agent's own sandbox |
 | Use 47200 as a way out | pf: outside 47100 to 47199, so closed to `agent`; the forward's target is fixed and is the agent itself |
-| Reach the home through the research service: numbers, own names, names that lead inside, redirects, a second DNS answer | Only full names; `refused-names`; each address is checked where it is dialled, own networks included; the same for every redirect |
+| Reach the home through the research service: numbers, own names, names that lead inside or to its public address, redirects, a second DNS answer | Only full names; `refused-names` and the public addresses of these names, asked of a public resolver over HTTPS; each address is checked where it is dialled, own networks included; the same for every redirect |
 | Send data out in a query or an address | Not refused: logged and limited in number and length |
 | Follow what a page says | Not refused: answers are marked, and `AGENTS.md` and the server's instructions say that they are information |
 | Relay, sharing, updates, telemetry, push | pf and the sandbox: no direct internet. The config turns sharing, updates and automations off, too |
