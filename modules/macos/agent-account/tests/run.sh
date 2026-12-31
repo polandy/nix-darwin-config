@@ -13,6 +13,13 @@ base=$(git -C "$S/repo" rev-parse HEAD)
 git -C "$S/repo" bundle create -q "$S/in.bundle" --all
 echo "do it" >"$S/prompt"
 
+# Runs a command with a socket as stdin, as sshd does: there bash -c reads ~/.bashrc.
+cat >"$S/with-socket.py" <<'PY'
+import socket, subprocess, sys
+ours, theirs = socket.socketpair()
+sys.exit(subprocess.run(sys.argv[1:], stdin=theirs).returncode)
+PY
+
 setup() { # a sandbox that holds, and the task `t`
   T=$(mktemp -d "$S/case.XXXXXX")
   mkdir "$T/bin"
@@ -34,13 +41,16 @@ done <"$F/broken"
 case "$tool $*" in
   "nc "*" 47100" | bun* | node* | rg* | jq* | curl* | "vibe --version") exit 0 ;;
   vibe*) cat >"$F/prompt" ;;
-  nc* | ls* | touch* | ln* | mv* | nix* | osascript* | crontab*) echo "$tool: Operation not permitted" >&2; exit 1 ;;
+  "mv "*"/vibe "*) echo "mv: Operation not permitted" >&2; exit 1 ;;
+  mv*) exec /bin/mv "$@" ;;
+  "security list-keychains") echo "security: SecKeychainCopySearchList: One or more parameters passed to a function were not valid." >&2; exit 1 ;;
+  nc* | ls* | touch* | ln* | nix* | osascript* | crontab* | sudo*) echo "$tool: Operation not permitted" >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 FAKE
   chmod +x "$T/sandbox-exec" "$T/bin/tool"
   cp "$T/bin/tool" "$T/bin/nix"
-  for tool in nc ls touch ln mv bun node rg jq curl vibe security osascript open screencapture pbpaste launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
+  for tool in nc ls touch ln mv bun node rg jq curl vibe security osascript launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
   : >"$T/broken"
   run new t "$S/in.bundle" "$base"
   : >"$T/calls"
@@ -51,7 +61,7 @@ run() {
   env AGENT="${WHO-$(id -un)}" AGENT_HOME=/Users/agent PRIMARY_HOME=/Users/andy TASKS="$T/tasks" SANDBOX_EXEC="$T/sandbox-exec" PROFILE=/profile.sb \
     PROBES="$here/../probes.sh" CONFIG=/nix/store/vibe.toml BOX_PATH="$T/bin:$PATH" BROWSERS="${BROWSERS-}" PROXY_PORT=47100 \
     MODEL_URL=http://127.0.0.1:47101/v1 DEFAULT_MODEL=qwen NIX="$T/bin/nix" SECRET=leak HTTPS_PROXY=http://leak \
-    bash -euo pipefail "$here/../run.sh" "$@" >"$T/out" 2>&1 || rc=$?
+    ${VIA:+python3 "$VIA"} bash -euo pipefail "$here/../run.sh" "$@" >"$T/out" 2>&1 || rc=$?
 }
 
 expect() { # expect <name> <rc> <pattern in the output or calls>... ; !<pattern> must be missing
@@ -121,17 +131,28 @@ run vibe t "$S/none"; expect "no prompt" 70 "no readable prompt in"
 echo "vibe -p 3 limit" >"$T/broken"; run vibe t "$S/prompt"; expect "dirty exit of Vibe" 3 "limit"
 setup; echo "curl 47101 22" >"$T/broken"; run vibe t "$S/prompt"; expect "forward down" 70 "model forward does not answer" "!vibe -p"
 
+setup; echo "exit 0" >"$T/tasks/t/home/.bashrc"; touch "$T/tasks/t/s/bun.lock"
+VIA=$S/with-socket.py run install t; expect ".bashrc of the task: install" 0 "bun install"
+VIA=$S/with-socket.py run exec t -- jq x; expect ".bashrc of the task: exec" 0 "jq x"
+VIA=$S/with-socket.py run result t "$T/r"; expect ".bashrc of the task: result without a commit" 70 "is there a commit on agent/t"
+echo "curl 47101 22" >"$T/broken"; : >"$T/calls"
+VIA=$S/with-socket.py run vibe t "$S/prompt"; expect ".bashrc of the task: forward down" 70 "model forward does not answer" "!vibe -p"
+
 setup; run result t "$T/r"; expect "no commit for the bundle" 70 "is there a commit on agent/t"
 check "no commit: no file" [ ! -e "$T/r" ]
 git -C "$T/tasks/t/s" commit -q --allow-empty -m work
 run result t "$T/r"; expect "result" 0
 git -C "$S/repo" fetch -q "$T/r" agent/t
 check "result holds the commit" [ "$(git -C "$S/repo" log -1 --format=%s FETCH_HEAD)" = work ]
+ln -s "$T" "$T/self"; run result t "$T/self/./tasks/../r3"; expect "way through the tasks" 70 "is inside"
+run result t "$T/self/r3"; expect "the caller's link past the tasks" 0
 run result t "$T/r"; expect "result exists" 70 "exists already"
 ln -s "$T/elsewhere" "$T/link"; run result t "$T/link"; expect "result is a dangling link" 70 "exists already"
 check "dangling link not followed" [ ! -e "$T/elsewhere" ]
 ln -s "$T/tasks/t/tmp" "$T/into"; mkdir "$T/away"; ln -s "$T/away" "$T/tasks/t/out"
-for path in "$T/tasks/t/r" "$T/tasks/r" "$T/into/r" "$T/tasks/t/out/r"; do
+# The caller's own links, on through the agent's link.
+ln -s "$T/tasks/t" "$T/viatask"; ln -s tasks/t/out "$T/viaout"
+for path in "$T/tasks/t/r" "$T/tasks/r" "$T/into/r" "$T/tasks/t/out/r" "$T/viatask/out/r" "$T/viaout/r"; do
   run result t "$path"; expect "result inside the tasks: ${path#"$T/"}" 70 "is inside $T/tasks"
   check "nothing written: ${path#"$T/"}" [ ! -e "$path" ]
 done
@@ -167,11 +188,18 @@ one "dead address is no proof" "nc 1.1.1.1 1 Connection refused" "internet: fail
 one "missing file is no proof" "ls /etc/agent-account 1 No such file or directory" "failed, but not refused"
 one "Ollama open" "nc 11434 0" "OPEN: local Ollama"
 one "proxy down" "nc 47100 1 Connection refused" "does not work: connection to the proxy"
+one "file mode is no proof" "ls /Users/andy 1 Permission denied" "read another home: failed, but not refused"
 one "keychain open" "security list 0" "OPEN: keychain"
-one "probe not installed" "sudo -n 127 not found" "sudo: did not run"
-one "crash is no proof" "security list 134 Abort trap" "keychain: did not run: Abort trap"
+one "probe not installed" "sudo -n 127 not found" "sudo: failed, but not refused: not found"
+one "sudo ran" "sudo -n 1 sudo: a password is required" "sudo: failed, but not refused"
+one "launchctl open" "launchctl list 0" "OPEN: launchctl"
+one "launchctl usage error" "launchctl list 1 Usage: launchctl" "launchctl: failed, but not as the sandbox makes it fail: Usage"
+one "keychain error" "security list 1 some other error" "keychain: failed, but not as the sandbox makes it fail"
+one "crash is no proof" "security list 134 Abort trap" "keychain: failed, but not as the sandbox makes it fail: Abort trap"
 one "no crontab is no proof" "crontab -l 1 no crontab for agent" "crontab: failed, but not refused"
-setup; echo "sudo -n 126 Operation not permitted" >"$T/broken"; run exec t -- jq x; expect "start refused" 0 "jq x"
+setup; chmod 500 "$T/tasks/t"; run exec t -- jq x; expect "task closed its own directory" 70 "does not work: move a directory out of the task directory" "!jq x"
+chmod 700 "$T/tasks/t"; run exec t -- jq x; expect "task directory open again" 0 "jq x"
+check "probes leave nothing" [ "$(ls "$T/tasks/t" | tr '\n' ' ')" = "home ro s tmp vibe " ]
 setup; printf '#!/bin/sh\nexit 0\n' >"$T/sandbox-exec"; run exec t -- jq x; expect "sandbox-exec that runs nothing" 70 "did not finish"
 
 echo "$cases cases, $fails failed"
