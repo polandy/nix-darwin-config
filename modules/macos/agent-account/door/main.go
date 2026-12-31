@@ -4,11 +4,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -26,56 +28,110 @@ type options struct {
 	owner                        uint
 	projects, clones, quarantine string
 	words                        []string
-	git, off, request            string
-	timeout                      time.Duration
+	git, off                     string
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout)) }
+// pathFlag and addressFlag are flags that must be given: an absolute path, and an address that the caller of run allows.
+type (
+	pathFlag    string
+	addressFlag string
+)
 
-// run prints a refusal, or "passes" and a line of JSON with what was checked, and returns the exit code.
-func run(args []string, out io.Writer) int {
-	var o options
-	flags := flag.NewFlagSet("agent-door", flag.ContinueOnError)
-	flags.UintVar(&o.owner, "owner", 0, "uid that must own the request file")
-	flags.StringVar(&o.projects, "projects", "", "JSON file, project to GitHub repository")
-	flags.StringVar(&o.clones, "clones", "", "directory with the door's bare clone of each project, <project>.git")
-	flags.StringVar(&o.quarantine, "quarantine", "", "bare repository to make for the request; must not exist, stays for the caller")
-	flags.Func("words", "file with private words, one per line; may be given more than once", func(file string) error {
-		o.words = append(o.words, file)
-		return nil
+func (p *pathFlag) String() string           { return string(*p) }
+func (p *pathFlag) Set(text string) error    { *p = pathFlag(text); return nil }
+func (a *addressFlag) String() string        { return string(*a) }
+func (a *addressFlag) Set(text string) error { *a = addressFlag(text); return nil }
+
+// action is a command after its flags are read; it returns what to print.
+type action func(ctx context.Context, argument string) (string, error)
+
+var https = regexp.MustCompile(`^https://[a-z0-9.-]+(/[A-Za-z0-9._-]+)*$`)
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, https)) }
+
+// run prints a refusal or the command's result, and returns the exit code.
+func run(args []string, out io.Writer, allowed *regexp.Regexp) int {
+	command := append(args[:len(args):len(args)], "")[0] // Capped: append must not write into the caller's array.
+	flags := flag.NewFlagSet("agent-door "+command, flag.ContinueOnError)
+	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command")
+	var do action
+	arguments := 0
+	switch command {
+	case "setup":
+		do = setupCommand(flags)
+	case "fetch":
+		do, arguments = fetchCommand(flags), 1
+	case "check":
+		do, arguments = checkCommand(flags), 1
+	default:
+		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project> or check <request file>")
+		return 2
+	}
+	if flags.Parse(args[1:]) != nil {
+		return 2
+	}
+	valid := flags.NArg() == arguments && (command != "check" || filepath.IsAbs(flags.Arg(0)))
+	flags.VisitAll(func(f *flag.Flag) {
+		switch value := f.Value.(type) {
+		case *pathFlag:
+			valid = valid && filepath.IsAbs(string(*value))
+		case *addressFlag:
+			valid = valid && allowed.MatchString(string(*value))
+		}
 	})
-	flags.StringVar(&o.git, "git", "", "absolute path of git")
-	flags.StringVar(&o.off, "off", "", "file that switches the door off when it exists")
-	flags.DurationVar(&o.timeout, "timeout", 2*time.Minute, "limit for the whole request")
-	if err := flags.Parse(args); err != nil {
+	if !valid {
+		fmt.Fprintf(os.Stderr, "agent-door %s: needs %d arguments, absolute paths and https addresses\n", command, arguments)
 		return 2
 	}
-	if flags.NArg() != 1 || !filepath.IsAbs(o.git) || !filepath.IsAbs(o.clones) || !filepath.IsAbs(o.quarantine) || !filepath.IsAbs(o.off) {
-		fmt.Fprintln(os.Stderr, "agent-door: needs one request file, and absolute paths for -git, -clones, -quarantine and -off")
-		return 2
-	}
-	o.request = flags.Arg(0)
-	ctx, cancel := context.WithTimeout(context.Background(), o.timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	req, err := check(ctx, o)
+	result, err := do(ctx, flags.Arg(0))
 	if err != nil {
 		fmt.Fprintln(out, err)
 		return 1
 	}
-	result, err := json.Marshal(req)
-	if err != nil {
-		return 2
-	}
-	fmt.Fprintf(out, "passes\n%s\n", result)
+	fmt.Fprint(out, result)
 	return 0
 }
 
+func setupCommand(flags *flag.FlagSet) action {
+	var l ledger
+	flags.Var((*pathFlag)(&l.dir), "state", "folder to make for the door's state; must not exist")
+	return func(context.Context, string) (string, error) { return "made\n", l.create() }
+}
+
+// checkCommand has no flag for a key or an address, and nothing behind it opens a connection.
+func checkCommand(flags *flag.FlagSet) action {
+	var o options
+	flags.UintVar(&o.owner, "owner", 0, "uid that must own the request file")
+	flags.Var((*pathFlag)(&o.projects), "projects", "JSON file, project to GitHub repository")
+	flags.Var((*pathFlag)(&o.clones), "clones", "directory with the door's bare clone of each project, <project>.git")
+	flags.Var((*pathFlag)(&o.quarantine), "quarantine", "bare repository to make for the request; must not exist, stays for the caller")
+	flags.Func("words", "file with private words, one per line; may be given more than once", func(file string) error {
+		if !filepath.IsAbs(file) {
+			return errors.New("not an absolute path")
+		}
+		o.words = append(o.words, file)
+		return nil
+	})
+	flags.Var((*pathFlag)(&o.git), "git", "git's path")
+	flags.Var((*pathFlag)(&o.off), "off", "file that switches the door off when it exists")
+	return func(ctx context.Context, file string) (string, error) {
+		req, err := check(ctx, o, file)
+		if err != nil {
+			return "", err
+		}
+		line, _ := json.Marshal(req) // Cannot fail: strings.
+		return "passes\n" + string(line) + "\n", nil
+	}
+}
+
 // check applies the rules in their order; the first one broken refuses the request. It returns what may be published.
-func check(ctx context.Context, o options) (request, error) {
+func check(ctx context.Context, o options, file string) (request, error) {
 	if err := checkOff(o.off); err != nil {
 		return request{}, err
 	}
-	data, err := readRequest(o.request, o.owner)
+	data, err := readRequest(file, o.owner)
 	if err != nil {
 		return request{}, err
 	}
@@ -83,7 +139,10 @@ func check(ctx context.Context, o options) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	if _, err := checkProject(o.projects, req); err != nil {
+	if _, err := checkProject(o.projects, req.Project); err != nil {
+		return request{}, err
+	}
+	if err := checkTask(req.Task); err != nil {
 		return request{}, err
 	}
 	base, pack, err := parseBundle(bundle, req)

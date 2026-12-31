@@ -11,9 +11,9 @@ up() { curl -fsS -o /dev/null --retry 90 --retry-connrefused --retry-all-errors 
 password=$(openssl rand -hex 16)
 outside=$(openssl rand -hex 16)
 signed_in() { curl -sS -u "opencode:$outside" "$@"; }
-# Not /: that answers while the API still says 503 "service_starting".
 # grep found nothing; its errors, 2, are not that.
 nothing() { local rc=0; "$@" || rc=$?; [ "$rc" = 1 ]; }
+# Not /: that answers while the API still says 503 "service_starting".
 way_in_up() { up -u "opencode:$outside" http://127.0.0.1:47200/api/session; }
 
 sudo dseditgroup -o create agent
@@ -254,6 +254,7 @@ as_agent grep -F "$(basic "$password")" "$C/asked"
 # Without the job, whose new tries make and remove files there.
 sudo launchctl bootout system/org.nixos.agent-opencode
 while sudo launchctl print system/org.nixos.agent-opencode >/dev/null 2>&1; do :; done
+nothing as_agent grep -r -a -D skip -e "$password" "$C"
 nothing as_agent grep -r -a -D skip -e "$outside" -e "$(basic "$outside")" "$C" "$W/opencode-home" "$W/tmp"
 sudo pkill -KILL -U agent
 sudo touch /var/run/agent-egress.loaded

@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	tooLong   = "it took too long"
 	maxOutput = 32 << 20
 	maxCommit = 8 << 10
 	maxList   = 2 << 20 // Room for maxFiles paths of maxPath with all their folders.
@@ -67,8 +68,12 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 // online allows the one protocol of the URL. The token goes through the environment, because everyone can read arguments.
 func (r repo) online(base, token string, args ...string) ([]byte, error) {
 	scheme, _, _ := strings.Cut(base, "://")
+	count := "3"
+	if token == "" {
+		count = "2"
+	}
 	r.env = []string{
-		"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_0=protocol." + scheme + ".allow", "GIT_CONFIG_VALUE_0=always", "GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false",
+		"GIT_CONFIG_COUNT=" + count, "GIT_CONFIG_KEY_0=protocol." + scheme + ".allow", "GIT_CONFIG_VALUE_0=always", "GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false",
 		"GIT_CONFIG_KEY_2=http." + base + ".extraHeader", "GIT_CONFIG_VALUE_2=Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)),
 	}
 	return r.run(nil, args...)
@@ -77,7 +82,7 @@ func (r repo) online(base, token string, args ...string) ([]byte, error) {
 // refuse names the time limit when that is what stopped git.
 func (r repo) refuse(rule, format string, args ...any) error {
 	if r.ctx.Err() != nil {
-		return refuse("time", "the checks took too long")
+		return refuse("time", tooLong)
 	}
 	return refuse(rule, format, args...)
 }
