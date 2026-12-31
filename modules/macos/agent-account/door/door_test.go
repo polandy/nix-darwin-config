@@ -380,6 +380,7 @@ func TestRules(t *testing.T) {
 		{"word in a path", "refused: words: a path in TIP contains a private word", func(f *fixture) { f.change(entry{"100644", "home.example/x", "x\n"}) }},
 		{"word in the title", "refused: words: the title contains a private word", func(f *fixture) { f.req["title"] = "fix: at Home.Example" }},
 		{"word in the body", "refused: words: the body contains a private word", func(f *fixture) { f.req["body"] = "\uff28ome.example" }},
+		{"word split by Markdown", "refused: words: the body contains a private word", func(f *fixture) { f.req["body"] = "home.**example**" }},
 		{"word in the task", "refused: words: the task contains a private word", func(f *fixture) { f.write("words", "kind-panda") }},
 		{"word in a message", "refused: words: the message of TIP contains a private word", func(f *fixture) { f.offer(f.commit("fix: home.example", f.base)) }},
 		{"no words", "refused: words: a list of private words is empty", func(f *fixture) { f.write("words", "# none\n") }},
@@ -438,6 +439,8 @@ func TestIsProtected(t *testing.T) {
 		{".github/workflows/ci.yml", false, true},
 		{"a/.Claude/x", false, true},
 		{"docs/Claude.md", false, true},
+		{"CLAUDE.local.md", false, true},
+		{"compose.yaml", false, true},
 		{"package.json/x", false, true},
 		{"sub/bun.lock", false, true},
 		{"pnpm-lock.yaml", false, true},
@@ -467,6 +470,35 @@ func TestProtectedListIsStrict(t *testing.T) {
 	}
 }
 
+func TestHasWord(t *testing.T) {
+	for _, test := range []struct {
+		word, text string
+		want       bool
+	}{
+		{"stra\u00dfe.example", "STRASSE.EXAMPLE", true},
+		{"\u03bf\u03b4\u03bf\u03c2", "\u039f\u0394\u039f\u03a3", true},
+		{"istanbul", "\u0130STANBUL", true},
+		{"\u0130stanbul", "istanbul", true},
+		{"home.example", "home\x01.ex\x7fam\u0085ple", true},
+		{"home.example", "home\n.example", false},
+		{"home.example", "home\t.example", false},
+	} {
+		if got := hasWord(test.text, []string{fold(test.word)}); got != test.want {
+			t.Errorf("%q in %q: %v", test.word, test.text, got)
+		}
+	}
+}
+
+func TestIsTest(t *testing.T) {
+	for name, want := range map[string]bool{
+		"src/a.test.ts": true, "a_test.go": true, "tests/x": true, "E2E/a.ts": true, "src/UserTest.php": true, "src/latest.php": false, "src/contest.ts": false,
+	} {
+		if got := testPath.MatchString(name); got != want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 func TestCheckBody(t *testing.T) {
 	const char = "has a character that is no letter, digit or punctuation (a tab, an emoji, an arrow, or an invisible one)"
 	const (
@@ -481,7 +513,8 @@ func TestCheckBody(t *testing.T) {
 		"ftp://a": "contains ://", "WWW.a": "contains www.", "a#1": "contains # before a digit", "\uff03\uff11": "contains # before a digit", "gh-1": "contains GH- before a digit",
 		`a\b`: "contains a backslash", "&commat;a": "contains an HTML entity",
 		"CVE-2024-1": "contains a CVE or GHSA number", "ghsa-a": "contains a CVE or GHSA number",
-		":shipit:": "contains an emoji code", ":+1:": "contains an emoji code", "at 12:30:45": "",
+		":shipit:": "contains an emoji code", ":+1:": "contains an emoji code", ":100:": "contains an emoji code", "a:1234:": "contains an emoji code", "10 \u00b5s": "",
+		"\u0415xisting": "contains a word of two alphabets", "ch\u03b1nged": "contains a word of two alphabets", "\u041f\u0440\u0438\u0432\u0435\u0442 all": "", "at 12:30:45": "",
 		"existing Tests changed: none": footer, "Existing  tests\nchanged": footer, "Exi**sting** `tests` _changed_": footer,
 		"```sh\na\n```\nb\n```\n```": "",
 		"```\na":                     fence, "- a\n  ```\n```\nb": fence, "````\n```": fence, "~~~": fence, "```a```\nb": fence, "```\na\n```sh": fence,

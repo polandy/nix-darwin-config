@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -36,7 +37,9 @@ var (
 		{"a backslash", regexp.MustCompile(`\\`)},
 		{"an HTML entity", regexp.MustCompile(`&#?[A-Za-z0-9]+;`)},
 		{"a CVE or GHSA number", regexp.MustCompile(`(?i)cve-\p{Nd}|ghsa-`)},
-		{"an emoji code", regexp.MustCompile(`(?i):[a-z0-9_+-]*[a-z_+-][a-z0-9_+-]*:`)},
+		// A look-alike letter could imitate the footer; a micro sign is no such letter.
+		{"a word of two alphabets", regexp.MustCompile(`\p{Latin}[\p{Cyrillic}ά-λν-ώ]|[\p{Cyrillic}ά-λν-ώ]\p{Latin}`)},
+		{"an emoji code", regexp.MustCompile(`(?i):[a-z0-9_+-]*[a-z_+-][a-z0-9_+-]*:|:(100|1234):`)},
 	}
 	fence = regexp.MustCompile("^```([A-Za-z0-9+-]*)$")
 )
@@ -113,15 +116,18 @@ func invisible(r rune) bool {
 	return unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
-// fold makes spellings of a word equal: case, width, accents in one character or two, invisible characters.
+// fold makes spellings of a word equal: case, width, accents, characters that show nothing.
 func fold(text string) string {
-	return strings.ToLower(strings.Map(func(r rune) rune {
-		if invisible(r) {
+	return strings.Map(func(r rune) rune {
+		if invisible(r) || unicode.Is(unicode.Mn, r) || unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1
 		}
 		return r
-	}, norm.NFKD.String(text)))
+	}, norm.NFKD.String(cases.Fold().String(norm.NFKD.String(text))))
 }
+
+// emphasis removes the signs of Markdown that could split a word unseen.
+var emphasis = strings.NewReplacer("*", "", "_", "", "~", "", "`", "")
 
 func hasWord(text string, words []string) bool {
 	text = fold(text)

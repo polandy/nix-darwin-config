@@ -215,7 +215,7 @@ func writeFooter(commits, lines int, files []string, main mainFiles) string {
 	text := fmt.Sprintf("\n\n---\nCommits: %d, files: %d, changed lines: %d.\n\n%s:", commits, len(files), lines, footerTitle)
 	none := " none"
 	for _, name := range files {
-		if main.has(name) && testPath.MatchString(strings.ToLower(name)) {
+		if main.has(name) && testPath.MatchString(name) {
 			text, none = text+"\n- `"+name+"`", ""
 		}
 	}

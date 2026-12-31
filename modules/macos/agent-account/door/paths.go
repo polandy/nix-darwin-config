@@ -13,10 +13,10 @@ const maxPath = 200
 var (
 	// No backtick: the footer puts paths between two of them.
 	plainPath = regexp.MustCompile("^[ -9;-\\[\\]-_a-~]+$")
-	testPath  = regexp.MustCompile(`(^|/)(tests?|__tests__|e2e)/|[._](test|spec)\.[^/]+$|test\.php$`)
+	testPath  = regexp.MustCompile(`(?i:(^|/)(tests?|__tests__|e2e)/|[._](test|spec)\.[^/]+$)|Test\.php$`)
 	// Protected in every project, in any folder, as a file or as a folder.
 	builtIn = []string{
-		".*", "claude.md", "agents.md", "gemini.md", "package.json", "composer.*", "dockerfile*", "docker-compose*", "*.sh",
+		".*", "claude*.md", "agents.md", "gemini.md", "package.json", "composer.*", "dockerfile*", "docker-compose*", "compose.*", "*.sh",
 		"*.lock", "*.lockb", "*-lock.json", "*-lock.yaml", "npm-shrinkwrap.json", "go.sum",
 	}
 	errPattern = errors.New("not a pattern")

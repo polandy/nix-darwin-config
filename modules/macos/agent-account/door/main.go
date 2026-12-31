@@ -119,7 +119,7 @@ func check(ctx context.Context, o options) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	for _, text := range []struct{ name, text string }{{"task", req.Task}, {"title", req.Title}, {"body", req.Body}} {
+	for _, text := range []struct{ name, text string }{{"task", req.Task}, {"title", req.Title}, {"body", req.Body}, {"body", emphasis.Replace(req.Body)}} {
 		if hasWord(text.text, words) {
 			return request{}, refuse("words", "the %s contains a private word", text.name)
 		}
