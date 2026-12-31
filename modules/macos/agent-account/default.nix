@@ -15,14 +15,21 @@ let
   ports = {
     proxy = 47100;
     model = 47101;
-    # From 47102 on: servers that the agent starts itself.
+    # The rest: servers that the agent starts itself.
+    opencode = 47110;
     last = 47199;
+    # Outside of the range, so closed to the agent; also in profile.sb and probes.sh.
+    wayIn = 47200;
   };
   proxyAccount = {
     name = "_agent-proxy";
     uid = 552;
   };
   logDir = "/var/log/agent-proxy";
+  passwordFile = "${hostDir}/opencode-password";
+  opencodeLogDir = "/var/log/agent-opencode";
+  # Also the name of the pf anchor.
+  wayIn = "agent-opencode-in";
   modelUrl = "http://127.0.0.1:${toString ports.model}/v1";
   nix = "/nix/var/nix/profiles/default/bin/nix";
   modelServerFile = "${hostDir}/model-server";
@@ -99,7 +106,12 @@ let
       UNLISTED = "github.com";
       CLOSED = toString ([ "127.0.0.1:22" "[::1]:22" ]
         ++ lib.optional ollama.enable "127.0.0.1:${toString ollama.port}"
+        ++ lib.optional cfg.opencode.enable "127.0.0.1:${toString ports.wayIn}"
         ++ lib.optional nodeExporter.enable "127.0.0.1:${toString nodeExporter.port}");
+      OPENCODE = lib.optionalString cfg.opencode.enable "127.0.0.1:${toString ports.opencode}";
+      WAY_IN = "127.0.0.1:${toString ports.wayIn}";
+      WAY_IN_LOADED_FILE = lib.optionalString cfg.opencode.enable config.my.pfAllowlist.${wayIn}.loadedFile;
+      PASSWORD_FILE = passwordFile;
       CURL = "/usr/bin/curl";
       SUDO = "/usr/bin/sudo";
       NC = "/usr/bin/nc";
@@ -126,6 +138,44 @@ let
     models = lib.mapAttrsToList (alias: m: { inherit alias; provider = "ollama"; } // m) cfg.models;
   };
 
+  # Everything opencode reads as its own settings; read-only, because it is in the store.
+  opencodeConfig = pkgs.linkFarm "agent-opencode-config" {
+    "opencode.json" = (pkgs.formats.json { }).generate "opencode.json" {
+      update = "disable";
+      share = "disabled";
+      # Prompts on a timer would outlive the session that made them.
+      automations = false;
+      websearch = false;
+      model = "studio/${cfg.defaultModel}";
+      # The sandbox and pf are the wall.
+      permissions = [{ action = "*"; resource = "*"; effect = "allow"; }];
+      policies = [
+        { action = "provider.use"; resource = "*"; effect = "deny"; }
+        { action = "provider.use"; resource = "studio"; effect = "allow"; }
+      ];
+      providers.studio = {
+        name = "Studio";
+        package = "@opencode/ai/providers/openai-compatible";
+        settings.baseURL = modelUrl;
+        models = lib.mapAttrs
+          (_: m: {
+            modelID = m.name;
+            capabilities = {
+              tools = true;
+              input = [ "text" ] ++ lib.optional m.supports_images "image";
+              output = [ "text" ];
+            };
+            limit = {
+              context = m.max_context_length;
+              output = lib.min 32768 (m.max_context_length / 4);
+            };
+          })
+          cfg.models;
+      };
+    };
+    "AGENTS.md" = ./opencode-agents.md;
+  };
+
   agentRun = pkgs.writeShellApplication {
     name = "agent-run";
     runtimeInputs = [ pkgs.coreutils ];
@@ -138,17 +188,23 @@ let
       PROFILE = ./profile.sb;
       PROBES = ./probes.sh;
       CONFIG = vibeConfig;
-      BOX_PATH = "${lib.makeBinPath [ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ]}:/usr/bin:/bin";
+      BOX_PATH = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ] ++ lib.optional cfg.opencode.enable pkgs.opencode)}:/usr/bin:/bin";
       BROWSERS = lib.optionalString (cfg.playwrightBrowsers != null) cfg.playwrightBrowsers;
       PROXY_PORT = toString ports.proxy;
       MODEL_URL = modelUrl;
       DEFAULT_MODEL = cfg.defaultModel;
       NIX = nix;
+      OPENCODE_CONFIG = lib.optionalString cfg.opencode.enable opencodeConfig;
+      OPENCODE_PORT = toString ports.opencode;
+      PASSWORD_FILE = passwordFile;
+      LOADED_FILE = loadedFile;
     };
     text = builtins.readFile ./run.sh;
   };
 in
 {
+  imports = [ ../pf-allowlist ];
+
   options.my.agentAccount = {
     enable = lib.mkEnableOption "an account without administrator rights whose outgoing network is limited to a proxy and a model server";
 
@@ -182,6 +238,8 @@ in
       default = "qwen";
       description = "Alias that `agent-run vibe` uses without `--model`.";
     };
+
+    opencode.enable = lib.mkEnableOption "an OpenCode server in the sandbox, reachable from the addresses in ${hostDir}/opencode-clients";
 
     playwrightBrowsers = lib.mkOption {
       type = lib.types.nullOr lib.types.pathInStore;
@@ -234,9 +292,34 @@ in
     launchd.daemons.agent-proxy = proxyDaemon "proxy" ([ "-port" (toString ports.proxy) ] ++ cfg.allowedHosts);
     launchd.daemons.agent-model = proxyDaemon "model" ([ "-port" (toString ports.model) "-target" modelServerFile ] ++ cfg.modelPaths);
 
+    launchd.daemons.agent-opencode = lib.mkIf cfg.opencode.enable {
+      command = "${agentRun}/bin/agent-run serve";
+      serviceConfig = {
+        UserName = name;
+        GroupName = name;
+        RunAtLoad = true;
+        KeepAlive = true;
+        ThrottleInterval = 30;
+        # Only what agent-run says; the server's own output stays in the sandbox.
+        StandardErrorPath = "${opencodeLogDir}/serve.log";
+      };
+    };
+    my.pfAllowlist = lib.mkIf cfg.opencode.enable {
+      ${wayIn} = { port = ports.wayIn; clientsFile = "${hostDir}/opencode-clients"; };
+    };
+    launchd.daemons.${wayIn} = lib.mkIf cfg.opencode.enable (proxyDaemon "opencode-in" [
+      "-port"
+      (toString ports.wayIn)
+      "-server"
+      "127.0.0.1:${toString ports.opencode}"
+      "-ready"
+      config.my.pfAllowlist.${wayIn}.loadedFile
+    ]);
+
     # After the account exists and before the daemons start.
     system.activationScripts.launchd.text = lib.mkBefore ''
       /usr/bin/install -d -m 750 -o ${proxyAccount.name} -g admin ${logDir}
+      ${lib.optionalString cfg.opencode.enable "/usr/bin/install -d -m 750 -o ${name} -g admin ${opencodeLogDir}"}
     '';
 
     system.activationScripts.postActivation.text = ''

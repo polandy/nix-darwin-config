@@ -79,6 +79,7 @@
   # Host-local files, the hosts it may reach and the check: docs/user/ammi.md.
   my.agentAccount = {
     enable = true;
+    opencode.enable = true;
     playwrightBrowsers = pkgs.callPackage ../../pkgs/playwright-browsers.nix { };
   };
 

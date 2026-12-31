@@ -120,8 +120,8 @@ nix-config/
     │   ├── headless/       # Headless server defaults: power, SSH keys, Screen Sharing, GPU limit (amst, ammi)
     │   ├── ollama/         # Ollama (Homebrew) as a boot daemon (amst, ammi)
     │   ├── node-exporter/  # Host metrics for Prometheus (amst, ammi)
-    │   ├── pf-allowlist/   # Limits a port to the clients in a host-local file (ollama, comfyui, node-exporter)
-    │   ├── agent-account/  # Account for a coding agent, only ways out: a proxy and the model server; agent-run starts it in a sandbox (ammi)
+    │   ├── pf-allowlist/   # Limits a port to the clients in a host-local file (ollama, comfyui, node-exporter, agent-account)
+    │   ├── agent-account/  # Account for a coding agent, only ways out: a proxy and the model server; agent-run starts it in a sandbox, also as an OpenCode server (ammi)
     │   ├── worker-host/    # Coding workers: toolchains, PATH, limits, Docker VM (ammi, VM currently off)
     │   ├── nxnative/       # nxnative build toolchain: Xcode, Metal toolchain, Python venv (ammi)
     │   ├── devops/         # Work-related and devops tools

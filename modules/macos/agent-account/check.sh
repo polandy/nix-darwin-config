@@ -97,6 +97,14 @@ refused() { # refused <what> <probe> <argument>... : works elsewhere, not for th
   esac
 }
 
+allowlist() { # allowlist <whose> <marker of its pf job>
+  if [ -n "$(find "$2" -mmin -10 2>/dev/null)" ] && [ "$(cat "$2")" -gt 0 ]; then
+    pass "$1's allowlist loaded: $(cat "$2") client entries"
+  else
+    fail "$1's allowlist not loaded in the last 10 minutes, or empty"
+  fi
+}
+
 echo "Account"
 if [ "$(id -u "$AGENT" 2>/dev/null)" != "$AGENT_UID" ]; then
   fail "account $AGENT missing or not uid $AGENT_UID: just switch"
@@ -155,6 +163,24 @@ if [ "$probes" = 1 ]; then
 fi
 warn "not covered by pf: ICMP, names looked up by the system, what other accounts' services do for $AGENT (docs/user/ammi.md)"
 
+if [ -n "$OPENCODE" ]; then
+  echo "OpenCode server"
+  if [ "$(stat -c '%U %G %a' "$PASSWORD_FILE" 2>/dev/null)" = "root $AGENT 640" ]; then pass "password file is closed to others"; else fail "$PASSWORD_FILE is not mode 640 of root and $AGENT"; fi
+  for at in "$OPENCODE" "$WAY_IN"; do
+    # The page itself needs no password: it shows that the server runs.
+    page=$(http "$me" --noproxy '*' -w '%{http_code}' "http://$at/" || true)
+    api=$(http "$me" --noproxy '*' -w '%{http_code}' "http://$at/api/session" || true)
+    if [ "$page" != 200 ]; then
+      fail "OpenCode on $at: does not run: /var/log/agent-opencode, /var/log/agent-proxy"
+    elif [ "$api" = 401 ]; then
+      pass "OpenCode on $at: no password, no API"
+    else
+      fail "OpenCode on $at: the API answers '$api' without a password"
+    fi
+  done
+  allowlist "way in" "$WAY_IN_LOADED_FILE"
+fi
+
 echo "Everyone else"
 # Newer versions of sshd print AllowUsers, older ones allowusers.
 for who in "${others[@]}"; do
@@ -163,13 +189,7 @@ done
 if [ -n "$MODEL_URL" ]; then
   if curl -fsS --max-time 5 "$MODEL_URL/api/version" >/dev/null 2>&1; then pass "model server answers on loopback"; else fail "model server does not answer on $MODEL_URL"; fi
 fi
-if [ -n "$MODEL_LOADED_FILE" ]; then
-  if [ -n "$(find "$MODEL_LOADED_FILE" -mmin -10 2>/dev/null)" ] && [ "$(cat "$MODEL_LOADED_FILE")" -gt 0 ]; then
-    pass "model server's allowlist loaded: $(cat "$MODEL_LOADED_FILE") client entries"
-  else
-    fail "model server's allowlist not loaded in the last 10 minutes, or empty"
-  fi
-fi
+[ -z "$MODEL_LOADED_FILE" ] || allowlist "model server" "$MODEL_LOADED_FILE"
 echo "Only another machine can show: a new ssh login here${MODEL_URL:+, and curl http://<this Mac>:${MODEL_URL##*:}/api/version from a listed client}"
 
 exit "$failed"

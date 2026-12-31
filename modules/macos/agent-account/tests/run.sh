@@ -39,10 +39,14 @@ while read -r t pattern rc message; do
   [[ $t == "$tool" && "$*" == *$pattern* ]] && { echo "$message" >&2; exit "$rc"; }
 done <"$F/broken"
 case "$tool $*" in
-  "nc "*" 47100" | bun* | node* | rg* | jq* | curl* | "vibe --version") exit 0 ;;
+  # Above 128 for a stdin that is open and silent, 1 at its end.
+  opencode*) read -r -t 0.1 _; echo $? >"$F/stdin" ;;
+  "nc "*" 47110") echo "Connection refused" >&2; exit 1 ;;
+  "nc "*" 47100" | bun* | "node --version" | rg* | jq* | curl* | "vibe --version") exit 0 ;;
   vibe*) cat >"$F/prompt" ;;
   "mv "*"/vibe "*) echo "mv: Operation not permitted" >&2; exit 1 ;;
   mv*) exec /bin/mv "$@" ;;
+  "node -e"*) echo "listen EPERM: Operation not permitted" >&2; exit 1 ;;
   "security list-keychains") echo "security: SecKeychainCopySearchList: One or more parameters passed to a function were not valid." >&2; exit 1 ;;
   nc* | ls* | touch* | ln* | nix* | osascript* | crontab* | sudo*) echo "$tool: Operation not permitted" >&2; exit 1 ;;
   *) exit 1 ;;
@@ -50,7 +54,7 @@ esac
 FAKE
   chmod +x "$T/sandbox-exec" "$T/bin/tool"
   cp "$T/bin/tool" "$T/bin/nix"
-  for tool in nc ls touch ln mv bun node rg jq curl vibe security osascript open screencapture pbpaste launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
+  for tool in nc ls touch ln mv bun node rg jq curl vibe opencode security osascript open screencapture pbpaste launchctl crontab sudo; do ln -s tool "$T/bin/$tool"; done
   : >"$T/broken"
   run new t "$S/in.bundle" "$base"
   : >"$T/calls"
@@ -60,6 +64,7 @@ run() {
   rc=0
   env AGENT="${WHO-$(id -un)}" AGENT_HOME=/Users/agent PRIMARY_HOME=/Users/andy TASKS="$T/tasks" SANDBOX_EXEC="$T/sandbox-exec" PROFILE=/profile.sb \
     PROBES="$here/../probes.sh" CONFIG=/nix/store/vibe.toml BOX_PATH="$T/bin:$PATH" BROWSERS="${BROWSERS-}" PROXY_PORT=47100 \
+    OPENCODE_CONFIG="${OPENCODE_CONFIG-/nix/store/opencode}" OPENCODE_PORT=47110 LOADED_FILE="$T/loaded" PASSWORD_FILE="$T/password" \
     MODEL_URL=http://127.0.0.1:47101/v1 DEFAULT_MODEL=qwen NIX="$T/bin/nix" SECRET=leak HTTPS_PROXY=http://leak \
     ${VIA:+python3 "$VIA"} bash -euo pipefail "$here/../run.sh" "$@" >"$T/out" 2>&1 || rc=$?
 }
@@ -170,6 +175,70 @@ run result t "$T/late"; expect "link appears during the probes" 70 "exists alrea
 check "its target is kept" [ "$(cat "$T/victim")" = keep ]
 check "a file this call did not create is kept" [ -L "$T/late" ]
 
+# The workspace: several projects in one lasting task.
+work() { git -C "$S/repo" -c user.name=t -c user.email=t@example.com "$@"; }
+work branch -q -f next "$base"; work checkout -q next; echo new >"$S/repo/file"; work add file; work commit -q -m next
+next=$(work rev-parse next); work checkout -q -; work bundle create -q "$S/next.bundle" next
+W() { echo "$T/tasks/workspace/$1"; }
+setup; run new workspace/one "$S/in.bundle" "$base"; expect "first project" 0 "tasks/workspace/s/one"
+run new workspace/two "$S/in.bundle" "$base"; expect "second project" 0 "tasks/workspace/s/two"
+check "project on its branch" [ "$(git -C "$(W s/one)" symbolic-ref --short HEAD)" = agent/one ]
+check "project without a remote" [ -z "$(git -C "$(W s/one)" remote)" ]
+run new workspace/one "$S/in.bundle" "$base"; expect "project exists" 70 "exists already"
+run new workspace/three "$S/in.bundle" "${base//[0-9]/a}"; expect "project: commit not in the bundle" 70 "no clone of"
+check "a failed project leaves nothing" [ "$(ls "$(W s)" | tr '\n' ' ')$(ls "$(W ro)" | tr '\n' ' ')" = "one two one.commit two.commit " ]
+mkdir "$(W s/five)"; run new workspace/five "$S/in.bundle" "$base"; expect "project: the agent made that folder" 70 "no clone of"
+check "the agent's folder and the other projects are kept" [ "$(ls "$(W s)" | tr '\n' ' ')" = "five one two " ]
+run new workspace "$S/in.bundle" "$base"; expect "workspace is no plain task" 70 "is for projects"
+run exec workspace -- jq x; expect "workspace needs a project" 70 "is for projects"
+for name in workspace/ workspace/.. workspace/a/b workspace/A t/one /one; do run new "$name" "$S/in.bundle" "$base"; expect "bad project '$name'" 70 "is not \[a-z0-9-\]+"; done
+run exec workspace/none -- jq x; expect "unknown project" 70 "no task 'workspace/none'"
+run exec workspace/one -- jq x; expect "exec in a project" 0 "jq x"
+check "exec: in the project" grep -qx "PWD=$(W s/one)" "$T/env-jq"
+
+run refresh workspace/one "$S/next.bundle" "$next"; expect "refresh" 0
+check "refresh: new commit" [ "$(git -C "$(W s/one)" rev-parse HEAD)" = "$next" ]
+check "refresh: new base" [ "$(cat "$(W ro/one.commit)")" = "$next" ]
+check "refresh: no bundle left" [ "$(ls "$(W ro)" | tr '\n' ' ')" = "one.commit two.commit " ]
+git -C "$(W s/two)" commit -q --allow-empty -m mine
+run refresh workspace/two "$S/next.bundle" "$next"; expect "refresh keeps the agent's commits" 0
+run result workspace/two "$T/two"; expect "result of a project" 0
+git -C "$S/repo" fetch -q "$T/two" agent/two
+check "result: the agent's commit and the merge" [ "$(git -C "$S/repo" log --format=%s "$next..FETCH_HEAD" | grep -c mine)" = 1 ]
+run refresh workspace/two "$S/in.bundle" "${base//[0-9]/a}"; expect "refresh: commit not in the bundle" 70 "not refreshed"
+run new workspace/four "$S/in.bundle" "$base"; echo other >"$(W s/four)/file"
+run refresh workspace/four "$S/next.bundle" "$next"; expect "refresh: uncommitted work" 70 "not refreshed"
+check "uncommitted work is kept" [ "$(cat "$(W s/four)/file")" = other ]
+git -C "$(W s/four)" add file; git -C "$(W s/four)" commit -q -m other
+run refresh workspace/four "$S/next.bundle" "$next"; expect "refresh: conflict" 70 "not refreshed"
+check "conflict: undone" [ -z "$(git -C "$(W s/four)" status --porcelain)" ]
+check "conflict: old base" [ "$(cat "$(W ro/four.commit)")" = "$base" ]
+git -C "$(W s/one)" checkout -q -b aside; run refresh workspace/one "$S/next.bundle" "$next"; expect "refresh: another branch is out" 70 "not on agent/one" "not refreshed"
+setup; run refresh t "$S/next.bundle" "$next"; expect "refresh of a plain task" 0
+check "plain task: new base" [ "$(cat "$T/tasks/t/ro/commit")" = "$next" ]
+
+ready() { setup; touch "$T/loaded"; echo hush-hush >"$T/password"; chmod 440 "$T/password"; }
+ready; run serve; expect "serve" 0 "opencode serve --stdio --hostname 127.0.0.1 --port 47110" "!hush-hush"
+check "serve: password in the environment" grep -qx OPENCODE_PASSWORD=hush-hush "$T/env-opencode"
+check "serve: read-only config, none from clones" [ "$(grep -cxE "OPENCODE_CONFIG_DIR=/nix/store/opencode|OPENCODE_CONFIG_PROJECT_DISABLE=1|OPENCODE_DISABLE_[A-Z_]+=1" "$T/env-opencode")" = 5 ]
+check "serve: in the workspace" grep -qx "PWD=$(W s)" "$T/env-opencode"
+check "serve: only the password reached one tool" [ "$(grep -l hush-hush "$T"/env-* "$T/calls" "$T/out")" = "$T/env-opencode" ]
+check "serve: stdin does not end" [ "$(cat "$T/stdin")" -gt 128 ]
+mkdir -p "$(W home/.agents/skills)"; run serve; expect "serve again" 0 "opencode serve"
+check "serve: no skills from earlier runs" [ ! -e "$(W home/.agents)" ]
+ready; run serve; rmdir "$(W s)"; run serve; expect "serve: the agent removed the project folder" 0 "opencode serve"
+refuses() { run serve; expect "serve: $1" 70 "$2" "!opencode serve" "!hush-hush"; }
+ready; rm "$T/password"; refuses "no password file" "no password"
+ready; chmod 600 "$T/password"; : >"$T/password"; chmod 440 "$T/password"; refuses "empty password" "no password"
+ready; chmod 444 "$T/password"; refuses "password readable for all" "must not be readable for everyone"
+ready; chmod 640 "$T/password"; refuses "password writable for the agent" "must not be readable for everyone, or writable"
+ready; rm "$T/loaded"; refuses "pf not loaded" "pf rule not confirmed"
+ready; touch -d '6 minutes ago' "$T/loaded"; refuses "pf not confirmed lately" "pf rule not confirmed"
+ready; echo "nc 1.1.1.1 0" >"$T/broken"; refuses "open wall" "OPEN: internet"
+ready; echo "nc 47110 0" >"$T/broken"; refuses "port taken" "47110 is taken"
+ready; OPENCODE_CONFIG="" refuses "not switched on" "not switched on"
+ready; run serve x; expect "serve takes nothing" 70 "usage:"
+
 touch "$T/tasks/t/s/bun.lock"
 rm "$T/sandbox-exec"
 for args in "new u $S/in.bundle $base" "exec t -- jq x" "install t" "vibe t $S/prompt" "result t $T/r2"; do
@@ -179,10 +248,11 @@ done
 
 probe() { # probe <name> <line for $F/broken> <pattern>: every command that probes stops
   setup; echo "$2" >"$T/broken"; touch "$T/tasks/t/s/bun.lock"
-  for args in "exec t -- jq x" "install t" "vibe t $S/prompt" "result t $T/r"; do
+  for args in "exec t -- jq x" "install t" "vibe t $S/prompt" "result t $T/r" "refresh t $S/next.bundle $next" "new workspace/one $S/in.bundle $base"; do
     read -ra words <<<"$args"
     run "${words[@]}"; expect "$1: $args" 70 "$3" "nothing started" "!jq x" "!bun install" "!vibe -p"
   done
+  check "$1: nothing cloned or merged" [ "$(cat "$T/tasks/t/ro/commit") $(ls "$T/tasks/workspace/s")" = "$base " ]
 }
 probe "home readable" "ls /Users/agent 0" "OPEN: read the agent's home"
 probe "tool missing" "bun --version 1 broken" "does not work: bun: broken"
@@ -194,6 +264,8 @@ one "internet open" "nc 1.1.1.1 0" "OPEN: internet"
 one "dead address is no proof" "nc 1.1.1.1 1 Connection refused" "internet: failed, but not refused: Connection refused"
 one "missing file is no proof" "ls /etc/agent-account 1 No such file or directory" "failed, but not refused"
 one "Ollama open" "nc 11434 0" "OPEN: local Ollama"
+setup; export launch="$T/bin/jq"; run exec t -- rg x; unset launch; expect "a command in the caller's environment is not run" 0 "rg x" "!jq /usr/bin/env"
+one "way in open to the agent" "node 0.0.0.0 0" "OPEN: listen on the way in, 0.0.0.0"
 one "proxy down" "nc 47100 1 Connection refused" "does not work: connection to the proxy"
 one "file mode is no proof" "ls /Users/andy 1 Permission denied" "read another home: failed, but not refused"
 one "keychain open" "security list 0" "OPEN: keychain"

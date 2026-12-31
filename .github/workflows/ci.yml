@@ -169,13 +169,22 @@ jobs:
       - name: Build the agent account's jobs, check and agent-run
         if: matrix.name == 'ammi'
         run: |
-          nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-egress.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-proxy.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-model.plist".source'
+          nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-egress.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-proxy.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-model.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-opencode-in-pf.plist".source'
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-account-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
           nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
       - name: Run agent-run in macOS' sandbox
         if: matrix.name == 'ammi'
         run: |
           bash modules/macos/agent-account/tests/macos.sh "$(nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)')/bin/agent-run"
+      - name: Run the OpenCode server under launchd
+        if: matrix.name == 'ammi'
+        timeout-minutes: 10
+        run: |
+          plist() { nix build --no-link --print-out-paths ".#darwinConfigurations.ammi.config.environment.launchDaemons.\"org.nixos.$1.plist\".source"; }
+          run=$(nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)')/bin/agent-run
+          server=$(plist agent-opencode)
+          way_in=$(plist agent-opencode-in)
+          bash modules/macos/agent-account/tests/opencode.sh "$run" "$server" "$way_in"
       - name: Test the agent account's browsers
         if: matrix.name == 'ammi'
         # Evaluation never fetches them; building checks the hashes.
