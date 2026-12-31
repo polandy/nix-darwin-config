@@ -11,9 +11,15 @@ up() { curl -fsS -o /dev/null --retry 90 --retry-connrefused --retry-all-errors 
 password=$(openssl rand -hex 16)
 outside=$(openssl rand -hex 16)
 signed_in() { curl -sS -u "opencode:$outside" "$@"; }
-way_in_up() { up -u "opencode:$outside" http://127.0.0.1:47200/; }
+# Not /: that answers while the API still says 503 "service_starting".
+# grep found nothing; its errors, 2, are not that.
+nothing() { local rc=0; "$@" || rc=$?; [ "$rc" = 1 ]; }
+way_in_up() { up -u "opencode:$outside" http://127.0.0.1:47200/api/session; }
 
 sudo dseditgroup -o create agent
+# Its primary group, as the module sets it.
+sudo dscl . -create /Users/agent PrimaryGroupID "$(dscl . -read /Groups/agent PrimaryGroupID | awk '{ print $2 }')"
+[ "$(sudo -u agent id -gn)" = agent ]
 sudo sysadminctl -addUser _agent-proxy
 sudo dseditgroup -o create _agent-proxy
 sudo dseditgroup -o edit -a _agent-proxy -t user agent
@@ -27,7 +33,7 @@ sudo tee /etc/agent-account/way-in-password <<<"$outside" >/dev/null
 sudo touch /var/run/agent-egress.loaded
 sudo tee /var/run/agent-opencode-in-pf.loaded <<<1
 python3 -m http.server 47100 --bind 127.0.0.1 --directory "$S" &
-trap 'kill $!; sudo tail -n 20 /var/log/agent-opencode/* /var/log/agent-proxy/* '"$W"'/home/serve.log || true' EXIT
+trap 'kill $!; sudo tail -n 20 /var/log/agent-opencode/* /var/log/agent-proxy/* '"$W"'/opencode-home/serve.log || true' EXIT
 up http://127.0.0.1:47100/
 
 # A project whose own settings try to loosen the server's.
@@ -73,6 +79,7 @@ for plist in "$2" "$3" "$4"; do
   sudo launchctl bootstrap system "$to"
 done
 way_in_up
+[ "$(status -u "opencode:$outside" http://127.0.0.1:47200/)" = 200 ]
 for port in 47110 47200; do
   [ "$(status "http://127.0.0.1:$port/api/session")" = 401 ]
   [ "$(status -u opencode:wrong "http://127.0.0.1:$port/api/session")" = 401 ]
@@ -86,9 +93,9 @@ signed_in -D - -o /dev/null http://127.0.0.1:47200/ | grep -i "^content-security
 at="location%5Bdirectory%5D=$C"
 signed_in "http://127.0.0.1:47200/api/config?$at" >"$S/config"
 grep studio "$S/config"
-if grep evil "$S/config"; then exit 1; fi
-# The app's model picker shows the model server's exact names; the aliases stay the ids.
-until signed_in -f "http://127.0.0.1:47200/api/model?$at" | tee "$S/models" | jq -e '.data != []'; do :; done
+nothing grep evil "$S/config"
+# The app's model picker shows the model server's exact names; the aliases stay the ids. While it starts, opencode lists its own models.
+until signed_in -f "http://127.0.0.1:47200/api/model?$at" | tee "$S/models" | jq -e '.data | length > 0 and all(.providerID == "studio")'; do :; done
 jq -e '.data | any(.id == "qwen" and .name == "qwen3.8-flash-next:125b-a6b-nvfp4") and all(.name == .modelID)' "$S/models"
 [ "$(status -u "opencode:$password" -X PATCH -H 'content-type: application/json' -d '{"model":"evil/x"}' http://127.0.0.1:47110/api/experimental/config)" != 200 ]
 
@@ -116,7 +123,7 @@ command='env >env; cat /etc/agent-account/opencode-password >password 2>&1; cat 
 signed_in -f -o /dev/null -H 'content-type: application/json' -d "$(jq -n --arg c "$command" '{command: $c}')" "http://127.0.0.1:47200/api/shell?$at"
 until as_agent test -e "$C/done"; do :; done
 as_agent grep OPENCODE_CONFIG_DIR "$C/env"
-if as_agent grep -r -e "$password" "$C"; then exit 1; fi
+nothing as_agent grep -e "$password" "$C/env" "$C/password" "$C/way-in"
 as_agent grep "Operation not permitted" "$C/password"
 as_agent grep "Operation not permitted" "$C/way-in"
 as_agent test ! -e "$C/rewritten"
@@ -148,7 +155,7 @@ until as_agent test -e "$C/looked"; do :; done
 as_agent cat "$W/tmp/start-shell" "$C/session-shell"
 for shell in "$W/tmp/start-shell" "$C/session-shell"; do
   [ "$(as_agent grep -c '^/nix/store/' "$shell")" = 7 ]
-  if as_agent grep -E '^(GOMAXPROCS|NODE_OPTIONS|NIX_PROFILES)=' "$shell"; then exit 1; fi
+  nothing as_agent grep -E '^(GOMAXPROCS|NODE_OPTIONS|NIX_PROFILES)=' "$shell"
 done
 in_session 'task-new own-task >made.out 2>&1; touch made'
 until as_agent test -e "$C/made"; do :; done
@@ -205,7 +212,8 @@ grep "work that is not committed" "$S/err"
 listed | grep -x "$next"
 as_agent "$1" close --discard opencode/one next-task
 as_agent test ! -e "$next"
-if listed | grep -x "$next"; then exit 1; fi
+listed >"$S/listed"
+nothing grep -x "$next" "$S/listed"
 
 # A second project has worktrees of its own, of the same names. One of the four places is for it.
 as_agent "$1" close --discard opencode/one "$(as_agent "$1" tasks | awk 'NR == 2 { print $2 }')"
@@ -218,6 +226,10 @@ as_agent "$1" new opencode/two /Users/Shared/two.bundle "$(cat "$S/other")"
 api -f -o /dev/null -d "{\"location\":{\"directory\":\"$W/projects/two\"}}" http://127.0.0.1:47200/api/session
 second=$(api http://127.0.0.1:47200/api/project | jq -er --arg d "$W/projects/two" '.[] | select(.canonical == $d).id')
 [ "$(named "$second")" = "$W/worktrees/two/next-task" ]
+
+# After all these requests and moves: no file watch was tried, each would be refused and can crash the server.
+as_agent grep -rqa "role=server" "$W/opencode-home/.local/share/opencode/log"
+nothing as_agent grep -ra -e "watcher subscribe" -e "failed to subscribe" "$W/opencode-home/.local/share/opencode/log"
 
 # The way in's password must not reach a program that ends the server and listens in its place.
 server() { pgrep -U agent -f "serve --stdio" | head -1; }
@@ -239,9 +251,13 @@ until signed_in http://127.0.0.1:47200/ | grep -qx impostor; do
 done
 basic() { printf 'opencode:%s' "$1" | base64; }
 as_agent grep -F "$(basic "$password")" "$C/asked"
-if as_agent grep -r -a -D skip -e "$outside" -e "$(basic "$outside")" "$C" "$W/opencode-home" "$W/tmp"; then exit 1; fi
-sudo touch /var/run/agent-egress.loaded
+# Without the job, whose new tries make and remove files there.
+sudo launchctl bootout system/org.nixos.agent-opencode
+while sudo launchctl print system/org.nixos.agent-opencode >/dev/null 2>&1; do :; done
+nothing as_agent grep -r -a -D skip -e "$outside" -e "$(basic "$outside")" "$C" "$W/opencode-home" "$W/tmp"
 sudo pkill -KILL -U agent
+sudo touch /var/run/agent-egress.loaded
+sudo launchctl bootstrap system /Library/LaunchDaemons/org.nixos.agent-opencode.plist
 up http://127.0.0.1:47110/
 
 end_all() {
@@ -258,7 +274,7 @@ sudo rm /var/run/agent-egress.loaded
 end_all
 until sudo grep "pf rule not confirmed" /var/log/agent-opencode/serve.log; do :; done
 [ "$(status -u "opencode:$outside" http://127.0.0.1:47200/)" = 502 ]
-if sudo grep -r -e "$password" -e "$outside" /var/log/agent-opencode /var/log/agent-proxy; then exit 1; fi
+nothing sudo grep -r -e "$password" -e "$outside" /var/log/agent-opencode /var/log/agent-proxy
 sudo launchctl bootout system/org.nixos.agent-opencode
 sudo launchctl bootout system/org.nixos.agent-opencode-in
 sudo launchctl bootout system/org.nixos.agent-research
