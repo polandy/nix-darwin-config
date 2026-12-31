@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/ollama/tests/memory-watch.sh — runs ollama-memory-watch (runner.sh + memory-watch.sh) against fake ps/footprint/netstat/curl/sleep.
+# Usage: modules/macos/ollama/tests/memory-watch.sh — runs ollama-memory-watch (runner.sh + memory-watch.sh) against fake ps/footprint/lsof/curl/sleep.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
@@ -31,18 +31,23 @@ EOF
 b=$(($(cat "$F/mb") * 1048576))
 printf 'ollama [1]: 64-bit    Footprint: 1 B (16384 bytes per page)\n  1 B  0 B  0 B  7  TOTAL\n\nAuxiliary data:\n    phys_footprint: %s B\n    phys_footprint_peak: 99999999999 B\n' "$b"
 EOF
-  cat >"$T/bin/netstat" <<'EOF'
+  cat >"$T/bin/lsof" <<'EOF'
 #!/usr/bin/env bash
-echo "Active Internet connections (including servers)"
-echo "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)"
-[ -e "$F/netstat_empty" ] && exit
-echo "tcp46      0      0  *.11434                *.*                    LISTEN"
-echo "tcp4       0      0  127.0.0.1.50200        *.*                    LISTEN"
-echo "tcp4       0      0  192.0.2.1.22           192.0.2.9.60000        ESTABLISHED"
+[ "$*" = "-nP -iTCP:11434 -iTCP:50200 -FnT" ] || { echo "lsof: unexpected arguments: $*" >&2; exit 1; }
+[ -e "$F/lsof_empty" ] && exit 1
+socket() { printf 'f%s\nn%s\nTST=%s\nTQR=0\nTQS=0\n' "$@"; }
 # conn_late: a request that arrives during the CPU sample.
 [ -e "$F/conn_late" ] && [ -e "$F/sleeps" ] && touch "$F/client" "$F/work"
-[ -e "$F/client" ] && echo "tcp4       0      0  192.0.2.1.11434        192.0.2.9.60001        ESTABLISHED"
-[ -e "$F/work" ] && echo "tcp4       0      0  127.0.0.1.50200        127.0.0.1.60002        ESTABLISHED"
+echo p100
+[ -e "$F/server_unseen" ] || socket 4 "*:11434" LISTEN
+[ -e "$F/client" ] && socket 9 "192.0.2.1:11434->192.0.2.9:60001" ESTABLISHED
+[ -e "$F/client_closing" ] && socket 9 "192.0.2.1:11434->192.0.2.9:60001" CLOSE_WAIT
+[ -e "$F/client6" ] && socket 9 "[::1]:11434->[::1]:60001" ESTABLISHED
+[ -e "$F/work" ] && socket 10 "127.0.0.1:60002->127.0.0.1:50200" ESTABLISHED
+echo p200
+[ -e "$F/runner_unseen" ] || socket 7 "127.0.0.1:50200" LISTEN
+[ -e "$F/work" ] && socket 9 "127.0.0.1:50200->127.0.0.1:60002" ESTABLISHED
+[ -e "$F/lsof_rc" ] && exit "$(cat "$F/lsof_rc")"
 exit 0
 EOF
   cat >"$T/bin/curl" <<'EOF'
@@ -88,7 +93,7 @@ EOF
 run() {
   env -i PATH="$T/bin:$PATH" F="$T" \
     MODEL=m:mlx LIMIT_MB=24576 STATE_DIR="$T/state" OLLAMA_URL=http://127.0.0.1:11434 SERVER_PORT=11434 \
-    PS="$T/bin/ps" FOOTPRINT="$T/bin/footprint" NETSTAT="$T/bin/netstat" SLEEP="$T/bin/sleep" \
+    PS="$T/bin/ps" FOOTPRINT="$T/bin/footprint" LSOF="$T/bin/lsof" SLEEP="$T/bin/sleep" \
     IDLE_SAMPLE_SECONDS=5 IDLE_CPU_HUNDREDTHS=5 UNLOAD_TIMEOUT_SECONDS=10 LOAD_TIMEOUT_SECONDS=300 \
     bash -euo pipefail "$T/script" >"$T/out" 2>"$T/err"
   echo $? >"$T/rc"
@@ -143,12 +148,36 @@ setup; echo 200 >"$T/cpu_step"; run
 check "above and busy: CPU time moves" 0 "" "" "" 1
 end
 
+setup; touch "$T/client6" "$T/work"; run
+check "above and busy: open request over IPv6" 0 "" "" "" 0
+end
+
+setup; touch "$T/client_closing" "$T/work"; run
+check "client connection not established: reloaded" 0 "reloaded" "" "unload load"
+end
+
 setup; touch "$T/conn_late"; run
 check "above and busy: request arrives during the sample" 0 "" "" "" 1
 end
 
-setup; touch "$T/netstat_empty"; run
-check "unreadable connections" 1 "" "cannot read the connections" ""
+setup; touch "$T/lsof_empty"; run
+check "lsof finds nothing" 1 "" "cannot read the connections" "" 0
+end
+
+setup; rm "$T/bin/lsof"; run
+check "lsof is missing" 1 "" "cannot read the connections" "" 0
+end
+
+setup; touch "$T/server_unseen"; run
+check "the server's port is not seen" 1 "" "cannot read the connections" "" 0
+end
+
+setup; touch "$T/runner_unseen"; run
+check "the runner's port is not seen" 1 "" "cannot read the connections" "" 0
+end
+
+setup; echo 134 >"$T/lsof_rc"; run
+check "lsof crashes after its output" 1 "" "cannot read the connections" "" 0
 end
 
 setup; echo "    phys_footprint: 30 GB" >"$T/footprint_text"; run
