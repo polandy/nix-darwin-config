@@ -172,6 +172,10 @@ jobs:
           nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-egress.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-proxy.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-model.plist".source'
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-account-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
           nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+      - name: Run agent-run in macOS' sandbox
+        if: matrix.name == 'ammi'
+        run: |
+          bash modules/macos/agent-account/tests/macos.sh "$(nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)')/bin/agent-run"
       - name: Test the agent account's browsers
         if: matrix.name == 'ammi'
         # Evaluation never fetches them; building checks the hashes.
