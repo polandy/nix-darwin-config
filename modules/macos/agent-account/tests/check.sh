@@ -28,6 +28,7 @@ while read -r w t pattern rc; do
   [[ $w == "$who" && $t == "$tool" && "$*" == *$pattern* ]] && exit "$rc"
 done <"$F/broken"
 case "$who $tool $*" in
+  "andy curl "*"https://1.1.1.1/dns-query?name=home.example&type=AAAA") cat "$F/public6" 2>/dev/null || cat "$F/public" ;;
   "andy curl "*"https://1.1.1.1/dns-query?name=home.example&type="*) cat "$F/public" ;;
   "andy dig +short "*" inside.example A") cat "$F/inside" ;;
   *" -K - "*) cat >"$F/stdin" ;;
@@ -228,6 +229,7 @@ warns "inside name does not resolve" inside "" "inside.example does not resolve 
 warns "listed name without an address" public '{"Status":0,"Question":[{"name":"home.example","type":1}],"Answer":[{"name":"home.example","type":5,"data":"cafe.example."}]}' "home.example has no public address"
 warns "resolver silent" public "" "home.example: no answer from 1.1.1.1"
 warns "resolver fails" public '{"Status":2,"Question":[{"name":"home.example","type":1}]}' "home.example: no answer from 1.1.1.1"
+setup; echo '{"Status":0}' >"$T/public"; echo '{"Status":2}' >"$T/public6"; run "${targets[@]}"; expect "resolver fails for IPv6 only" 0 "warn.*home.example: no answer from 1.1.1.1"
 warns "listed name unknown" public '{"Status":3,"Question":[{"name":"home.example","type":1}]}' "home.example has no public address"
 warns "nothing behind the way in" server $'-K 502\n/api/session 401\nhttp://127.0.0.1:47110/ 200\nhttp://127.0.0.1:47200/ 401' "nothing answers behind the way in"
 warns "way in does not take its password" server $'/api/session 401\nhttp://127.0.0.1:47110/ 200\nhttp://127.0.0.1:47200/ 401' "the way in answers '401' to its own password"
