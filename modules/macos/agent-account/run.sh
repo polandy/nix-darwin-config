@@ -55,7 +55,7 @@ new)
   [ $# = 3 ] || usage
   task "$1"
   [[ $2 = /* ]] || die "the bundle needs an absolute path"
-  [ -f "$2" ] || die "no bundle $2"
+  [ -f "$2" ] && [ -r "$2" ] || die "no readable bundle $2"
   [[ $3 =~ ^[0-9a-f]{40}$ ]] || die "'$3' is not a full commit hash"
   mkdir -p "$TASKS"
   mkdir "$T" 2>/dev/null || die "task '$1' exists already, or $TASKS is not writable"
@@ -107,12 +107,14 @@ vibe)
   for n in "$turns" "$tokens" "$seconds"; do [[ $n =~ ^[1-9][0-9]*$ ]] || die "limit '$n' is not a positive number"; done
   existing "$1"
   [[ $2 = /* ]] || die "the prompt file needs an absolute path"
-  [ -s "$2" ] || die "no prompt in $2"
+  [ -s "$2" ] && [ -r "$2" ] || die "no readable prompt in $2"
   probe
   sandbox -- curl -q -fsS -o /dev/null --noproxy '*' --max-time 15 "$MODEL_URL/models" || die "the model forward does not answer"
   # Emptied: settings, trust, hooks and agents that an earlier run left there would count too. The profile keeps "vibe" from being a link.
   rm -rf "$T/vibe"
   mkdir "$T/vibe"
+  # Vibe's skills; inside, because the agent can make its home a link.
+  sandbox -- rm -rf "$T/home/.agents" || die "$T/home/.agents cannot be removed"
   ln -s "$CONFIG" "$T/vibe/config.toml"
   out=$T/out/$(date +%Y%m%d-%H%M%S)
   echo "agent-run: output in $out" >&2

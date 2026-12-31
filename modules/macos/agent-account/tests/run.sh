@@ -84,7 +84,8 @@ for name in Bad ../x a/b a.b ""; do run new "$name" "$S/in.bundle" "$base"; expe
 run new u "$S/in.bundle" "${base//[0-9]/a}"; expect "commit not in the bundle" 70 "no clone of"
 check "a failed task leaves nothing" [ ! -e "$T/tasks/u" ]
 run new u "$S/in.bundle" --all; expect "not a commit" 70 "not a full commit hash"
-run new u "$S/none" "$base"; expect "no bundle" 70 "no bundle"
+run new u "$S/none" "$base"; expect "no bundle" 70 "no readable bundle"
+cp "$S/in.bundle" "$T/closed"; chmod 0 "$T/closed"; run new u "$T/closed" "$base"; expect "unreadable bundle" 70 "no readable bundle"
 run exec nope -- jq x; expect "unknown task" 70 "no task 'nope'"
 run exec t jq x; expect "exec without --" 70 "usage:"
 WHO=someone run exec t -- jq x; expect "other account" 70 "run it as someone" "!jq x"
@@ -99,15 +100,16 @@ setup; run install t; expect "no lock file" 70 "no bun lock file" "!bun install"
 touch "$T/tasks/t/s/bun.lock"; run install t; expect "install" 0 "bun install --frozen-lockfile --ignore-scripts"
 check "install through the proxy" grep -qx HTTPS_PROXY=http://127.0.0.1:47100 "$T/env-bun"
 
-setup; touch "$T/tasks/t/vibe/"{.env,trusted_folders.toml,hooks.toml}; run vibe t "$S/prompt"
+setup; touch "$T/tasks/t/vibe/"{.env,trusted_folders.toml,hooks.toml}; mkdir -p "$T/tasks/t/home/.agents/skills"; run vibe t "$S/prompt"
 expect "vibe" 0 "curl .*http://127.0.0.1:47101/v1/models" "vibe -p --approval-policy auto-approve --model qwen --max-turns 150 --max-tokens 10000000 --time-limit 3600 --output-dir $T/tasks/t/out/"
 check "vibe: prompt" cmp -s "$S/prompt" "$T/prompt"
 check "vibe: no proxy" [ "$(grep -c HTTPS_PROXY "$T/env-vibe")" = 0 ]
 check "vibe: config" [ "$(readlink "$T/tasks/t/vibe/config.toml")" = /nix/store/vibe.toml ]
 check "vibe: nothing left from earlier runs" [ "$(ls -A "$T/tasks/t/vibe")" = config.toml ]
+check "vibe: no skills from earlier runs" [ ! -e "$T/tasks/t/home/.agents" ]
 run vibe --model nano --max-turns 2 --max-tokens 3 --time-limit 4 t "$S/prompt"; expect "vibe options" 0 "--model nano --max-turns 2 --max-tokens 3 --time-limit 4"
 run vibe --max-turns 0 t "$S/prompt"; expect "bad limit" 70 "not a positive number"
-run vibe t "$S/none"; expect "no prompt" 70 "no prompt in"
+run vibe t "$S/none"; expect "no prompt" 70 "no readable prompt in"
 echo "vibe -p 3 limit" >"$T/broken"; run vibe t "$S/prompt"; expect "dirty exit of Vibe" 3 "limit"
 setup; echo "curl 47101 22" >"$T/broken"; run vibe t "$S/prompt"; expect "forward down" 70 "model forward does not answer" "!vibe -p"
 

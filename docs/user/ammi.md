@@ -349,7 +349,7 @@ Whatever the agent sends to a listed host leaves this Mac, so add only what it n
 Before all but `new` it tries the walls from inside the sandbox and starts nothing if one is open, if a refusal is not clearly one, or if a tool or the proxy does not work. `vibe` also needs an answer from the forward. Exit code 70 is `agent-run`'s own refusal, every other one comes from the command; Vibe's: 0 finished, 1 usage or config, 2 model or runtime failed, 3 stopped at a limit.
 
 - **Never run git in the clone outside the sandbox**, not even `git status`: its config can name programs. Fetch from the bundle instead: `git fetch <file> agent/<task>`, and review it like any foreign code.
-- Vibe's own directory is emptied before each run, so no setting, hook or trust carries over. Vibe does not trust the clone, so it ignores the repo's `AGENTS.md` and `.vibe`; the prompt has to say to read `AGENTS.md` and to commit.
+- Vibe's own directory and `~/.agents` are emptied before each run, so no setting, hook, trust or skill carries over. Background processes of an earlier command are not ended and could write there again; `sudo pkill -U agent` ends everything of the account. Vibe does not trust the clone, so it ignores the repo's `AGENTS.md` and `.vibe`; the prompt has to say to read `AGENTS.md` and to commit.
 - Models are in `my.agentAccount.models`, the default in `defaultModel`. Browser tests need `my.agentAccount.playwrightBrowsers`, a store path with the browsers of exactly the Playwright version in the lock file. Without it there is no browser. The option does not keep the path from garbage collection: `nix-store --realise <path> --add-root <link>`.
 - A task directory stays until `rm -rf ~/tasks/<task>`.
 
