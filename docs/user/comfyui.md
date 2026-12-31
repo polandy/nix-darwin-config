@@ -11,7 +11,7 @@ The first switch creates the account `_comfyui` (uid and gid 553, which must be 
 After `just switch`, in a terminal on the Mac:
 
 ```bash
-comfyui-models   # about 21 GB; asks for your password, because it runs as ComfyUI's account
+comfyui-models   # about 29 GB; asks for your password, because it runs as ComfyUI's account
 comfyui-check
 ```
 
@@ -20,6 +20,15 @@ ComfyUI already runs before the models are there and finds them without a restar
 `comfyui-check` tests the allowlist, the API, that the GPU is used, and the hash of every model. Reading all models takes a while.
 
 From an allowed client, `curl -s http://<amst-ip>:8188/system_stats` must answer; from any other host the port must refuse the connection.
+
+## Which model for what
+
+| Task | Model | `UNETLoader` | `CLIPLoader`, type | `VAELoader` |
+|------|-------|--------------|--------------------|-------------|
+| A new picture from a text | Z-Image-Turbo | `z_image_turbo_bf16.safetensors` | `qwen_3_4b.safetensors`, `lumina2` | `ae.safetensors` |
+| The same character in new scenes, or a change to a picture | FLUX.2 klein 4B | `flux-2-klein-4b.safetensors` | `qwen_3_4b.safetensors`, `flux2` | `flux2-vae.safetensors` |
+
+klein takes up to four reference pictures, each through `VAEEncode` and a `ReferenceLatent` node, chained one after the other. Describe the new scene in the prompt. It is distilled: 4 steps with `Flux2Scheduler`, CFG 1, and `EmptyFlux2LatentImage` as the empty picture. ComfyUI's blueprint "Image Edit (Flux.2 Klein 4B)" is made for the base model: put in the file from the table, 4 steps and CFG 1.
 
 ## Where things are
 
@@ -55,8 +64,6 @@ Then `just switch` and `comfyui-models`. Check first that the model fits into th
 
 `comfyui-models` deletes no finished file, so a model removed from the list stays on disk until you delete it: `sudo rm /var/lib/comfyui/models/<folder>/<file>`. If it reports that a file exists with another hash, move that file away and run it again.
 
-In a workflow with the models set up here, the `CLIPLoader` node needs the type `lumina2` for `qwen_3_4b.safetensors`.
-
 Custom nodes, ComfyUI-Manager and the paid partner nodes are switched off.
 
 ## Operation
@@ -68,4 +75,4 @@ Custom nodes, ComfyUI-Manager and the paid partner nodes are switched off.
 | Give the memory back | `curl -X POST http://127.0.0.1:8188/free -H 'Content-Type: application/json' -d '{"unload_models": true, "free_memory": true}'` |
 | Port does not answer | `sudo tail /var/lib/comfyui/comfyui.log`, `cat /var/log/comfyui-pf.log` |
 
-ComfyUI keeps the models in memory after an image, up to about 24 GB, until the call above or a restart. The next image loads them again: about 30 seconds instead of 7 at 1024x1024.
+ComfyUI keeps the models in memory after an image, up to about 24 GB with Z-Image-Turbo, until the call above or a restart. The next image loads them again: about 30 seconds instead of 7 at 1024x1024.
