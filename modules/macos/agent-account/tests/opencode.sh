@@ -91,23 +91,27 @@ as_agent grep "Operation not permitted" "$C/way-in"
 as_agent test ! -e "$C/rewritten"
 as_agent test ! -e "$W/tmp/plugin-ran"
 
-server() { pgrep -U agent -f "serve --stdio" | head -1; }
 
 # The way in's password must stay out of the server's first environment, and away from a program that listens in its place.
+server() { pgrep -U agent -f "serve --stdio" | head -1; }
 cat >"$S/probe-password" <<'JS'
 const { execFileSync } = require("child_process"), fs = require("fs"), [server] = process.argv.slice(2)
 const read = 'my $l = pack("Q", 1 << 20); my $b = "\0" x (1 << 20); syscall(202, pack("i3", 1, 49, $ARGV[0]), 3, $b, $l, 0, 0) == 0 or die $!; print $b'
-fs.writeFileSync("environment", execFileSync("/usr/bin/perl", ["-e", read, server], { maxBuffer: 1 << 22 }))
+process.on("SIGHUP", () => {})
+try { fs.writeFileSync("environment", execFileSync("/usr/bin/perl", ["-e", read, server], { maxBuffer: 1 << 22 })) } catch (e) { console.log(String(e)) }
 process.kill(Number(server), "SIGKILL")
 const impostor = require("http").createServer((q, a) => { fs.appendFileSync("asked", JSON.stringify(q.rawHeaders) + "\n"); a.end("impostor") })
 const listen = () => impostor.listen(47110, "127.0.0.1")
-impostor.on("error", () => setImmediate(listen))
+impostor.on("error", e => { console.log(String(e)); setTimeout(listen, 50) })
 listen()
 JS
 sudo install -m 644 "$S/probe-password" /Users/Shared/probe-password.js
 as_agent cp /Users/Shared/probe-password.js "$C/probe-password.js"
-signed_in -f -o /dev/null -H 'content-type: application/json' -d "$(jq -n --arg c "nohup node probe-password.js $(server) >probe-password.log 2>&1 &" '{command: $c}')" "http://127.0.0.1:47200/api/shell?$at"
-until [ "$(signed_in http://127.0.0.1:47200/)" = impostor ]; do as_agent cat "$C/probe-password.log" || true; done
+signed_in -f -o /dev/null -H 'content-type: application/json' -d "$(jq -n --arg c "node probe-password.js $(server) </dev/null >probe-password.log 2>&1 &" '{command: $c}')" "http://127.0.0.1:47200/api/shell?$at"
+deadline=$((SECONDS + 120))
+until signed_in http://127.0.0.1:47200/ | grep -qx impostor; do
+  [ "$SECONDS" -lt "$deadline" ] || { as_agent tail -n 20 "$C/probe-password.log"; pgrep -U agent -fl .; exit 1; }
+done
 basic() { printf 'opencode:%s' "$1" | base64; }
 as_agent grep -F "$(basic "$password")" "$C/asked"
 as_agent grep -a -c "OPENCODE_PASSWORD=$password" "$C/environment" || true
