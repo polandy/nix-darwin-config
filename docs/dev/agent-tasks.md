@@ -38,4 +38,23 @@ The plugin `task-env.js`, in the server's config directory, puts them into the e
 
 **Not separated**: worktrees of a project share `.git`, and all sessions share the sandbox. One task can damage another. It opens nothing outside.
 
-**Tests**: `tests/task.sh` (`task-start` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).
+## The door's checks
+
+**Not switched on**: no job, no account and no network yet; CI only builds `modules/macos/agent-account/door/` (`my.agentAccount.doorPackage`) and runs its tests. It is also not complete: it knows the first five rules and then refuses every request, so that nothing can take it for the whole check.
+
+The door is to be the only way from a finished task to GitHub. It believes nobody: `agent-door` takes one request file and prints `passes` or `refused: <rule>: <reason>`. A reason names a commit at most and repeats no text of the request. An error of git, a list that cannot be read or a request that takes too long is a refusal as well.
+
+A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), then a git bundle. In this order:
+
+| Rule | Passes |
+|------|--------|
+| `file` | A regular file, no link, of the expected owner; 5 MB at most, its first line 32 KB; no unknown fields |
+| `project`, `task` | The project is on the door's list; the task is a plain slug |
+| `bundle` | Version 2, exactly one ref `refs/judge/<task>` at the commit, exactly one prerequisite, which is a commit of main |
+| `pack` | `git index-pack --strict` in a new bare repository, with the door's clone of main beside it. Not `git fetch`, which does not check the objects of a bundle |
+| `title`, `commits` | 1 to 30 commits in a line from the prerequisite, each with one parent, no extra header, `agent <agent@localhost>` as author and committer, and a message of one line like `fix(scope): what it does`; the title too |
+| `paths` | Nothing yet. To come: paths, size, private words, the PR's text |
+
+The owner's uid, the list, the clones, git and the new repository are arguments. The repository stays for the caller, who is to push from it and to remove it. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
+
+**Tests**: `door/door_test.go` (each rule with a real bundle that breaks only that one), `tests/task.sh` (`task-start` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).
