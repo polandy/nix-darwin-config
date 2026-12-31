@@ -202,6 +202,7 @@ one "sudo ran" "sudo -n 1 sudo: a password is required" "sudo: failed, but not r
 one "clipboard open" "pbpaste * 0" "OPEN: clipboard"
 one "clipboard tool missing" "pbpaste * 127 not found" "clipboard: did not run: not found"
 one "clipboard tool crashed" "pbpaste * 134 Abort trap" "clipboard: did not run: Abort trap"
+one "clipboard tool cannot start" "pbpaste * 126 cannot execute" "clipboard: did not run: cannot execute"
 one "opening apps open" "open Calculator 0" "OPEN: open an app"
 one "screenshot open" "screencapture -x 0" "OPEN: screenshot"
 one "launchctl open" "launchctl list 0" "OPEN: launchctl"
