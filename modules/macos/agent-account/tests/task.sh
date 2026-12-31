@@ -130,6 +130,9 @@ check "task-remove: folder and ports are gone" [ -z "$(find "$T/wt" -name '*thre
 check "task-remove: the branch stays" git -C "$repo" show-ref -q --verify refs/heads/agent/three
 in_box "$repo" task-new three; expect "task-new: name of a kept branch" 1 "'three' is taken"
 in_box "$repo" task-new five; check "task-remove: its slot is free" [ "$rc $(port five)" = "0 47130" ]
+rm "$T/wt/five/.git"; in_box "$repo" task-remove five; expect "task-remove: half removed" 128 "does not exist"
+in_box "$repo" task-remove --force five; check "task-remove --force: half removed" [ "$rc$(find "$T/wt" -name '*five')" = 0 ]
+git -C "$repo" branch -q -D agent/five; in_box "$repo" task-new five
 in_box "$repo" task-remove none; expect "task-remove: no such task" 1 "no task 'none'"
 in_box "$repo" task-remove ../s/one --force; expect "task-remove: a path" 1 "a-z, 0-9"
 in_box "$T/wt/five" task-remove five; expect "task-remove: in the worktree" 1 "main checkout"

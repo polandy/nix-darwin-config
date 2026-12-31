@@ -428,7 +428,7 @@ agent-run refresh workspace/<project> <absolute path>/p.bundle <commit>
 agent-run result workspace/<project> <absolute path of a new file>
 ```
 
-`result` holds only what is committed on `agent/<project>`; for a worktree, see below. To remove a project, first [remove its worktrees](#tasks-in-parallel), then `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
+`result` without a slug holds only what is committed on `agent/<project>`. The agent's tasks are on branches of their own: name the task, see [below](#tasks-in-parallel). To remove a project, first [remove its worktrees](#tasks-in-parallel), then `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
 
 #### Tasks in parallel
 
@@ -436,7 +436,7 @@ Each task can have a git worktree, a branch and ports of its own, up to four at 
 
 For a project that was there before this, once: `agent-run refresh workspace/<project> ...` as above, also with the commit it already has. It sets the `origin/main` that tasks start from.
 
-**Start, native app**: nothing to set. Open the project, start a session, write the task. The agent is told to make a worktree with a short name such as `fix-login` before it changes anything (`task-new`), and to move the session there. It says the folder and the branch, `agent/fix-login`; you can also give the name in the task. A question that changes nothing gets no worktree.
+**Start, native app**: nothing to set. Open the project, start a session, write the task. The agent is told to make a worktree with a short name such as `fix-login` before it changes anything (`task-new`), and to move the session there. At the end it says the name and the branch, `agent/fix-login`; you can also give the name in the task. A question that changes nothing gets no worktree.
 
 **Start, web app**, the second way: OpenCode makes the worktree before the agent begins. Set once:
 

@@ -3,6 +3,7 @@
   1. Run `task-new <short-name>` in `s/<project>`, with a name for the task such as `fix-login`. It prints the new folder, `wt/<short-name>`. If it fails, nothing is left: choose another name when the name is taken; otherwise stop and tell the user what it said.
   2. Move the session there: call `tools.opencode.session.move({ directory: "<the new folder>" })` through `execute`, and nothing else in that call. If that fails, give the new folder as `workdir` with every command.
   3. From then on every command, and every file that you read or edit, is in the new folder.
+  4. When you finish, tell the user the task's name and its branch, `agent/<short-name>`: they need it to take the work out.
 - A question that changes nothing needs no worktree. A session that is in `wt/<name>` already has one. Do not make worktrees in another way, neither with `git worktree` nor with OpenCode's own tool.
 - Commit your work on the branch that is checked out in your worktree, `agent/<name>`: only commits on it are taken out. Do not switch branches.
 - Work only in your own worktree. Others belong to other tasks, and all of them share one git repository: leave their branches, and git's settings, alone.

@@ -10,7 +10,7 @@ How several tasks of one project run side by side in the [OpenCode server](agent
 
 There are two ways to a worktree. Both end in `task-start`, so branch, ports and the limit are the same.
 
-**`task-new <name>`**, by the agent. The native app has no worktrees: its sessions start in the main checkout. The rules (`opencode-agents.md`) tell the agent to begin a task that changes files with this command, there. It makes `wt/<name>`, runs `task-start` in it and prints the folder and the branch. A name that has a worktree or a branch `agent/<name>` is refused, and so is any folder but a project's main checkout. When `task-start` fails or the command is stopped, no worktree, branch or file is left.
+**`task-new <name>`**, by the agent. The native app has no worktrees: its sessions start in the main checkout. The rules (`opencode-agents.md`) tell the agent to begin a task that changes files with this command, there. It makes `wt/<name>`, runs `task-start` in it and prints the folder and the branch. A name that has a worktree or a branch `agent/<name>` is refused, and so is any folder but a project's main checkout. When `task-start` fails or the command is stopped, it removes the worktree, branch and file again. OpenCode kills a stopped command after 3 seconds; should that cut the removal short, `task-remove --force <name>` removes the rest.
 
 Then the agent moves its session to the folder with OpenCode's own tool `opencode.session.move`: it needs no plugin and no password, takes effect at the next step, and later commands and relative paths start there. Nothing forces an agent to follow these rules; one that does not works in the main checkout.
 
@@ -40,7 +40,7 @@ The plugin `task-env.js`, in the server's config directory, puts them into the e
 
 **`agent-run result workspace/<project> <slug> <file>`** bundles `agent/<slug>` since the commit of the last `new` or `refresh`, which is read from `ro`, not from the ref that the agent could move.
 
-**Removing** a worktree, with `task-remove [--force] <name>` in the main checkout, in the web app or through `DELETE /api/worktree`, frees its slot and keeps its branch. Uncommitted or untracked files need `force`; the web app asks. It does not matter who made the worktree.
+**Removing** a worktree, with `task-remove [--force] <name>` in the main checkout, in the web app or through `DELETE /api/worktree`, frees its slot and keeps its branch. Uncommitted or untracked files need `force`; the web app asks. `task-remove` takes every worktree of the project; OpenCode only those it knows, and it learns of one that `task-new` made when an app refreshes its list.
 
 **Not separated**: worktrees of a project share `.git`, and all sessions share the sandbox. One task can damage another. It opens nothing outside.
 
