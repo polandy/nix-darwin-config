@@ -27,7 +27,7 @@ sudo tee /etc/agent-account/way-in-password <<<"$outside" >/dev/null
 sudo touch /var/run/agent-egress.loaded
 sudo tee /var/run/agent-opencode-in-pf.loaded <<<1
 python3 -m http.server 47100 --bind 127.0.0.1 --directory "$S" &
-trap 'kill $!; sudo tail -n 20 /var/log/agent-opencode/* /var/log/agent-proxy/* '"$W"'/home/serve.log || true' EXIT
+trap 'kill $!; sudo tail -n 20 /var/log/agent-opencode/* /var/log/agent-proxy/* '"$W"'/opencode-home/serve.log || true' EXIT
 up http://127.0.0.1:47100/
 
 # A project whose own settings try to loosen the server's.
@@ -87,8 +87,8 @@ at="location%5Bdirectory%5D=$C"
 signed_in "http://127.0.0.1:47200/api/config?$at" >"$S/config"
 grep studio "$S/config"
 if grep evil "$S/config"; then exit 1; fi
-# The app's model picker shows the model server's exact names; the aliases stay the ids.
-until signed_in -f "http://127.0.0.1:47200/api/model?$at" | tee "$S/models" | jq -e '.data != []'; do :; done
+# The app's model picker shows the model server's exact names; the aliases stay the ids. While it starts, opencode lists its own models.
+until signed_in -f "http://127.0.0.1:47200/api/model?$at" | tee "$S/models" | jq -e '.data | length > 0 and all(.providerID == "studio")'; do :; done
 jq -e '.data | any(.id == "qwen" and .name == "qwen3.8-flash-next:125b-a6b-nvfp4") and all(.name == .modelID)' "$S/models"
 [ "$(status -u "opencode:$password" -X PATCH -H 'content-type: application/json' -d '{"model":"evil/x"}' http://127.0.0.1:47110/api/experimental/config)" != 200 ]
 
