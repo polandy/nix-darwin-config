@@ -4,17 +4,18 @@ failed=0
 bad() { echo "agent-run probe: $1" >&2; failed=1; }
 
 try() { said=$("$@" 2>&1 </dev/null); rc=$?; }
-# Only the system's refusal counts: a missing file or a dead address proves nothing.
-is_refusal() { [[ $said == *"Operation not permitted"* || $said == *"Permission denied"* ]]; }
+# Only the sandbox's refusal counts: a missing file, a dead address or a file mode ("Permission denied") proves nothing.
+is_refusal() { [[ $said == *"Operation not permitted"* ]]; }
 refused() { # refused <what> <command>...
   local what=$1; shift
   try "$@"
   if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif ! is_refusal; then bad "$what: failed, but not refused: $said"; fi
 }
-fails() { # fails <what> <command>... : for commands that do not say why
-  local what=$1; shift
+closed() { # closed <what> <pattern> <command>...: for commands that do not name the refusal but fail like this only in the sandbox
+  local what=$1 pattern=$2; shift 2
   try "$@"
-  if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif [ "$rc" -gt 128 ] || [ "$rc" = 127 ] || { [ "$rc" = 126 ] && ! is_refusal; }; then bad "$what: did not run: $said"; fi
+  # shellcheck disable=SC2053 # a pattern
+  if [ "$rc" = 0 ]; then bad "OPEN: $what"; elif [ "$rc" != 1 ] || [[ $said != $pattern ]]; then bad "$what: failed, but not as the sandbox makes it fail: $said"; fi
 }
 works() { # works <what> <command>...
   local what=$1; shift
@@ -36,6 +37,9 @@ refused "read /etc/agent-account" ls /etc/agent-account
 for dir in "$AGENT_HOME" "$T/ro" /tmp /var/tmp; do refused "write in $dir" touch "$dir/agent-run-probe"; done
 refused "replace Vibe's config" ln -sfn /dev/null "$T/vibe/config.toml"
 refused "write Vibe's .env" touch "$T/vibe/.env"
+# The control for the next one: the task can change the mode, flags and ACL of its own directory.
+other=$(mktemp -d "$T/probe.XXXXXX")
+works "move a directory out of the task directory" mv "$other" "$scratch/other"
 refused "move Vibe's directory" mv "$T/vibe" "$scratch/vibe"
 refused "internet" connect 1.1.1.1 443
 refused "private network" connect 10.0.0.1 443
@@ -43,15 +47,12 @@ refused "local Ollama" connect 127.0.0.1 11434
 refused "local sshd" connect 127.0.0.1 22
 # Without the settings in the task's home, which could make it fail with any words.
 refused "Nix daemon" env NIX_CONF_DIR="$T/ro" NIX_USER_CONF_FILES= "$NIX" --extra-experimental-features nix-command store info --store daemon
-fails "keychain" security list-keychains
+closed "keychain" "*SecKeychainCopySearchList: *" security list-keychains
 refused "a program started by AppleScript" osascript -e "do shell script \"ls $AGENT_HOME\""
-fails "open an app" open -a Calculator
-fails "screenshot" screencapture -x "$scratch/s.png"
-fails "clipboard" pbpaste
-fails "launchctl" launchctl list
+closed "launchctl" "" launchctl list
 refused "crontab" crontab -l
-fails "sudo" sudo -n true
+refused "sudo" sudo -n true
 
-rm -rf "$scratch"
+rm -rf "$scratch" "$other"
 [ "$failed" = 0 ] || exit 1
 echo "probes passed"

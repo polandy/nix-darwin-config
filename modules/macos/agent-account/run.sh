@@ -1,4 +1,4 @@
-# `agent-run`: starts a coding agent in the sandbox, as the agent's account (docs/user/ammi.md). Its own refusals exit 70; Vibe uses 1 to 4.
+# `agent-run`: starts a coding agent in the sandbox, as the agent's account (docs/user/ammi.md). Its own refusals exit 70; Vibe uses 0 to 3.
 umask 077
 LC_ALL=C
 
@@ -20,9 +20,10 @@ sandbox() {
   while [ "$1" != -- ]; do vars+=("$1"); shift; done
   shift
   [ -z "$BROWSERS" ] || vars+=("PLAYWRIGHT_BROWSERS_PATH=$BROWSERS")
+  # --norc: with a socket as stdin, bash -c reads the task's ~/.bashrc.
   # shellcheck disable=SC2016 # expands inside
   /usr/bin/env -i HOME="$T/home" TMPDIR="$T/tmp" VIBE_HOME="$T/vibe" LANG=en_US.UTF-8 PATH="$BOX_PATH" "${vars[@]}" \
-    "$SANDBOX_EXEC" -D "T=$T" -f "$PROFILE" /bin/bash -c 'cd "$0" && exec "$@"' "$T/s" "$@"
+    "$SANDBOX_EXEC" -D "T=$T" -f "$PROFILE" /bin/bash --norc -c 'cd "$0" && exec "$@"' "$T/s" "$@"
 }
 
 task() { # task <name>
@@ -36,11 +37,22 @@ existing() { # existing <name>
   [ -s "$T/ro/commit" ] || die "no task '$1'"
 }
 
-in_tasks() { # in_tasks <absolute path>; by inode, so that no other spelling of the path passes
-  local p=$1
-  while [ "$p" != / ]; do
-    [ ! "$p" -ef "$TASKS" ] || return 0
-    p=$(dirname "$p")
+through_tasks() { # through_tasks <absolute path>: does the way there, link by link, enter $TASKS? By inode, so that no other spelling passes
+  local at=/ rest=$1/ part link hops=0
+  while [ -n "$rest" ]; do
+    part=${rest%%/*} rest=${rest#*/}
+    case $part in
+    "" | .) continue ;;
+    ..) at=$(dirname "$at"); continue ;;
+    esac
+    at=${at%/}/$part
+    [ ! "$at" -ef "$TASKS" ] || return 0
+    [ -L "$at" ] || continue
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || return 0
+    link=$(readlink "$at")
+    rest=$link/$rest
+    if [[ $link = /* ]]; then at=/; else at=$(dirname "$at"); fi
   done
   return 1
 }
@@ -72,7 +84,7 @@ new)
   mkdir "$T/s" "$T/ro" "$T/home" "$T/tmp" "$T/vibe"
   cp "$2" "$T/ro/bundle"
   # shellcheck disable=SC2016 # expands inside
-  sandbox -- /bin/bash -ec '
+  sandbox -- /bin/bash --norc -ec '
     git clone -q --no-checkout "$1" .
     git remote remove origin
     git config user.name agent
@@ -88,7 +100,7 @@ install)
   existing "$1"
   probe
   # shellcheck disable=SC2016 # expands inside
-  sandbox HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" -- /bin/bash -c '
+  sandbox HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" -- /bin/bash --norc -c '
     [ -f bun.lock ] || [ -f bun.lockb ] || { echo "agent-run: no bun lock file" >&2; exit 70; }
     exec bun install --frozen-lockfile --ignore-scripts'
   ;;
@@ -136,8 +148,8 @@ result)
   existing "$1"
   [[ $2 = /* ]] || die "the result needs an absolute path"
   parent=$(realpath -e "$(dirname "$2")") || die "no directory for $2"
-  # The agent could swap a file or folder in there for a link; the resolved path outside has nothing it can change.
-  if in_tasks "$2" || in_tasks "$parent"; then die "$2 is inside $TASKS"; fi
+  # The agent could swap a file or folder in there for a link; a way that stays outside has nothing it can change.
+  ! through_tasks "$(dirname "$2")" || die "$2 is inside $TASKS, or leads through it"
   file=$parent/$(basename "$2")
   [ ! -e "$file" ] && [ ! -L "$file" ] || die "$file exists already"
   probe
