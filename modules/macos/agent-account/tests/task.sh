@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: modules/macos/agent-account/tests/task.sh — runs task-start and the plugin task-env with real git and node, and a fake bun.
+# Usage: modules/macos/agent-account/tests/task.sh — runs task-start, task-new, task-remove and the plugin task-env with real git and node, and a fake bun.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fails=0 cases=0
@@ -25,8 +25,13 @@ setup() { # a project whose main checkout is one commit ahead of origin/main
 F=${0%/bin/*}
 echo "bun $* proxy=$HTTPS_PROXY in=$PWD" >>"$F/calls"
 [ ! -e "$F/broken" ] || { echo "no such package" >&2; exit 1; }
+[ ! -e "$F/stopped" ] || { kill -TERM 0; sleep 60; }
 FAKE
-  chmod +x "$T/bin/bun"
+  { echo '#!/usr/bin/env -S bash -euo pipefail'; cat "$here/../task-start.sh"; } >"$T/bin/task-start"
+  for name in new remove; do
+    { echo '#!/usr/bin/env -S bash -euo pipefail'; cat "$here/../task-checkout.sh" "$here/../task-$name.sh"; } >"$T/bin/task-$name"
+  done
+  chmod +x "$T"/bin/*
   : >"$T/calls"
 }
 add() { git -C "$repo" worktree add -q --detach "$T/wt/$1"; }
@@ -40,6 +45,11 @@ setup_only() {
   (cd "$T/wt/$1" && env PATH="$T/bin:$PATH" OPENCODE_WORKTREE_PATH="$T/wt/$1" OPENCODE_WORKTREE_BASE="$repo" FIRST_PORT=47120 SLOTS=4 PROXY_PORT=47100 \
     bash -euo pipefail "$here/../task-start.sh") >"$T/out" 2>&1 || rc=$?
 }
+in_box() { # in_box <folder> <command>...: as the agent's shell does it, in a process group of its own
+  rc=0
+  (cd "$1" && exec env HOME="$T/home" PATH="$T/bin:$PATH" FIRST_PORT=47120 SLOTS=4 PROXY_PORT=47100 setsid --wait "${@:2}") >"$T/out" 2>&1 || rc=$?
+}
+left() { echo "$(branches)$(find "$T/wt" -mindepth 1 -maxdepth 1 ! -name .lock -printf '%f ')$(git -C "$repo" worktree list | wc -l)"; }
 check() { # check <name> <command>...
   cases=$((cases + 1))
   "${@:2}" || { echo "FAIL $1, output:"; sed 's/^/    /' "$T/out"; fails=$((fails + 1)); }
@@ -91,6 +101,50 @@ rc=0; (cd "$repo" && env -u OPENCODE_WORKTREE_PATH bash -euo pipefail "$here/../
 expect "by hand in the main checkout" 1 "only OpenCode"
 check "main checkout is as before" [ "$(git -C "$repo" symbolic-ref --short HEAD)" = agent/one ]
 
+setup; in_box "$repo" task-new fix-login
+check "task-new" [ "$rc" = 0 ]
+check "task-new: says the folder and the branch" grep -q "^$T/wt/fix-login .*agent/fix-login" "$T/out"
+check "task-new: branch from origin/main" [ "$(git -C "$T/wt/fix-login" symbolic-ref --short HEAD) $(git -C "$T/wt/fix-login" rev-parse HEAD)" = "agent/fix-login $main" ]
+check "task-new: ports and packages" [ "$(port fix-login) $(grep -c "in=$T/wt/fix-login\$" "$T/calls")" = "47120 1" ]
+check "task-new: main checkout is as before" [ "$(git -C "$repo" symbolic-ref --short HEAD)$(git -C "$repo" status --porcelain)" = agent/one ]
+before=$(left)
+in_box "$repo" task-new fix-login; expect "task-new: name of an open task" 1 "'fix-login' is taken"
+in_box "$repo" task-new one; expect "task-new: name of the project" 1 "'one' is taken"
+for name in "" -x A a/b ..; do in_box "$repo" task-new "$name"; expect "task-new: name '$name'" 1 "a-z, 0-9"; done
+in_box "$repo" task-new; expect "task-new: no name" 1 "usage: task-new"
+in_box "$T/wt/fix-login" task-new two; expect "task-new: in a worktree" 1 "main checkout"
+in_box "$T/home" task-new two; expect "task-new: outside a repository" 1 "main checkout"
+git clone -q "$repo" "$T/home/two"; in_box "$T/home/two" task-new two; expect "task-new: another repository" 1 "main checkout"
+check "task-new: refusals leave nothing" [ "$(left)" = "$before" ]
+start by-app; in_box "$repo" task-new three; in_box "$repo" task-new four
+check "a slot each, whoever made it" [ "$(port by-app) $(port three) $(port four)" = "47130 47140 47150" ]
+before=$(left); in_box "$repo" task-new five; expect "task-new: all slots taken" 1 "4 tasks are open, remove one first"
+check "task-new: all slots taken: nothing left" [ "$(left)" = "$before" ]
+
+touch "$T/wt/three/new"; in_box "$repo" task-remove three; expect "task-remove: untracked file" 128 "modified or untracked"
+echo x >"$T/wt/four/bun.lock"; in_box "$repo" task-remove four; expect "task-remove: changed file" 128 "modified or untracked"
+check "task-remove: refusals change nothing" [ "$(left) $(port three) $(port four)" = "$before 47140 47150" ]
+in_box "$repo" task-remove three --force; check "task-remove --force" [ "$rc" = 0 ]
+in_box "$repo" task-remove by-app; check "task-remove: one that the app made" [ "$rc" = 0 ]
+check "task-remove: folder and ports are gone" [ -z "$(find "$T/wt" -name '*three' -o -name '*by-app')" ]
+check "task-remove: the branch stays" git -C "$repo" show-ref -q --verify refs/heads/agent/three
+in_box "$repo" task-new three; expect "task-new: name of a kept branch" 1 "'three' is taken"
+in_box "$repo" task-new five; check "task-remove: its slot is free" [ "$rc $(port five)" = "0 47130" ]
+in_box "$repo" task-remove none; expect "task-remove: no such task" 1 "no task 'none'"
+in_box "$repo" task-remove ../s/one --force; expect "task-remove: a path" 1 "a-z, 0-9"
+in_box "$T/wt/five" task-remove five; expect "task-remove: in the worktree" 1 "main checkout"
+git clone -q "$repo" "$T/s/two"; in_box "$T/s/two" task-remove five --force; expect "task-remove: another project's task" 1 "no task 'five'"
+check "it is still there" [ -d "$T/wt/five" ]
+
+setup; before=$(left); touch "$T/broken"; in_box "$repo" task-new red; expect "task-new: install fails" 1 "no such package"
+check "task-new: install fails: nothing left" [ "$(left)" = "$before" ]
+rm "$T/broken"; touch "$T/stopped"; in_box "$repo" task-new red
+check "task-new: stopped during the install: exit code $rc" [ "$rc" != 0 ]
+check "task-new: stopped: nothing left" [ "$(left)" = "$before" ]
+rm "$T/stopped"; in_box "$repo" task-new red; check "task-new: the same name works afterwards" [ "$rc $(port red)" = "0 47120" ]
+git -C "$repo" update-ref -d refs/remotes/origin/main; before=$(left); in_box "$repo" task-new early; expect "task-new: no origin/main" 1 "agent-run refresh"
+check "task-new: no origin/main: nothing left" [ "$(left)" = "$before" ]
+
 cat >"$S/plugin.mjs" <<'JS'
 const [file, location, cwd] = process.argv.slice(2)
 let hook
@@ -106,6 +160,8 @@ all="KEPT=1 E2E_PORT=47120 E2E_FEED_PORT=47121 E2E_OIDC_PORT=47122 E2E_CHRISTMAS
 check "plugin: in the worktree" [ "$(plugin "$T/wt/tidy-owl" "$T/wt/tidy-owl")" = "$all" ]
 check "plugin: in a folder of it" [ "$(plugin "$T/wt/tidy-owl/src" "$T/wt/tidy-owl/src")" = "$all" ]
 check "plugin: the session's worktree, command elsewhere" [ "$(plugin "$T/wt/tidy-owl" /tmp)" = "$all" ]
+check "plugin: session in the main checkout, command in the worktree" [ "$(plugin "$repo" "$T/wt/tidy-owl")" = "$all" ]
+check "plugin: the same with a relative folder" [ "$(plugin "$repo" ../../wt/tidy-owl)" = "$all" ]
 check "plugin: main checkout" [ "$(plugin "$repo" "$repo")" = KEPT=1 ]
 check "plugin: worktree without ports" [ "$(plugin "$T/wt/none" "$T/wt/none")" = KEPT=1 ]
 printf 'PORT=47124\nPATH=/evil\nE2E_PORT=1 x\n' >"$T/wt/.env-tidy-owl"
