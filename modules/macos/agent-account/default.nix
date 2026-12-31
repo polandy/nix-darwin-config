@@ -47,9 +47,11 @@ let
     WORKTREES = "worktrees";
     SERVER_HOME = "opencode-home";
     CODE = "code";
+    TASK_HOME = "home";
     RESULTS = "results";
     VIBE = "vibe-home";
     BASE_COMMITS = "base-commits";
+    SCRATCH = "tmp";
     # In each clone, to the project's folder of worktrees.
     WORKTREE_LINK = ".git/opencode-worktrees";
   };

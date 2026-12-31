@@ -31,7 +31,7 @@ sandbox() {
   # The marker keeps nix-darwin's /etc/zshenv and /etc/bashrc from replacing PATH and adding the workers' limits; BASH_ENV undoes path_helper in a login bash.
   # --norc: with a socket as stdin, bash -c reads the task's ~/.bashrc.
   # shellcheck disable=SC2016 # expands inside
-  ${launch:+"$launch"} /usr/bin/env -i HOME="$H" TMPDIR="$T/tmp" LANG=en_US.UTF-8 PATH="$BOX_PATH" __NIX_DARWIN_SET_ENVIRONMENT_DONE=1 BASH_ENV="$LOGIN_ENV" "${vars[@]}" \
+  ${launch:+"$launch"} /usr/bin/env -i HOME="$H" TMPDIR="$T/$SCRATCH" LANG=en_US.UTF-8 PATH="$BOX_PATH" __NIX_DARWIN_SET_ENVIRONMENT_DONE=1 BASH_ENV="$LOGIN_ENV" "${vars[@]}" \
     "$SANDBOX_EXEC" -D "T=$T" -D "ABOVE=${T%/*}" -D "BASE_COMMITS=$T/$BASE_COMMITS" -D "VIBE=$T/$VIBE" -f "$PROFILE" /bin/bash --norc -c 'cd "$0" && exec "$@"' "$D" "$@"
 }
 
@@ -48,7 +48,7 @@ task() { # task <name>: T its sandbox, D the clone, H the home, V Vibe's folder 
     D=$D/$project
   else
     T=$EXPERIMENTS_DIR/$name
-    D=$T/$CODE H=$T/home V=$T/$VIBE
+    D=$T/$CODE H=$T/$TASK_HOME V=$T/$VIBE
   fi
   base=$T/$BASE_COMMITS/$name.commit branch=agent/$name
 }
@@ -60,7 +60,7 @@ existing() { # existing <name>
 
 server_folders() { # every time, because the agent can remove all but the base commits
   in_server
-  mkdir -p "$D" "$T/$WORKTREES" "$H" "$T/tmp" "$T/$BASE_COMMITS" || die "$T cannot be set up"
+  mkdir -p "$D" "$T/$WORKTREES" "$H" "$T/$SCRATCH" "$T/$BASE_COMMITS" || die "$T cannot be set up"
 }
 
 slug() { # slug <name>: one of the project's worktrees
@@ -151,7 +151,7 @@ new)
     mkdir -p "$EXPERIMENTS_DIR"
     mkdir "$T" 2>/dev/null || die "task '$1' exists already, or $EXPERIMENTS_DIR is not writable"
     trap 'rm -rf "$T"' EXIT
-    mkdir "$D" "$T/$BASE_COMMITS" "$H" "$T/tmp" "$V"
+    mkdir "$D" "$T/$BASE_COMMITS" "$H" "$T/$SCRATCH" "$V"
     bundle=$T/$BASE_COMMITS/bundle
     cp "$2" "$bundle"
   fi

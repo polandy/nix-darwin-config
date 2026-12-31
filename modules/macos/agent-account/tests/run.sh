@@ -66,7 +66,7 @@ FAKE
 run() {
   rc=0
   env AGENT="${WHO-$(id -un)}" AGENT_HOME=/Users/agent PRIMARY_HOME=/Users/andy OPENCODE_DIR="$T/opencode" EXPERIMENTS_DIR="$T/experiments" PROJECTS=projects WORKTREES=worktrees \
-    SERVER_HOME=opencode-home CODE=code RESULTS=results VIBE=vibe-home BASE_COMMITS=base-commits WORKTREE_LINK=.git/opencode-worktrees OPEN_TASKS="$T/open-tasks" SANDBOX_EXEC="$T/sandbox-exec" PROFILE=/profile.sb \
+    SERVER_HOME=opencode-home CODE=code TASK_HOME=home SCRATCH=tmp RESULTS=results VIBE=vibe-home BASE_COMMITS=base-commits WORKTREE_LINK=.git/opencode-worktrees OPEN_TASKS="$T/open-tasks" SANDBOX_EXEC="$T/sandbox-exec" PROFILE=/profile.sb \
     PROBES="$here/../probes.sh" CONFIG=/nix/store/vibe.toml BOX_PATH="$T/bin:$PATH" BROWSERS="${BROWSERS-}" PROXY_PORT=47100 ZSH="$T/bin/zsh" LOGIN_ENV="$T/login-env" \
     OPENCODE_CONFIG="${OPENCODE_CONFIG-/nix/store/opencode}" OPENCODE_PORT=47110 LOADED_FILE="$T/loaded" PASSWORD_FILE="$T/password" \
     MODEL_URL=http://127.0.0.1:47101/v1 DEFAULT_MODEL=qwen NIX="$T/bin/nix" SECRET=leak HTTPS_PROXY=http://leak \

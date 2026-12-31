@@ -459,9 +459,9 @@ Either way the worktree has the packages of the lock file and starts from the co
 
 **Take it out**: `agent-run result opencode/<project> fix-login <absolute path of a new file>`, then `git fetch <file> agent/fix-login` on your machine.
 
-**Close it** when it is merged, whichever way it was made: `agent-run close opencode/<project> fix-login`. That removes the worktree, the branch and the ports, and frees its place and its name. The sessions stay. It removes nothing, and says why, while there is work that is not committed or commits that no `result` has taken out. To give a task up with all its work: `agent-run close --discard opencode/<project> fix-login`. Nothing is ever removed by itself.
+**Close it** when it is merged, whichever way it was made: `agent-run close opencode/<project> fix-login`. That removes the worktree, the branch and the ports, and frees its place and its name. The sessions stay. It removes nothing, and says why, while there is work that is not committed or commits that no `result` has taken out. Files that git ignores, such as a `.env`, do not count and are deleted. To give a task up with all its work: `agent-run close --discard opencode/<project> fix-login`. Nothing is ever removed by itself.
 
-Two other ways remove only the worktree and free its place, but keep the branch, and with it the name: telling the agent to remove the task, and in the web app Settings, "Worktrees", delete (work that is not committed is lost; the app warns). `result` and `close` still work afterwards.
+Two other ways remove only the worktree and free its place, but keep the branch, and with it the name: telling the agent to remove the task, and in the web app Settings, "Worktrees", delete (work that is not committed is lost; the app warns). `result` and `close` still work afterwards, but `agent-run tasks` no longer shows the task; its branch is in `agent-run exec opencode/<project> -- git branch`.
 
 #### Move from `~/tasks`
 
@@ -471,9 +471,11 @@ Until December 2026 everything was in `~/tasks`. The server starts with new, emp
 # Optional: keep the old sessions. Before you use the new server, whose own home is still empty.
 mv ~/opencode/opencode-home ~/opencode/opencode-home.empty
 mv ~/tasks/workspace/home ~/opencode/opencode-home
-pkill -KILL -U agent -f 'serve --stdio'                           # launchd starts it again within 30 seconds
 
-# Each project anew.
+# Always: ends what still runs in the old folders, and your login too. launchd starts the server again within 30 seconds.
+pkill -KILL -U agent
+
+# After a new login, each project anew.
 agent-run new opencode/<project> <absolute path>/p.bundle <commit>
 agent-run install opencode/<project>
 ```
