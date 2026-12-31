@@ -44,6 +44,8 @@ list() {
   [ -n "$found" ] || echo "no open tasks"
 }
 
+printable() { local text; text=$(tr -cd '[:print:]' <<<"$1"); echo "${text:0:300}"; }
+
 server() { # server <path> <curl option>...: the answer, then the status on a line of its own; the password goes through a pipe
   printf '%s\n' "$login" | curl -q -sS -K - --noproxy '*' --max-time 60 -w '\n%{http_code}' -H 'content-type: application/json' "${@:2}" "$SERVER_URL$1"
 }
@@ -51,10 +53,10 @@ server() { # server <path> <curl option>...: the answer, then the status on a li
 find_id() { # id: the project's in the server; empty when no server runs, or it does not know the project
   local answer rc=0
   id=""
-  answer=$(server /api/project 2>/dev/null) || rc=$?
+  answer=$(server /api/project 2>&1) || rc=$?
   # 7: nobody listens.
   [ "$rc" != 7 ] || return 0
-  [ "$rc" = 0 ] && [ "${answer##*$'\n'}" = 200 ] || die "nothing removed: the OpenCode server does not answer as it should"
+  [ "$rc" = 0 ] && [ "${answer##*$'\n'}" = 200 ] || die "nothing removed: the OpenCode server does not answer as it should: $(printable "$answer")"
   id=$(jq -r --arg d "$repo" 'first(.[] | select(.canonical == $d).id) // empty' <<<"${answer%$'\n'*}") || die "nothing removed: the OpenCode server's answer is not understood"
 }
 
@@ -89,7 +91,7 @@ close() { # close [discard]
     refresh_list
     answer=$(server /api/worktree -X DELETE -d "$(jq -nc --arg p "$id" --arg d "$wt" --argjson f "$forced" '{projectID: $p, directory: $d, force: $f}')") ||
       die "the OpenCode server broke off: look with agent-run tasks"
-    [ "${answer##*$'\n'}" = 204 ] || die "nothing removed: the OpenCode server refuses: $(jq -r '.data.message // .' <<<"${answer%$'\n'*}" | tr -cd '[:print:]')"
+    [ "${answer##*$'\n'}" = 204 ] || die "nothing removed: the OpenCode server refuses: $(printable "$answer")"
   else
     git -C "$repo" worktree remove "${force[@]}" "$wt" || die "nothing removed"
   fi

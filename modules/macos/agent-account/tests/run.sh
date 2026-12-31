@@ -347,8 +347,8 @@ run close --discard opencode/one app2; expect "close --discard through the serve
 check "close --discard through the server: gone" gone one app2
 add_to two own; : >"$T/calls"; run close opencode/two own; expect "close: a project that the server does not know" 0 "!DELETE"
 check "close: a project that the server does not know: gone" gone two own
-add_to one app; echo broken >"$T/server"; stays "server in trouble" "does not answer as it should" opencode/one app
-echo up >"$T/server"; echo other >"$T/password"; stays "wrong password" "does not answer as it should" opencode/one app
+add_to one app; echo broken >"$T/server"; stays "server in trouble" "does not answer as it should: oops500" opencode/one app
+echo up >"$T/server"; echo other >"$T/password"; stays "wrong password" "does not answer as it should: 401" opencode/one app
 
 setup; run refresh t "$S/next.bundle" "$next"; expect "refresh of a plain task" 0
 check "plain task: new base" [ "$(cat "$T/experiments/t/base-commits/t.commit")" = "$next" ]
