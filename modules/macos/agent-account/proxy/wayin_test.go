@@ -193,6 +193,55 @@ func TestWayInRefuses(t *testing.T) {
 	}
 }
 
+// A page in a sandboxed frame, of any site, must not get a shell; apps send no Origin.
+func TestWayInRefusesSocketsFromUnknownSites(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	url, _ := wayInTo(t, server)
+	for origin, want := range map[string]int{"null": 403, "": 200} {
+		req, _ := http.NewRequest("GET", url+"/api/pty", nil)
+		req.Header = http.Header{"Authorization": {basic(testKeys.outside)}, "Connection": {"Upgrade"}, "Upgrade": {"websocket"}}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("origin %q: %d", origin, resp.StatusCode)
+		}
+	}
+}
+
+// ReverseProxy copies trailers after ModifyResponse, announced or not.
+func TestWayInDropsTrailers(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := http.TrailerPrefix + "Set-Cookie"
+		if r.URL.Path == "/announced" {
+			name = "Set-Cookie"
+			w.Header().Set("Trailer", name)
+		}
+		io.WriteString(w, "page")
+		w.(http.Flusher).Flush()
+		w.Header().Set(name, "planted=evil")
+	}))
+	defer server.Close()
+	url, _ := wayInTo(t, server)
+	for _, path := range []string{"/announced", "/sudden"} {
+		resp, err := get(url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || string(body) != "page" || len(resp.Trailer) != 0 {
+			t.Errorf("%s: %q, %v, trailers %v", path, body, err, resp.Trailer)
+		}
+	}
+}
+
 func marker(t *testing.T, content string, age time.Duration) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "pf.loaded")
@@ -374,6 +423,7 @@ func TestReadKeys(t *testing.T) {
 func TestWayInDropsInterimAnswers(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Link", "<https://elsewhere.example>")
+		w.Header().Set("Set-Cookie", "planted=evil")
 		w.WriteHeader(http.StatusEarlyHints)
 	}))
 	defer server.Close()
@@ -386,6 +436,10 @@ func TestWayInDropsInterimAnswers(t *testing.T) {
 	io.WriteString(conn, "GET / HTTP/1.1\r\nHost: x\r\nAuthorization: "+basic(testKeys.outside)+"\r\n\r\n")
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil || resp.StatusCode != 200 {
-		t.Errorf("%v, %v", resp, err)
+		t.Fatalf("%v, %v", resp, err)
+	}
+	// ReverseProxy clears all headers after an interim answer.
+	if cookies := resp.Cookies(); len(cookies) != 1 || cookies[0].Name != sessionCookie {
+		t.Errorf("cookies %v", cookies)
 	}
 }

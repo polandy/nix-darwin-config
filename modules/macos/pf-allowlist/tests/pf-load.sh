@@ -115,6 +115,17 @@ setup; run; echo 4 >"$T/busy"; run
 expect "busy, then loaded, nothing changed: silent" 0 "192.0.2.1, 198.51.100.0/24" 2 ""
 end
 
+# Whoever waits for the marker must not keep its port open on it.
+setup; run; echo 99 >"$T/busy"; run
+expect "loaded before, now always busy: marker gone" 1 "192.0.2.1, 198.51.100.0/24" "" "failed to load"
+echo 0 >"$T/busy"; run
+expect "loaded again: marker back" 0 "192.0.2.1, 198.51.100.0/24" 2 "loaded com.apple/ollama with 2"
+end
+
+setup; run; echo Disabled >"$T/status"; touch "$T/enable_fails"; run
+expect "loaded before, now pf stays off: marker gone" 1 "192.0.2.1, 198.51.100.0/24" "" "pfctl -E failed"
+end
+
 setup; echo Disabled >"$T/status"; run
 expect "pf off: switched on" 0 "192.0.2.1, 198.51.100.0/24" 2 "loaded"
 [ "$(cat "$T/status")" = Enabled ] || { echo "FAIL pf stays off"; fails=$((fails + 1)); }
