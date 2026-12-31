@@ -51,7 +51,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, https)) }
 
 // run prints a refusal or the command's result, and returns the exit code.
 func run(args []string, out io.Writer, allowed *regexp.Regexp) int {
-	command := append(args, "")[0]
+	command := append(args[:len(args):len(args)], "")[0] // Capped: append must not write into the caller's array.
 	flags := flag.NewFlagSet("agent-door "+command, flag.ContinueOnError)
 	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command")
 	var do action
