@@ -174,6 +174,10 @@ jobs:
           nix build --no-link '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-egress.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-proxy.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-model.plist".source' '.#darwinConfigurations.ammi.config.environment.launchDaemons."org.nixos.agent-opencode-in-pf.plist".source'
           nix build --no-link --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-account-check") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
           nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)'
+      - name: Build the agent account's door
+        if: matrix.name == 'ammi'
+        # Not switched on, so nothing else builds it; building runs its tests.
+        run: nix build --no-link --print-build-logs .#darwinConfigurations.ammi.config.my.agentAccount.doorPackage
       - name: Run agent-run in macOS' sandbox
         if: matrix.name == 'ammi'
         run: |

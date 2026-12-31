@@ -82,6 +82,14 @@ let
     __darwinAllowLocalNetworking = true;
   };
 
+  agentDoor = pkgs.buildGoModule {
+    pname = "agent-door";
+    version = "1";
+    src = ./door;
+    vendorHash = null;
+    nativeCheckInputs = [ pkgs.gitMinimal ];
+  };
+
   proxyDaemon = job: args: {
     command = lib.escapeShellArgs ([ "${agentProxy}/bin/agent-proxy" "-log" "${logDir}/${job}.log" ] ++ args);
     serviceConfig = {
@@ -291,6 +299,14 @@ in
     opencode.enable = lib.mkEnableOption "an OpenCode server in the sandbox, reachable from the addresses in ${hostDir}/opencode-clients";
 
     research.enable = lib.mkEnableOption "web search and pages as text for the agent, through a service outside of the sandbox";
+
+    doorPackage = lib.mkOption {
+      type = lib.types.package;
+      default = agentDoor;
+      defaultText = lib.literalMD "the program in `door/`";
+      readOnly = true;
+      description = "The door's checks (docs/dev/agent-tasks.md). Nothing runs it yet.";
+    };
 
     playwrightBrowsers = lib.mkOption {
       type = lib.types.nullOr lib.types.pathInStore;
