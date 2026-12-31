@@ -37,7 +37,7 @@ sandbox() {
 
 in_server() { T=$OPENCODE_DIR D=$OPENCODE_DIR/$PROJECTS H=$OPENCODE_DIR/$SERVER_HOME V=""; }
 
-task() { # task <name>: T its sandbox, D the clone, H the home, V Vibe's folder if it has one, base the file with the commit it started from
+task() { # task <name>: T its sandbox, D the clone, H the home, V Vibe's folder if it has one, base_file the one with the commit it started from
   [[ $1 =~ ^($server/)?[a-z0-9-]+$ ]] || die "task name '$1' is not [a-z0-9-]+ or $server/<project>"
   [ "$1" != "$server" ] || die "$server is for projects: $server/<project>"
   local name=${1#*/}
@@ -50,12 +50,12 @@ task() { # task <name>: T its sandbox, D the clone, H the home, V Vibe's folder 
     T=$EXPERIMENTS_DIR/$name
     D=$T/$CODE H=$T/$TASK_HOME V=$T/$VIBE
   fi
-  base=$T/$BASE_COMMITS/$name.commit branch=agent/$name
+  base_file=$T/$BASE_COMMITS/$name.commit branch=agent/$name
 }
 
 existing() { # existing <name>
   task "$1"
-  [ -s "$base" ] || die "no task '$1'"
+  [ -s "$base_file" ] || die "no task '$1'"
 }
 
 server_folders() { # every time, because the agent can remove all but the base commits
@@ -142,7 +142,7 @@ new)
   given "$2" "$3"
   made=$D
   if [ -n "$project" ]; then
-    [ ! -e "$base" ] || die "project '$project' exists already"
+    [ ! -e "$base_file" ] || die "project '$project' exists already"
     server_folders
     probe
     take_in "$2"
@@ -173,7 +173,7 @@ new)
     [ -z "$4" ] || link_worktrees "$4"
     trap - EXIT' new "$bundle" "$branch" "$3" "$project" || die "no clone of $3 from the bundle"
   rm "$bundle"
-  note "$3" "$base"
+  note "$3" "$base_file"
   trap - EXIT
   echo "$made"
   ;;
@@ -191,7 +191,7 @@ refresh)
     git fetch -q "$1" "+refs/*:refs/in/*"
     git merge -q --no-edit "$3" || { git merge --abort || true; exit 1; }
     git update-ref refs/remotes/origin/main "$3"' refresh "$bundle" "$branch" "$3" "$project" || die "'$1' not refreshed, it is as before"
-  note "$3" "$base"
+  note "$3" "$base_file"
   ;;
 serve)
   [ $# = 0 ] || usage
@@ -286,7 +286,7 @@ result)
   probe
   set -C
   exec 3>"$file" || die "$file exists already, or cannot be created"
-  sandbox -- git bundle create -q - "$(cat "$base")..refs/heads/$branch" >&3 3>&- || { rm -f "$file"; die "no bundle: is there a commit on $branch?"; }
+  sandbox -- git bundle create -q - "$(cat "$base_file")..refs/heads/$branch" >&3 3>&- || { rm -f "$file"; die "no bundle: is there a commit on $branch?"; }
   exec 3>&-
   # For close and tasks: what this bundle holds, by its own header.
   if [ -n "$taken" ]; then
