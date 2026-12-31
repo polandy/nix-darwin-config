@@ -80,10 +80,11 @@ func TestStateIsStrict(t *testing.T) {
 		"no fields":     {"{}", broken},
 		"null":          {"null", broken},
 		"no open":       {`{"attempts":[]}`, broken},
-		"unknown field": {`{"attempts":[],"open":[],"more":1}`, broken},
-		"more text":     {`{"attempts":[],"open":[]} {}`, broken},
-		"no time":       {`{"attempts":[{"task":"demo/a"}],"open":[]}`, broken},
-		"no task":       {`{"attempts":[{"time":1}],"open":[]}`, broken},
+		"no branches":   {`{"attempts":[],"open":[]}`, broken},
+		"unknown field": {`{"attempts":[],"open":[],"branches":{},"more":1}`, broken},
+		"more text":     {`{"attempts":[],"open":[],"branches":{}} {}`, broken},
+		"no time":       {`{"attempts":[{"task":"demo/a"}],"open":[],"branches":{}}`, broken},
+		"no task":       {`{"attempts":[{"time":1}],"open":[],"branches":{}}`, broken},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newLedger(t)

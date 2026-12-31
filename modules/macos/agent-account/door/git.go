@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -23,6 +26,7 @@ type repo struct {
 	ctx      context.Context
 	git, dir string
 	most     int // Bytes of output; 0 means maxOutput.
+	env      []string
 }
 
 func (r repo) upTo(most int) repo {
@@ -49,16 +53,28 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 		"--git-dir=" + r.dir, "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never",
 	}, args...)...)
 	cmd.Dir = "/"
-	cmd.Env = []string{
+	cmd.Env = append([]string{
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
 		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "LC_ALL=C",
-	}
+	}, r.env...)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = bytes.NewReader(stdin)
 	out := capped{most: cmp.Or(r.most, maxOutput)}
 	cmd.Stdout = &out
 	err := cmd.Run()
 	return out.data.Bytes(), err
+}
+
+// online allows the one protocol of the URL. The token goes through the environment, because everyone can read arguments.
+func (r repo) online(base, token string, args ...string) ([]byte, error) {
+	scheme, _, _ := strings.Cut(base, "://")
+	config := []string{"protocol." + scheme + ".allow", "always", "http.followRedirects", "false",
+		"http." + base + ".extraHeader", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))}
+	r.env = []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(config)/2)}
+	for i, text := range config {
+		r.env = append(r.env, fmt.Sprintf("GIT_CONFIG_%s_%d=%s", []string{"KEY", "VALUE"}[i%2], i/2, text))
+	}
+	return r.run(nil, args...)
 }
 
 // refuse names the time limit when that is what stopped git.

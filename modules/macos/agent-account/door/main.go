@@ -83,7 +83,7 @@ func check(ctx context.Context, o options) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	if err := checkProject(o.projects, req); err != nil {
+	if _, err := checkProject(o.projects, req); err != nil {
 		return request{}, err
 	}
 	base, pack, err := parseBundle(bundle, req)

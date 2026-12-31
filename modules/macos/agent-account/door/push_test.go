@@ -1,0 +1,216 @@
+package main
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	secret = "ghs_1_secret.token"
+	ref    = "refs/heads/agent/kind-panda"
+	grant  = `{"token":"` + secret + `","permissions":{"contents":"write","pull_requests":"write","metadata":"read"},"repositories":[{"full_name":"owner/demo"}]}`
+)
+
+var testKey = sync.OnceValue(func() *rsa.PrivateKey {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	return key
+})
+
+// pushFixture is a request that passed the checks, a fake GitHub API, and a bare repository as GitHub's git.
+type pushFixture struct {
+	*fixture
+	p      publisher
+	remote string
+	answer http.HandlerFunc
+}
+
+func newPush(t *testing.T) *pushFixture {
+	f := &pushFixture{fixture: newFixture(t)}
+	f.remote = f.dir + "/github/owner/demo.git"
+	f.run("", "", "clone", "-q", "--bare", f.clone, f.remote)
+	f.answer = func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(201); io.WriteString(w, grant) }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.answer(w, r) }))
+	t.Cleanup(server.Close)
+	f.write("key.pem", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(testKey())})))
+	if err := os.Chmod(f.dir+"/key.pem", 0o640); err != nil {
+		t.Fatal(err)
+	}
+	f.p = publisher{
+		ledger: newLedger(t), app: app{server.URL, "client", "7", f.dir + "/key.pem"}, now: func() time.Time { return noon },
+		projects: f.dir + "/projects.json", quarantine: f.dir + "/quarantine", off: f.dir + "/door-off", gitURL: "file://" + f.dir + "/github",
+	}
+	f.onGit("")
+	return f
+}
+
+// onGit logs git's arguments and environment, and runs the shell code before each call.
+func (f *pushFixture) onGit(code string) {
+	f.p.git = f.dir + "/git"
+	f.write("git", "#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+f.dir+"/arguments\nset >> "+f.dir+"/environment\n"+code+"\nexec "+f.git+" \"$@\"\n")
+	if err := os.Chmod(f.p.git, 0o755); err != nil {
+		f.Fatal(err)
+	}
+}
+
+// push checks the offered commit in a new quarantine and pushes it.
+func (f *pushFixture) push() error {
+	f.Helper()
+	os.RemoveAll(f.dir + "/quarantine")
+	os.Remove(f.dir + "/request")
+	f.file = nil
+	if result := f.door(); !strings.HasPrefix(result, "passes\n") {
+		f.Fatal(result)
+	}
+	return f.p.push(f.Context(), request{Project: "demo", Task: "kind-panda", Commit: f.tip})
+}
+
+func (f *pushFixture) expectBranch(want string) {
+	f.Helper()
+	if got := f.run(f.remote, "", "for-each-ref", "--format=%(objectname)", ref); got != want {
+		f.Errorf("the branch is at %q, not %q", got, want)
+	}
+}
+
+func TestPushTwice(t *testing.T) {
+	f := newPush(t)
+	expect(t, f.push(), "")
+	expect(t, f.p.push(t.Context(), request{Project: "demo", Task: "kind-panda"}), "refused: branch: the commit is not a hash")
+	f.expectBranch(f.tip)
+	// The second one replaces the first commit instead of adding to it.
+	f.offer(f.commit("fix: other text", f.base))
+	expect(t, f.push(), "")
+	f.expectBranch(f.tip)
+}
+
+func TestTokenRequest(t *testing.T) {
+	f := newPush(t)
+	good := f.answer
+	f.answer = func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if got, want := r.Method+" "+r.URL.Path+" "+string(body), `POST /app/installations/7/access_tokens {"permissions":{"contents":"write","pull_requests":"write"},"repositories":["demo"]}`; got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+		parts := strings.Split(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
+		claims, _ := base64.RawURLEncoding.DecodeString(parts[1])
+		signature, _ := base64.RawURLEncoding.DecodeString(parts[2])
+		hash := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+		if err := rsa.VerifyPKCS1v15(&testKey().PublicKey, crypto.SHA256, hash[:], signature); err != nil {
+			t.Error(err)
+		}
+		if want := fmt.Sprintf(`{"iat":%d,"exp":%d,"iss":"client"}`, noon.Unix()-60, noon.Unix()+480); string(claims) != want {
+			t.Errorf("claims %s, not %s", claims, want)
+		}
+		good(w, r)
+	}
+	expect(t, f.push(), "")
+}
+
+func TestTokenStaysHidden(t *testing.T) {
+	f := newPush(t)
+	expect(t, f.push(), "")
+	header := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + secret))
+	for name, want := range map[string]bool{f.dir + "/environment": true, f.dir + "/arguments": false, f.p.ledger.file(): false, f.p.quarantine + "/config": false} {
+		data, err := os.ReadFile(name)
+		if err != nil || bytes.Contains(data, []byte(header)) != want || bytes.Contains(data, []byte(secret)) {
+			t.Errorf("%s: %v, or the token is there: not %v", name, err, want)
+		}
+	}
+}
+
+func TestTokenGoesToOneHost(t *testing.T) {
+	f := newPush(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, password, _ := r.BasicAuth(); user != "x-access-token" || password != secret || r.URL.Path == "/elsewhere" {
+			t.Errorf("%s as %q", r.URL, user)
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer server.Close()
+	f.p.gitURL = server.URL
+	expect(t, f.push(), "refused: github: it cannot be asked for the branch")
+}
+
+func TestPushIsRefused(t *testing.T) {
+	const (
+		token  = "refused: token: GitHub gave one with other rights, or for another repository"
+		moved  = "refused: branch: on GitHub it is not where the door left it"
+		failed = "refused: github: the push failed, or its answer was lost"
+		off    = "refused: off: the door is switched off"
+	)
+	reply := func(status int, text string) func(f *pushFixture) {
+		return func(f *pushFixture) {
+			f.answer = func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", "http://127.0.0.1:1/")
+				w.WriteHeader(status)
+				io.WriteString(w, text)
+			}
+		}
+	}
+	for name, test := range map[string]struct {
+		want   string
+		change func(f *pushFixture)
+	}{
+		"off":                 {off, func(f *pushFixture) { f.p.off = f.dir + "/words" }},
+		"off before the push": {off, func(f *pushFixture) { f.onGit(`case "$*" in *ls-remote*) : > ` + f.p.off + `;; esac`) }},
+		"key for everyone":    {"refused: key: it is missing, or everyone can use it", func(f *pushFixture) { f.p.app.key = f.dir + "/words" }},
+		"more rights":         {token, reply(201, strings.Replace(grant, `"metadata":"read"`, `"workflows":"write"`, 1))},
+		"fewer rights":        {token, reply(201, strings.Replace(grant, `"contents":"write",`, "", 1))},
+		"other repository":    {token, reply(201, strings.Replace(grant, "owner/demo", "owner/other", 1))},
+		"all repositories":    {token, reply(201, strings.Replace(grant, `"repositories"`, `"more"`, 1))},
+		"403":                 {"refused: github: it answered 403, not 201", reply(403, grant)},
+		"502":                 {"refused: github: it answered 502, not 201", reply(502, grant)},
+		"redirect":            {"refused: github: it answered 307, not 201", reply(307, "")},
+		"broken JSON":         {"refused: github: its answer cannot be read", reply(201, grant[:50])},
+		"no answer": {"refused: github: it did not answer", func(f *pushFixture) {
+			f.answer = func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+		}},
+		"limit":          {"refused: limits: 0 attempts in 24 hours", func(f *pushFixture) { f.p.ledger.perDay = 0 }},
+		"foreign branch": {moved, func(f *pushFixture) { f.run(f.remote, "", "update-ref", ref, f.base) }},
+		"branch made meanwhile": {failed, func(f *pushFixture) {
+			f.onGit(`case "$*" in *" push "*) ` + f.git + " --git-dir=" + f.remote + " update-ref " + ref + " " + f.base + ";; esac")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPush(t)
+			test.change(f)
+			expect(t, f.push(), test.want)
+			if f.run(f.remote, "", "for-each-ref", "--format=%(objectname)", ref) == f.tip {
+				t.Error("it was pushed all the same")
+			}
+		})
+	}
+}
+
+// The door dies on either side of the push, or never hears its answer; the next run goes on from what GitHub has.
+func TestPushAfterCrash(t *testing.T) {
+	for name, code := range map[string]string{"before": "exit 1", "after": `GIT "$@"; exit 1`} {
+		t.Run(name, func(t *testing.T) {
+			f := newPush(t)
+			f.onGit(`case "$*" in *" push "*) ` + strings.Replace(code, "GIT", f.git, 1) + ";; esac")
+			expect(t, f.push(), "refused: github: the push failed, or its answer was lost")
+			f.onGit("")
+			f.offer(f.commit("fix: other text", f.base))
+			expect(t, f.push(), "")
+			f.expectBranch(f.tip)
+			// Deleted by someone else: not made again.
+			f.run(f.remote, "", "update-ref", "-d", ref)
+			expect(t, f.push(), "refused: branch: on GitHub it is not where the door left it")
+		})
+	}
+}

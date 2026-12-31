@@ -246,6 +246,11 @@ func TestRules(t *testing.T) {
 
 		{"off", "refused: off: the door is switched off", func(f *fixture) { f.write("door-off", "") }},
 		{"off, before the request is read", "refused: off: the door is switched off", func(f *fixture) { f.write("door-off", ""); f.file = []byte("{}") }},
+		{"off file is a link to nothing", "refused: off: the door is switched off", func(f *fixture) {
+			if err := os.Symlink("/none", f.dir+"/door-off"); err != nil {
+				f.Fatal(err)
+			}
+		}},
 		{"off file in no folder", "refused: off: it cannot be seen whether the door is switched off", func(f *fixture) { f.flags = []string{"-off", f.dir + "/none/door-off"} }},
 
 		{"link", "refused: file: it cannot be opened, or is a link", func(f *fixture) {
