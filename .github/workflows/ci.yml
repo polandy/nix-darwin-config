@@ -182,6 +182,15 @@ jobs:
         if: matrix.name == 'ammi'
         run: |
           bash modules/macos/agent-account/tests/macos.sh "$(nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)')/bin/agent-run"
+      - name: Put the system's shell files into /etc
+        if: matrix.name == 'ammi'
+        run: |
+          mkdir "$RUNNER_TEMP/etc"
+          for name in bashrc zprofile zshenv zshrc; do
+            file=$(nix build --no-link --print-out-paths ".#darwinConfigurations.ammi.config.environment.etc.$name.source")
+            [ ! -e "/etc/$name" ] || sudo cp -p "/etc/$name" "$RUNNER_TEMP/etc/"
+            sudo install -m 644 "$file" "/etc/$name"
+          done
       - name: Run the OpenCode server under launchd
         if: matrix.name == 'ammi'
         timeout-minutes: 10
@@ -192,6 +201,12 @@ jobs:
           way_in=$(plist agent-opencode-in)
           research=$(plist agent-research)
           bash modules/macos/agent-account/tests/opencode.sh "$run" "$server" "$way_in" "$research"
+      - name: Put the runner's shell files back
+        if: matrix.name == 'ammi'
+        run: |
+          cd /etc
+          sudo rm bashrc zprofile zshenv zshrc
+          sudo cp -p "$RUNNER_TEMP"/etc/* .
       - name: Test that certificates fetch nothing
         if: matrix.name == 'ammi'
         # Only macOS' own verifier may; the log says how often it does.
