@@ -39,6 +39,7 @@ env >"$F/env-$tool"
 while read -r t pattern rc message; do
   [[ $t == "$tool" && "$*" == *$pattern* ]] && { echo "$message" >&2; exit "$rc"; }
 done <"$F/broken"
+[ "$tool" != mv ] || [ ! -e "$F/moves" ] || exec /bin/mv "$@"
 case "$tool $*" in
   # Above 128 for a stdin that is open and silent, 1 at its end.
   opencode*) read -r -t 0.1 _; echo $? >"$F/stdin" ;;
@@ -265,7 +266,9 @@ open_tasks() {
 F=${0%/real/*} data="" out=""
 echo "server $*" >>"$F/calls"
 grep -qx 'user = "opencode:hush\\"\\\\hush"' || { printf '\n401'; exit; }
-[ -e "$F/server" ] || exit 7
+# A commit beside the branch while close is at work: after its checks, directly before the removal.
+late() { [ ! -e "$F/late" ] || git -C "$F/opencode/worktrees/one/app" commit -q --allow-empty -m late; }
+[ -e "$F/server" ] || { late; exit 7; }
 while [ $# -gt 0 ]; do case $1 in -d) data=$2; shift ;; http*) url=$1 ;; esac; shift; done
 at() { jq -r "$1" <<<"$data"; }
 case $(cat "$F/server") in
@@ -274,7 +277,7 @@ esac
 repo=$F/opencode/projects/one
 case $url in
 */api/project) printf '[{"id":"p2","canonical":"/other"},{"id":"p1","canonical":"%s"}]\n200' "$repo" ;;
-*/refresh) [ "$(at .projectID)" = p1 ] && git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' >"$F/known"; printf '\n204' ;;
+*/refresh) late; [ "$(at .projectID)" = p1 ] && git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' >"$F/known"; printf '\n204' ;;
 */api/worktree)
   force=(); [ "$(at .force)" = false ] || force=(--force)
   if ! grep -qxF "$(at .directory)" "$F/known"; then printf '{"data":{"message":"Invalid worktree directory"}}\n400'
@@ -337,7 +340,43 @@ check "close: only the branch: gone" gone one bare
 add_to one half; rm "$(W worktrees/one/half)/.git"; run close --discard opencode/one half; expect "close --discard: half removed" 0
 check "close --discard: half removed: gone" gone one half
 add_to one real; ln -s real "$(W worktrees/one/link)"; git -C "$(W projects/one)" branch agent/link; stays "a link to another task" "is a link" --discard opencode/one link
-git -C "$(W projects/one)" checkout -q agent/link; rm "$(W worktrees/one/link)"; stays "branch in the main checkout" "checked out in" --discard opencode/one link
+# The project's folder of worktrees as a link: what is behind it is no task.
+rm -f "$(W worktrees/one/link)"
+mv "$(W worktrees/one)" "$T/aside"
+for target in "$T/opencode" "$(W worktrees/two)"; do
+  ln -s "$target" "$(W worktrees/one)"; echo PORT=1 >"$target/.env-projects"; mkdir -p "$target/half"
+  for name in projects half link; do stays "a linked folder of worktrees, $name" "leads through one" --discard opencode/one "$name"; done
+  check "a linked folder of worktrees: the port file behind it stays" [ -e "$target/.env-projects" ]
+  run tasks; expect "tasks: a linked folder of worktrees" 0 "!^one "
+  rm "$(W worktrees/one)" "$target/.env-projects"; rmdir "$target/half"
+done
+check "the main checkouts are there" [ -d "$(W projects/one/.git)" -a -d "$(W projects/two/.git)" ]
+mv "$T/aside" "$(W worktrees/one)"
+mv "$(W projects/one)" "$T/aside"; ln -s two "$(W projects/one)"; git -C "$(W projects/two)" branch agent/link; stays "a linked main checkout" "leads through one" --discard opencode/one link
+rm "$(W projects/one)"; mv "$T/aside" "$(W projects/one)"
+git -C "$(W projects/one)" checkout -q agent/link; rm -f "$(W worktrees/one/link)"; stays "branch in the main checkout" "checked out in" --discard opencode/one link
+
+# A commit on a detached HEAD after the checks, without and with the server.
+for up in "" up; do
+  both; add_to one app; git -C "$(W worktrees/one/app)" checkout -q --detach; touch "$T/late"; [ -z "$up" ] || echo up >"$T/server"
+  stays "a commit meanwhile${up:+, with the server}" "'app' got a commit meanwhile" opencode/one app
+  check "the commit is there${up:+, with the server}" [ "$(git -C "$(W worktrees/one/app)" log -1 --format=%s)" = late ]
+done
+
+# Another task whose folder is away for now keeps its record.
+both; add_to one app; add_to one away; add_to one lost; mv "$(W worktrees/one/away)" "$T/away"; rm -r "$(W worktrees/one/lost)"
+run close opencode/one app; expect "close beside a task that is away" 0
+run close opencode/one lost; expect "close: the folder is gone, its record not" 0
+check "close: the folder is gone: gone" gone one lost
+mv "$T/away" "$(W worktrees/one/away)"; check "close: the other task's record is kept" git -C "$(W worktrees/one/away)" status --porcelain
+
+# A signature program of the agent's, whose words git log would print.
+both; add_to one app
+printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in *--verify*) printf "EVIL\\033[2J\\n" >&2; printf "EVIL\\n[GNUPG:] GOODSIG x x\\n" ;; *) echo "[GNUPG:] SIG_CREATED x" >&2; printf -- "-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n" ;; esac' >"$T/gpg"; chmod +x "$T/gpg"
+git -C "$(W projects/one)" config gpg.program "$T/gpg"; git -C "$(W projects/one)" config log.showSignature true
+git -C "$(W worktrees/one/app)" commit -q -S --allow-empty -m signed
+check "the signature program speaks in git log" grep -q EVIL <<<"$(git -C "$(W worktrees/one/app)" log -1 --format=%cr 2>&1)"
+run tasks; expect "tasks: a signature program" 0 "^one *app " "!EVIL"
 
 both; echo up >"$T/server"; : >"$T/known"; add_to one app; add_to one app2; commit_in one/app2 work
 run close opencode/one app; expect "close through the server" 0 "server .*DELETE.*/api/worktree" "!hush"
@@ -411,6 +450,10 @@ one "missing file is no proof" "ls /etc/agent-account 1 No such file or director
 one "Ollama open" "nc 11434 0" "OPEN: local Ollama"
 setup; export launch="$T/bin/jq"; run exec t -- rg x; unset launch; expect "a command in the caller's environment is not run" 0 "rg x" "!jq /usr/bin/env"
 one "base commits movable" "mv /base-commits 0" "OPEN: move the base commits"
+for folder in base-commits vibe-home; do
+  setup; touch "$T/moves"; mkdir -p "$T/experiments/t/vibe-home"; touch "$T/experiments/t/vibe-home/keep"; run exec t -- jq x; expect "$folder really movable" 70 "OPEN: move" "!jq x"
+  check "$folder is back" [ -s "$T/experiments/t/base-commits/t.commit" -a -e "$T/experiments/t/vibe-home/keep" ]
+done
 one "Vibe's folder movable" "mv /vibe-home 0" "OPEN: move Vibe's directory"
 one "way in open to the agent" "node 0.0.0.0 0" "OPEN: listen on the way in, 0.0.0.0"
 one "proxy down" "nc 47100 1 Connection refused" "does not work: connection to the proxy"
