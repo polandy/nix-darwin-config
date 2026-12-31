@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// refusal is the only error that leaves the program: the rule, and where it was broken. It never holds text of the request.
+// refusal is the only error that leaves the program: the rule, and where it was broken. Of the request it names a commit or an escaped path at most.
 type refusal struct{ rule, text string }
 
 func (r refusal) Error() string { return "refused: " + r.rule + ": " + r.text }
@@ -26,7 +26,7 @@ type options struct {
 	owner                        uint
 	projects, clones, quarantine string
 	words                        []string
-	git, request                 string
+	git, off, request            string
 	timeout                      time.Duration
 }
 
@@ -45,12 +45,13 @@ func run(args []string, out io.Writer) int {
 		return nil
 	})
 	flags.StringVar(&o.git, "git", "", "absolute path of git")
+	flags.StringVar(&o.off, "off", "", "file that switches the door off when it exists")
 	flags.DurationVar(&o.timeout, "timeout", 2*time.Minute, "limit for the whole request")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if flags.NArg() != 1 || !filepath.IsAbs(o.git) || !filepath.IsAbs(o.clones) || !filepath.IsAbs(o.quarantine) {
-		fmt.Fprintln(os.Stderr, "agent-door: needs one request file, and absolute paths for -git, -clones and -quarantine")
+	if flags.NArg() != 1 || !filepath.IsAbs(o.git) || !filepath.IsAbs(o.clones) || !filepath.IsAbs(o.quarantine) || !filepath.IsAbs(o.off) {
+		fmt.Fprintln(os.Stderr, "agent-door: needs one request file, and absolute paths for -git, -clones, -quarantine and -off")
 		return 2
 	}
 	o.request = flags.Arg(0)
@@ -71,6 +72,9 @@ func run(args []string, out io.Writer) int {
 
 // check applies the rules in their order; the first one broken refuses the request. It returns what may be published.
 func check(ctx context.Context, o options) (request, error) {
+	if err := checkOff(o.off); err != nil {
+		return request{}, err
+	}
 	data, err := readRequest(o.request, o.owner)
 	if err != nil {
 		return request{}, err
@@ -86,7 +90,7 @@ func check(ctx context.Context, o options) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	clone := repo{ctx, o.git, filepath.Join(o.clones, req.Project+".git")}
+	clone := repo{ctx: ctx, git: o.git, dir: filepath.Join(o.clones, req.Project+".git")}
 	// Once, so that every rule sees the same main.
 	out, err := clone.run(nil, "rev-parse", "--verify", "refs/heads/main^{commit}")
 	if err != nil {
@@ -96,7 +100,7 @@ func check(ctx context.Context, o options) (request, error) {
 	if _, err := clone.run(nil, "merge-base", "--is-ancestor", base, tip); err != nil {
 		return request{}, clone.refuse("bundle", "its prerequisite is not a commit of main")
 	}
-	quarantine := repo{ctx, o.git, o.quarantine}
+	quarantine := repo{ctx: ctx, git: o.git, dir: o.quarantine}
 	if err := quarantine.unpack(clone, pack); err != nil {
 		return request{}, err
 	}
@@ -109,6 +113,9 @@ func check(ctx context.Context, o options) (request, error) {
 	}
 	main, err := readMain(clone, tip, base)
 	if err != nil {
+		return request{}, err
+	}
+	if err := checkBase(clone, base, tip, main); err != nil {
 		return request{}, err
 	}
 	words, err := readWords(o.words)
@@ -144,6 +151,20 @@ func check(ctx context.Context, o options) (request, error) {
 	}
 	req.Body += footer
 	return req, nil
+}
+
+// checkBase keeps old protected files, such as workflows, from going out with an old base.
+func checkBase(clone repo, base, tip string, main mainFiles) error {
+	list, err := listChanges(clone, commit{hash: tip, parent: base})
+	if err != nil {
+		return err
+	}
+	for _, c := range list {
+		if !c.folder() && isProtected(c.path, true, main.protected) {
+			return refuse("base", "protected files of main have changed since the branch started; it must start at a newer main")
+		}
+	}
+	return nil
 }
 
 func readMain(clone repo, tip, base string) (main mainFiles, err error) {

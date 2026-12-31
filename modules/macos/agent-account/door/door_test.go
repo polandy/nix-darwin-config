@@ -173,7 +173,7 @@ func (f *fixture) door() string {
 	}
 	args := append([]string{
 		"-owner", fmt.Sprint(os.Getuid()), "-projects", f.dir + "/projects.json", "-clones", f.dir + "/clones",
-		"-quarantine", f.dir + "/quarantine", "-git", f.git,
+		"-quarantine", f.dir + "/quarantine", "-git", f.git, "-off", f.dir + "/door-off",
 		"-words", f.dir + "/words", "-words", f.dir + "/more-words",
 	}, f.flags...)
 	var out bytes.Buffer
@@ -231,10 +231,11 @@ func (f *fixture) chain(n int) string {
 
 func TestRules(t *testing.T) {
 	const (
-		notV2   = "refused: bundle: it is not a bundle of version 2"
-		message = `refused: commits: TIP has a message that is not one line like "fix(scope): what it does", in plain letters, without a sign such as # or @`
-		oddMode = "refused: pack: git index-pack --strict does not accept it"
-		badLine = "refused: file: its first line is not one JSON object with exactly the expected fields, each once and a string"
+		notV2     = "refused: bundle: it is not a bundle of version 2"
+		message   = `refused: commits: TIP has a message that is not one line like "fix(scope): what it does", in plain letters, without a sign such as # or @`
+		staleBase = "refused: base: protected files of main have changed since the branch started; it must start at a newer main"
+		oddMode   = "refused: pack: git index-pack --strict does not accept it"
+		badLine   = "refused: file: its first line is not one JSON object with exactly the expected fields, each once and a string"
 	)
 	for _, test := range []struct {
 		name, want string
@@ -242,6 +243,10 @@ func TestRules(t *testing.T) {
 	}{
 		{"good", good, func(f *fixture) {}},
 		{"30 commits", strings.Replace(good, "Commits: 1", "Commits: 30", 1), func(f *fixture) { f.offer(f.chain(30)) }},
+
+		{"off", "refused: off: the door is switched off", func(f *fixture) { f.write("door-off", "") }},
+		{"off, before the request is read", "refused: off: the door is switched off", func(f *fixture) { f.write("door-off", ""); f.file = []byte("{}") }},
+		{"off file in no folder", "refused: off: it cannot be seen whether the door is switched off", func(f *fixture) { f.flags = []string{"-off", f.dir + "/none/door-off"} }},
 
 		{"link", "refused: file: it cannot be opened, or is a link", func(f *fixture) {
 			f.write("elsewhere", "")
@@ -315,6 +320,7 @@ func TestRules(t *testing.T) {
 			f.replace(f.tip+" refs", f.base+" refs")
 			f.req["commit"] = f.base
 		}},
+		{"large commit", "refused: commits: TIP cannot be read, or is too large", func(f *fixture) { f.offer(f.commit(strings.Repeat("a", maxCommit), f.base)) }},
 		{"tag", "refused: commits: TIP is not a commit", func(f *fixture) {
 			f.offer(f.object(f.agent, "tag", "object "+f.tip+"\ntype commit\ntag x\ntagger "+who+"\n\nx\n"))
 		}},
@@ -370,6 +376,18 @@ func TestRules(t *testing.T) {
 			f.mainWith(entry{"100644", ".github/agent-protected", "# nothing\n"})
 		}},
 
+		{"base before a protected file changed", staleBase, func(f *fixture) { f.mainWith(entry{"100644", ".github/workflows/ci.yml", "new\n"}) }},
+		{"base before a file of the project's list changed", staleBase, func(f *fixture) { f.mainWith(entry{"0", "e2e/helper.ts", ""}) }},
+		{"base before another file changed", good, func(f *fixture) { f.mainWith(entry{"100644", "src/a.ts", "new\n"}) }},
+
+		{"very many files", "refused: size: the changes of TIP cannot be listed, or are too many", func(f *fixture) {
+			blob, list := f.object(f.agent, "blob", "x\n"), ""
+			for i := range maxList / 80 {
+				list += fmt.Sprintf("100644 blob %s\t%d\n", blob, i)
+			}
+			f.tree = f.run(f.agent, list, "mktree")
+			f.offer(f.commit("fix: correct the text", f.base))
+		}},
 		{"61 files", "refused: size: 61 files are changed, more than 60", func(f *fixture) {
 			var entries []entry
 			for i := range 61 {
@@ -394,6 +412,7 @@ func TestRules(t *testing.T) {
 		{"word with an accent", `refused: words: an added line of "new" in TIP contains a private word`, func(f *fixture) { f.change(entry{"100644", "new", "GRU\u0308NWALD"}) }},
 		{"word with an invisible character", `refused: words: an added line of "new" in TIP contains a private word`, func(f *fixture) { f.change(entry{"100644", "new", "home\u200b.exa\u00admple"}) }},
 		{"word in a path", "refused: words: a path in TIP contains a private word", func(f *fixture) { f.change(entry{"100644", "home.example/x", "x\n"}) }},
+		{"word in a protected path", "refused: words: a path in TIP contains a private word", func(f *fixture) { f.change(entry{"100644", ".home.example", "x\n"}) }},
 		{"word in the title", "refused: words: the title contains a private word", func(f *fixture) { f.req["title"] = "fix: at Home.Example" }},
 		{"word in the body", "refused: words: the body contains a private word", func(f *fixture) { f.req["body"] = "\uff28ome.example" }},
 		{"word split by Markdown", "refused: words: the body contains a private word", func(f *fixture) { f.req["body"] = "home.**example**" }},
@@ -454,6 +473,21 @@ func TestMiddlePath(t *testing.T) {
 	}
 }
 
+// Files are counted as each commit is read: the second one, with a protected path, is never listed.
+func TestFilesAreCountedPerCommit(t *testing.T) {
+	f := newFixture(t)
+	var entries []entry
+	for i := range maxFiles + 1 {
+		entries = append(entries, entry{"100644", fmt.Sprintf("new/%d", i), "x\n"})
+	}
+	f.change(entries...)
+	f.tree = f.treeOf(f.agent, f.tip, entry{"100644", "package.json", "{}\n"})
+	f.offer(f.commit("fix: more", f.tip))
+	if got, want := f.door(), "refused: size: 61 files are changed, more than 60"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 func TestIsProtected(t *testing.T) {
 	list, err := parseProtected("scripts/\r\n*.svelte\nsrc/ci-*\nexisting:e2e/\n!e2e/*.spec.ts\n!package.json/x\n")
 	if err != nil {
@@ -472,6 +506,8 @@ func TestIsProtected(t *testing.T) {
 		{"package.json/x", false, true},
 		{"sub/bun.lock", false, true},
 		{"pnpm-lock.yaml", false, true},
+		{"app/gradle.lockfile", false, true},
+		{"src/packages.lock.json", false, true},
 		{"Dockerfile.dev", false, true},
 		{"a/deploy.SH", false, true},
 		{"scripts/a/b.ts", false, true},
@@ -566,13 +602,13 @@ func TestEnvironmentDoesNotReachGit(t *testing.T) {
 func TestGitOutputIsLimited(t *testing.T) {
 	f := newFixture(t)
 	blob := f.object(f.clone, "blob", strings.Repeat("a", maxOutput+1))
-	if _, err := (repo{t.Context(), f.git, f.clone}).run(nil, "cat-file", "blob", blob); err == nil {
+	if _, err := (repo{ctx: t.Context(), git: f.git, dir: f.clone}).run(nil, "cat-file", "blob", blob); err == nil {
 		t.Error("more output than allowed was accepted")
 	}
 }
 
 func TestArguments(t *testing.T) {
-	for _, args := range [][]string{{}, {"-git", "git", "-clones", "/c", "-quarantine", "/q", "request"}, {"-unknown", "request"}} {
+	for _, args := range [][]string{{}, {"-git", "git", "-clones", "/c", "-quarantine", "/q", "-off", "/o", "request"}, {"-git", "/g", "-clones", "/c", "-quarantine", "/q", "request"}, {"-unknown", "request"}} {
 		var out bytes.Buffer
 		if code := run(args, &out); code != 2 || out.Len() != 0 {
 			t.Errorf("%q: exit code %d, output %q", args, code, &out)
