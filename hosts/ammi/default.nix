@@ -77,7 +77,10 @@
   };
 
   # Host-local files, the hosts it may reach and the check: docs/user/ammi.md.
-  my.agentAccount.enable = true;
+  my.agentAccount = {
+    enable = true;
+    playwrightBrowsers = pkgs.callPackage ../../pkgs/playwright-browsers.nix { };
+  };
 
   # herdr CLI and server, so agents on other hosts can spawn workers here.
   homebrew.brews = [ "herdr" ];
