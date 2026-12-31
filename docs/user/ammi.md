@@ -428,33 +428,43 @@ agent-run refresh workspace/<project> <absolute path>/p.bundle <commit>
 agent-run result workspace/<project> <absolute path of a new file>
 ```
 
-`result` holds only what is committed on `agent/<project>`; for a worktree, see below. To remove a project, first remove its worktrees in the app, then `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
+`result` holds only what is committed on `agent/<project>`; for a worktree, see below. To remove a project, first [remove its worktrees](#tasks-in-parallel), then `rm -rf ~/tasks/workspace/s/<project> ~/tasks/workspace/ro/<project>.commit` as `agent`.
 
 #### Tasks in parallel
 
 Each task can have a git worktree, a branch and ports of its own, up to four at a time in all projects. Two work at once; the model server lets the others wait. Design: [agent-tasks.md](../dev/agent-tasks.md).
 
-**Set once**
+For a project that was there before this, once: `agent-run refresh workspace/<project> ...` as above, also with the commit it already has. It sets the `origin/main` that tasks start from.
 
-1. For a project that was there before this: `agent-run refresh workspace/<project> ...` as above, also with the commit it already has. It sets the `origin/main` that tasks start from.
-2. In the app, for each project: "Edit project", "Worktree startup script": `task-start`.
-3. On each device: Settings, "Default environment": "New worktree".
+**Start, native app**: nothing to set. Open the project, start a session, write the task. The agent is told to make a worktree with a short name such as `fix-login` before it changes anything (`task-new`), and to move the session there. It says the folder and the branch, `agent/fix-login`; you can also give the name in the task. A question that changes nothing gets no worktree.
 
-**Start**: open the project, New session, under "Run session in" choose "New worktree" (preselected after step 3), write the task. The worktree gets a name such as `kind-panda`, the branch `agent/kind-panda`, and the packages of the lock file. It starts from the commit of the last `new` or `refresh`, not from the main checkout, so `refresh` first when main has moved. If that fails, the app shows why and no worktree is left:
+**Start, web app**, the second way: OpenCode makes the worktree before the agent begins. Set once:
+
+1. For each project: "Edit project", "Worktree startup script": `task-start`.
+2. On each device: Settings, "Default environment": "New worktree".
+
+Then New session, under "Run session in" choose "New worktree" (preselected after step 2), write the task. The worktree gets a name such as `kind-panda`. With "Local repository" it goes as in the native app.
+
+Either way the worktree has the packages of the lock file and starts from the commit of the last `new` or `refresh`, not from the main checkout, so `refresh` first when main has moved. If that fails, the web app or the agent says why and no worktree is left:
 
 | Message | Do |
 |---------|----|
 | `4 tasks are open, remove one first` | Remove a worktree, see below |
-| `no origin/main: run agent-run refresh for this project` | Step 1 |
-| `a branch named ... already exists` | Try again, the next name is another. It is the kept branch of a removed worktree: delete old ones, see below |
+| `no origin/main: run agent-run refresh for this project` | The `refresh` above |
+| `the name '...' is taken, choose another` | The agent takes another name. A removed worktree's branch keeps its name taken: delete old ones, see below |
+| `a branch named ... already exists` | The same in the web app: try again, the next name is another |
 
-**Find it again**: in the session list, by its title. The name of the worktree is in the session, under Settings, "Worktrees", and in `agent-run exec workspace/<project> -- git worktree list`.
+**Find it again**: in the session list, by its title. The name of the worktree is in the web app in the session, under Settings, "Worktrees", and in `agent-run exec workspace/<project> -- git worktree list`.
 
-**Take it out**: `agent-run result workspace/<project> kind-panda <absolute path of a new file>`, then `git fetch <file> agent/kind-panda` on your machine.
+**Take it out**: `agent-run result workspace/<project> fix-login <absolute path of a new file>`, then `git fetch <file> agent/fix-login` on your machine.
 
-**Remove it**: Settings, "Worktrees", delete. That frees its place and its ports. Work that is not committed is lost; the app warns. The sessions stay, and so does the branch, whatever the app says: `result` still works. To delete that too: `agent-run exec workspace/<project> -- git branch -D agent/kind-panda`.
+**Remove it**, whichever way it was made. That frees its place and its ports:
 
-A session in the main checkout ("Local repository") works as before.
+- Native app: tell the agent to remove the task.
+- `agent-run exec workspace/<project> -- task-remove fix-login`. It refuses when there is work that is not committed; `--force` before the name deletes that work.
+- Web app: Settings, "Worktrees", delete. Work that is not committed is lost; the app warns.
+
+The sessions stay, and so does the branch, whatever the web app says: `result` still works. To delete that too: `agent-run exec workspace/<project> -- git branch -D agent/fix-login`.
 
 #### Good to know
 

@@ -177,6 +177,13 @@ let
     text = builtins.readFile ./task-start.sh;
   };
 
+  # task-new and task-remove: for an app that cannot make worktrees.
+  taskCommand = name: pkgs.writeShellApplication {
+    inherit name;
+    runtimeInputs = [ pkgs.coreutils pkgs.gnugrep pkgs.git taskStart ];
+    text = builtins.readFile ./task-checkout.sh + builtins.readFile (./. + "/${name}.sh");
+  };
+
   # Everything opencode reads as its own settings; read-only, because it is in the store.
   opencodeConfig = pkgs.linkFarm "agent-opencode-config" {
     "opencode.json" = (pkgs.formats.json { }).generate "opencode.json" ({
@@ -245,7 +252,7 @@ let
       PROFILE = ./profile.sb;
       PROBES = ./probes.sh;
       CONFIG = vibeConfig;
-      BOX_PATH = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ] ++ lib.optionals cfg.opencode.enable [ pkgs.opencode taskStart ])}:/usr/bin:/bin";
+      BOX_PATH = "${lib.makeBinPath ([ pkgs.mistral-vibe pkgs.bun pkgs.nodejs_24 pkgs.git pkgs.ripgrep pkgs.jq ] ++ lib.optionals cfg.opencode.enable [ pkgs.opencode taskStart (taskCommand "task-new") (taskCommand "task-remove") ])}:/usr/bin:/bin";
       BROWSERS = lib.optionalString (cfg.playwrightBrowsers != null) cfg.playwrightBrowsers;
       PROXY_PORT = toString ports.proxy;
       MODEL_URL = modelUrl;
