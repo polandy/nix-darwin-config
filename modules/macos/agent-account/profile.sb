@@ -1,7 +1,7 @@
 (version 1)
 (deny default)
 (import "system.sb")
-; T = task directory. agent-run probes these walls before every command.
+; T = the sandbox's directory, ABOVE = the one it is in, BASE_COMMITS and VIBE = folders in T. agent-run probes these walls before every command.
 (allow process-fork)
 (allow process-exec*)
 (allow sysctl-read)
@@ -15,12 +15,12 @@
   (subpath "/private/etc") (subpath "/private/var/db/timezone")
   (literal "/private/var/db/xcode_select_link") (subpath "/private/var/select"))
 (allow file-read-metadata
-  (literal "/Users") (literal "/Users/agent") (literal "/Users/agent/tasks")
+  (literal "/Users") (literal "/Users/agent") (literal (param "ABOVE"))
   (literal "/private") (literal "/private/var") (literal "/private/var/db") (literal "/var") (literal "/tmp") (literal "/etc") (literal "/nix"))
 (allow file-read* file-write* (subpath (param "T")))
-(deny file-write* (subpath (string-append (param "T") "/ro")))
+(deny file-write* (subpath (param "BASE_COMMITS")))
 ; agent-run links the config here from outside the sandbox: no name may be replaced, and .env would override it
-(deny file-write* (literal (string-append (param "T") "/vibe")) (literal (string-append (param "T") "/vibe/config.toml")) (literal (string-append (param "T") "/vibe/.env")))
+(deny file-write* (literal (param "VIBE")) (literal (string-append (param "VIBE") "/config.toml")) (literal (string-append (param "VIBE") "/.env")))
 (allow file-read* file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))
 (allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))
 (allow pseudo-tty)

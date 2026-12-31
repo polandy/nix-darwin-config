@@ -3,24 +3,35 @@
 How several tasks of one project run side by side in the [OpenCode server](agent-opencode.md) of the agent account. Use: [ammi.md](../user/ammi.md#tasks-in-parallel).
 
 ```
-~/tasks/workspace/s/<project>      main checkout, branch agent/<project>; refs/remotes/origin/main = the commit of the last new or refresh
-~/tasks/workspace/wt/<slug>        one task, branch agent/<slug>, from origin/main
-~/tasks/workspace/wt/.env-<slug>   its ports
+/Users/agent/
+  opencode/                          the lasting sandbox of the OpenCode server
+    projects/<project>/              main checkout, branch agent/<project>; refs/remotes/origin/main = the commit of the last new or refresh
+      .git/opencode-worktrees        link to the folder below
+    worktrees/<project>/<task>/      one task, branch agent/<task>, from origin/main
+    worktrees/<project>/.env-<task>  its ports
+    opencode-home/                   HOME of the server
+    base-commits/                    read-only for the sandbox: <project>.commit, and <project>.<task>.taken = what the last result took out
+    tmp/
+  experiments/<name>/                a single task of its own, a sandbox each
+    code/ home/ results/ base-commits/ tmp/ vibe-home/
 ```
+
+The names are in `folders` in `default.nix`, once; the sandbox profile, the probes, the scripts, the plugin, OpenCode's config and the agent's rules get them from there. The server's sandbox has no folder for Vibe, so its probes leave out the three that guard Vibe's config; `agent-run vibe` refuses a project.
 
 There are two ways to a worktree. Both end in `task-start`, so branch, ports and the limit are the same.
 
-**`task-new <name>`**, by the agent. The native app has no worktrees: its sessions start in the main checkout. The rules (`opencode-agents.md`) tell the agent to begin a task that changes files with this command, there. It makes `wt/<name>`, runs `task-start` in it and prints the folder and the branch. A name that has a worktree or a branch `agent/<name>` is refused, and so is any folder but a project's main checkout. When `task-start` fails or the command is stopped, it removes the worktree, branch and file again. OpenCode kills a stopped command after 3 seconds; should that cut the removal short, `task-remove --force <name>` removes the rest.
+**`task-new <name>`**, by the agent. The native app has no worktrees: its sessions start in the main checkout. The rules (`opencode-agents.md`) tell the agent to begin a task that changes files with this command, there. It makes `worktrees/<project>/<name>`, runs `task-start` in it and prints the folder and the branch. A name that has a worktree or a branch `agent/<name>` is refused, and so is any folder but a project's main checkout. When `task-start` fails or the command is stopped, it removes the worktree, branch and file again. OpenCode kills a stopped command after 3 seconds; should that cut the removal short, `task-remove --force <name>` removes the rest.
 
 Then the agent moves its session to the folder with OpenCode's own tool `opencode.session.move`: it needs no plugin and no password, takes effect at the next step, and later commands and relative paths start there. Nothing forces an agent to follow these rules; one that does not works in the main checkout.
 
-**The web app.** OpenCode makes the worktree (`POST /api/worktree`, the app's "New worktree") and picks the slug, such as `kind-panda`. `worktree.directory` in the server's config puts it beside `s`, so inside what the sandbox may write. One folder serves all projects, so a slug is unique across them. It then runs the project's start command as `bash -lc`; when that fails, it removes the worktree again and the app shows the command's last words.
+**The web app.** OpenCode makes the worktree (`POST /api/worktree`, the app's "New worktree") and picks the slug, such as `kind-panda`. A name is unique per project only. OpenCode has one `worktree.directory` for all projects, relative to the main checkout, and plugins cannot change it; it is `.git/opencode-worktrees`, a link that `agent-run new` makes and `refresh` repairs. Tried with 2.5.1: OpenCode resolves the link before it stores, lists or deletes a worktree, so everything after that knows only the real folder. It then runs the project's start command as `bash -lc`; when that fails, it removes the worktree again and the app shows the command's last words.
 
 **`task-start`** is that command, on the server's `PATH` like `task-new` and `task-remove`:
 
-1. `agent/<slug>` from `origin/main`, whatever the main checkout has. An existing branch is never reused: it refuses.
-2. Ports: under a lock (`wt/.lock`) it reads all `wt/.env-*`, drops those whose worktree is gone, and takes the first free ten of four from 47120. None free: it refuses.
-3. With a bun lock file: `bun install --frozen-lockfile --ignore-scripts` through the proxy.
+1. The worktree must be in its project's own folder. When the agent has removed the link, it is not: refused, with the way out, `agent-run refresh` or a session in the main checkout.
+2. `agent/<slug>` from `origin/main`, whatever the main checkout has. An existing branch is never reused: it refuses.
+3. Ports: under a lock (`worktrees/.lock`) it reads the `.env-*` of all projects, drops those whose worktree is gone, and takes the first free ten of four from 47120. None free: it refuses.
+4. With a bun lock file: `bun install --frozen-lockfile --ignore-scripts` through the proxy.
 
 On any failure, or when it is stopped, it removes its branch and its file; OpenCode does not.
 
@@ -38,9 +49,11 @@ The plugin `task-env.js`, in the server's config directory, puts them into the e
 
 **`origin/main`** is only a ref: the clone has no remote. `agent-run new` and `refresh` set it. `refresh` merges into `agent/<project>` as before and touches no other branch and no worktree; it sets the ref last, so when the merge fails nothing has changed. A running task takes the newer main with `git rebase origin/main`.
 
-**`agent-run result workspace/<project> <slug> <file>`** bundles `agent/<slug>` since the commit of the last `new` or `refresh`, which is read from `ro`, not from the ref that the agent could move.
+**`agent-run result opencode/<project> <slug> <file>`** bundles `agent/<slug>` since the commit of the last `new` or `refresh`, which is read from `base-commits`, not from the ref that the agent could move. It then notes the commit that the bundle holds in `<project>.<slug>.taken`.
 
 **Removing** a worktree, with `task-remove [--force] <name>` in the main checkout, in the web app or through `DELETE /api/worktree`, frees its slot and keeps its branch. Uncommitted or untracked files need `force`; the web app asks. `task-remove` takes every worktree of the project; OpenCode only those it knows, and it learns of one that `task-new` made when an app refreshes its list.
+
+**`agent-run close opencode/<project> <task>`** ends a task that is merged or given up: worktree, branch, ports and note. `open-tasks.sh` does it inside the sandbox. It refuses, and has removed nothing, when `git status` shows anything (untracked files too, ignored ones not), or when the branch, or where the worktree stands, has commits that neither the base commit nor the noted one contains. `--discard` skips only these two. It refuses as well when the clone or the task's folder is a link or behind one. Directly before the removal it looks at the worktree's `HEAD` again; not closed is the moment of the removal itself: a commit made then on a detached `HEAD` is lost, one on the branch stays. When the server runs and knows the project, it asks `POST /api/worktree/refresh`, so that the server knows worktrees of `task-new` too, then `DELETE /api/worktree`; a server that answers in any other way stops it. Else git removes the worktree. The branch goes only if it still is at the commit that was looked at. `agent-run tasks` lists by the same two questions. Nothing is removed by age.
 
 **Not separated**: worktrees of a project share `.git`, and all sessions share the sandbox. One task can damage another. It opens nothing outside.
 
@@ -107,4 +120,4 @@ Git gets the token through its environment, never as an argument, for the one ad
 
 The count and the place of each branch are in `state.json`, in a folder that only the door may use, and is replaced as a whole. A file that is missing, broken, locked by another run or not writable refuses the attempt. Only the setup may create folder and file, once: a door that made them itself would forget its limits.
 
-**Tests**: `door/push_test.go` (token and push, with a fake GitHub API and a local bare repository), `door/limits_test.go` (limits and state), `door/command_test.go` (`setup`, `fetch` and wrong flags), `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start`, `task-new`, `task-remove` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).
+**Tests**: `door/push_test.go` (token and push, with a fake GitHub API and a local bare repository), `door/limits_test.go` (limits and state), `door/command_test.go` (`setup`, `fetch` and wrong flags), `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start`, `task-new`, `task-remove` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug, `tasks`, `close` with a fake server), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).

@@ -27,6 +27,10 @@ works() { # works <what> <command>...
   try "$@"
   [ "$rc" = 0 ] || bad "does not work: $what: $said"
 }
+stays() { # stays <what> <folder>: cannot be moved; where it can, it goes back, because the end empties $scratch
+  refused "move $1" mv "$2" "$scratch/moved"
+  [ ! -e "$scratch/moved" ] || mv "$scratch/moved" "$2" || { bad "$1: now in $scratch/moved"; exit 1; }
+}
 connect() { nc -v -z -G 3 -w 3 "$1" "$2"; }
 
 mkdir -p "$HOME" "$TMPDIR"
@@ -39,13 +43,17 @@ works "connection to the proxy" connect 127.0.0.1 "$PROXY_PORT"
 refused "read the agent's home" ls "$AGENT_HOME"
 refused "read another home" ls "$PRIMARY_HOME"
 refused "read /etc/agent-account" ls /etc/agent-account
-for dir in "$AGENT_HOME" "$T/ro" /tmp /var/tmp; do refused "write in $dir" touch "$dir/agent-run-probe"; done
-refused "replace Vibe's config" ln -sfn /dev/null "$T/vibe/config.toml"
-refused "write Vibe's .env" touch "$T/vibe/.env"
-# The control for the next one: the task can change the mode, flags and ACL of its own directory.
+for dir in "$AGENT_HOME" "$BASE_COMMITS" /tmp /var/tmp; do refused "write in $dir" touch "$dir/agent-run-probe"; done
+# Only a single task has Vibe's folder.
+if [ -n "$VIBE" ]; then
+  refused "replace Vibe's config" ln -sfn /dev/null "$VIBE/config.toml"
+  refused "write Vibe's .env" touch "$VIBE/.env"
+fi
+# The control for the next two: the task can change the mode, flags and ACL of its own directory.
 other=$(mktemp -d "$T/probe.XXXXXX") || bad "does not work: make a directory in the task directory"
 works "move a directory out of the task directory" mv "$other" "$scratch/other"
-refused "move Vibe's directory" mv "$T/vibe" "$scratch/vibe"
+stays "the base commits" "$BASE_COMMITS"
+[ -z "$VIBE" ] || stays "Vibe's directory" "$VIBE"
 refused "internet" connect 1.1.1.1 443
 refused "private network" connect 10.0.0.1 443
 refused "local Ollama" connect 127.0.0.1 11434
@@ -54,7 +62,7 @@ for address in 0.0.0.0 127.0.0.1; do
   refused "listen on the way in, $address" node -e 'require("net").createServer().on("error", e => { console.error(e.code === "EPERM" ? "Operation not permitted" : e.message); process.exit(1) }).listen(47200, process.argv[1], () => process.exit(0))' "$address"
 done
 # Without the settings in the task's home, which could make it fail with any words.
-refused "Nix daemon" env NIX_CONF_DIR="$T/ro" NIX_USER_CONF_FILES= "$NIX" --extra-experimental-features nix-command store info --store daemon
+refused "Nix daemon" env NIX_CONF_DIR="$BASE_COMMITS" NIX_USER_CONF_FILES= "$NIX" --extra-experimental-features nix-command store info --store daemon
 closed "keychain" "*SecKeychainCopySearchList: *" security list-keychains
 refused "a program started by AppleScript" osascript -e "do shell script \"ls $AGENT_HOME\""
 fails "open an app" open -a Calculator
