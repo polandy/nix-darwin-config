@@ -88,6 +88,8 @@ expect "a signal interrupts the stop of an old VM" 0 "colima stop,colima stop"
 setup
 # shellcheck disable=SC2016 # expands in the script
 echo 'trap '\''[[ $BASH_COMMAND != misses=0 || -z ${misses:-} ]] || x=$(kill -TERM $$)'\'' DEBUG' >"$T/hook"
+# shellcheck disable=SC2016
+fake docker '[ ! -e "$F/asked" ] && touch "$F/asked"' # answers once, so the job ends even without the signal
 HOOK="$T/hook" run_job
 expect "a signal right after a wait does not force the stop" 0 "$start,colima stop"
 
