@@ -30,7 +30,7 @@ The two parallel requests per model are for a background job beside a chat. Two 
 
 Nothing enforces ComfyUI's share: it has no limit of its own on a Mac, and it keeps its models loaded when idle, see [below](#comfyui).
 
-Disk: the chat model takes about 17 GB in `~/.ollama/models`, ComfyUI's models about 21 GB in `/var/lib/comfyui/models`. The bootstrap script downloads only the chat model; the rest of the disk stays free for the second engine's models.
+Disk: the chat model takes about 17 GB in `~/.ollama/models`, ComfyUI's models about 29 GB in `/var/lib/comfyui/models`. The bootstrap script downloads only the chat model; the rest of the disk stays free for the second engine's models.
 
 ## Design decisions
 
@@ -49,10 +49,14 @@ Disk: the chat model takes about 17 GB in `~/.ollama/models`, ComfyUI's models a
 - **The filter first:** it shares the allowlist module with Ollama and starts only once its own pf anchor is loaded. `allowedClientsFile` has no default, so the module does not evaluate without one.
 - **`--offline` and `--disable-all-custom-nodes`:** no partner nodes, no custom nodes, and the web interface loads nothing from the internet. ComfyUI-Manager is off unless asked for. `--offline` is no network block for the server process.
 - **`--cache-classic`:** keeps the results of the last workflow only. The default cache grows until the Mac is short of memory, which would hit Ollama.
-- **Models are fetched by hand** (`comfyui-models`), like Ollama's: a switch should not start a download of 21 GB in the background, and an error is seen at once. They are not in the nix store: they would sit in it a second time during the download and be fetched again after a garbage collection.
+- **Models are fetched by hand** (`comfyui-models`), like Ollama's: a switch should not start a download of 29 GB in the background, and an error is seen at once. They are not in the nix store: they would sit in it a second time during the download and be fetched again after a garbage collection.
 - **Gap: idle memory.** ComfyUI has no setting that unloads models after a while, only the call `POST /free`. A client can send it after an image; there is no watcher for it here.
 
 Measured on `amst` with ComfyUI 0.45.4 and Z-Image-Turbo (bf16), 1024x1024, 9 steps, two Ollama models loaded beside it: 30 seconds for the first image including the model load, 7 for the next.
+
+Licences: Z-Image-Turbo and FLUX.2 klein 4B are Apache-2.0. The FLUX.2 VAE comes from `Comfy-Org/flux2-dev`, the file ComfyUI's klein workflow names. That repository is labelled non-commercial because of the dev model in it; the VAE itself is released under Apache-2.0 ([Black Forest Labs](https://github.com/black-forest-labs/flux2#flux2-autoencoder)).
+
+FLUX.2 klein 4B is not measured on `amst` yet. Its files are smaller, 16 GB with the shared text encoder against 21 GB for Z-Image-Turbo, so it should fit the same share of the memory plan; reference pictures and a change from one model to the other can add to that.
 
 Tests: `modules/macos/comfyui/tests`, against fake commands.
 
