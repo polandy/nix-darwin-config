@@ -1,17 +1,17 @@
-# `task-start`: a project's start command in OpenCode, run in each new worktree, inside the sandbox (docs/dev/agent-tasks.md).
+# `task-start`: a project's start command in OpenCode, run in each new worktree, there also by task-new, inside the sandbox (docs/dev/agent-tasks.md).
 die() { echo "task-start: $1" >&2; exit 1; }
 
 worktree=${OPENCODE_WORKTREE_PATH-}
-[ -n "$worktree" ] || die "only OpenCode runs this, in a new worktree"
+[ -n "$worktree" ] || die "only OpenCode and task-new run this, in a new worktree"
 cd "$worktree"
 slug=$(basename "$worktree") wt=$(dirname "$worktree")
 branch=agent/$slug env=$wt/.env-$slug made=""
 [[ $slug =~ ^[a-z0-9-]+$ ]] || die "'$slug' is not [a-z0-9-]+"
 git show-ref -q --verify refs/remotes/origin/main || die "no origin/main: run agent-run refresh for this project"
 
-# OpenCode removes the worktree of a failed start, but neither branch nor file.
+# The caller removes the worktree of a failed start, but neither branch nor file.
 undo() {
-  [ $? != 0 ] && [ -n "$made" ] || return 0
+  [ -n "$made" ] || return 0
   rm -f "$env"
   git switch -q --detach && git branch -q -D "$branch"
 }
@@ -36,3 +36,4 @@ exec 9>&-
 if [ -f bun.lock ] || [ -f bun.lockb ]; then
   HTTPS_PROXY="http://127.0.0.1:$PROXY_PORT" bun install --frozen-lockfile --ignore-scripts
 fi
+made=""

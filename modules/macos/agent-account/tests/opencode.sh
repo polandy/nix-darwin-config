@@ -127,6 +127,26 @@ new_task() { api -d "{\"projectID\":\"$project\"}" http://127.0.0.1:47200/api/wo
 remove_task() { api -o "$S/removed" -w '%{http_code}' -X DELETE -d "{\"projectID\":\"$project\",\"directory\":\"$1\",\"force\":$2}" http://127.0.0.1:47200/api/worktree; }
 main=$(git -C "$S/repo" rev-parse HEAD)
 as_agent git -C "$C" commit -q --allow-empty -m "the main checkout moved on"
+
+# As the native app has it: the session starts in the main checkout, and the agent makes the worktree and moves there.
+own=$W/wt/own-task
+session=$(api -f -d "{\"location\":{\"directory\":\"$C\"}}" http://127.0.0.1:47200/api/session | jq -er '.id // .data.id')
+in_session() { api -f -o /dev/null -d "$(jq -n --arg c "$1" '{command: $c}')" "http://127.0.0.1:47200/api/session/$session/shell"; }
+move() { api -f -o /dev/null -d "{\"directory\":\"$1\"}" "http://127.0.0.1:47200/api/session/$session/move"; }
+in_session 'task-new own-task >made.out 2>&1; touch made'
+until as_agent test -e "$C/made"; do :; done
+as_agent cat "$C/made.out" | tee /dev/stderr | grep "^$own .*agent/own-task"
+as_agent test -e "$own/node_modules/dep/package.json"
+move "$own"
+in_session 'pwd >where; env | grep ^E2E_PORT= >>where; touch moved'
+until as_agent test -e "$own/moved"; do :; done
+[ "$(as_agent cat "$own/where" | tr '\n' ' ')" = "$own E2E_PORT=47120 " ]
+move "$C"
+in_session 'task-remove own-task >kept.out 2>&1; task-remove --force own-task >removed.out 2>&1; touch removed'
+until as_agent test -e "$C/removed"; do :; done
+as_agent grep "modified or untracked" "$C/kept.out"
+as_agent test ! -e "$own"
+
 new_task | tee "$S/task"
 task=$(jq -er .directory "$S/task")
 slug=${task##*/}

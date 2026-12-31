@@ -1,6 +1,13 @@
 - Read `AGENTS.md`, or else `CLAUDE.md`, in the root of the project before you start, and follow it. It is not loaded by itself.
-- Commit your work on the branch that is checked out: only commits on it are taken out. Do not switch branches. In `wt/<task>`, a worktree of your own, it is `agent/<task>`; in `s/<project>` it is `agent/<project>`.
-- Work only in the folder that your session started in. Other worktrees belong to other tasks, and all of them share one git repository: leave their branches, and git's settings, alone.
+- Never change anything in `s/<project>`, the project's main checkout. If your session is there and the task changes files, first give it a worktree of its own:
+  1. Run `task-new <short-name>` in `s/<project>`, with a name for the task such as `fix-login`. It prints the new folder, `wt/<short-name>`. If it fails, nothing is left: choose another name when the name is taken; otherwise stop and tell the user what it said.
+  2. Move the session there: call `tools.opencode.session.move({ directory: "<the new folder>" })` through `execute`, and nothing else in that call. If that fails, give the new folder as `workdir` with every command.
+  3. From then on every command, and every file that you read or edit, is in the new folder.
+  4. When you finish, tell the user the task's name and its branch, `agent/<short-name>`: they need it to take the work out.
+- A question that changes nothing needs no worktree. A session that is in `wt/<name>` already has one. Do not make worktrees in another way, neither with `git worktree` nor with OpenCode's own tool.
+- Commit your work on the branch that is checked out in your worktree, `agent/<name>`: only commits on it are taken out. Do not switch branches.
+- Work only in your own worktree. Others belong to other tasks, and all of them share one git repository: leave their branches, and git's settings, alone.
+- Only when the user asks to remove a task: move the session to `s/<project>`, then run `task-remove <name>` there. The branch stays. If it refuses because of uncommitted or untracked work, ask before you use `--force`, which deletes that work.
 - In a worktree, `git rebase origin/main` brings in newer work. There is no remote to fetch from or push to.
 @internet@
 - Test servers must listen on `127.0.0.1`. In a worktree use the ports that are set for you, `$PORT` and `$E2E_PORT`: other ports belong to other tasks. In `s/<project>`, take one from 47160 to 47199.
