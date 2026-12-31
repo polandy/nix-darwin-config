@@ -59,7 +59,9 @@ The plugin `task-env.js`, in the server's config directory, puts them into the e
 
 ## Go modules
 
-Only what is in `vendor` works; `GOPROXY=off` makes everything else fail at once. `go mod download` was measured with a proxy that logs each host: with a complete `go.sum` it asks only `proxy.golang.org`, but that redirects larger modules (`modernc.org/sqlite`, `modernc.org/libc`) to `storage.googleapis.com`, a host on which anyone can have a bucket: a way out for data. The proxy passes TLS through, so it can limit neither path nor method. Without that host a project with SQLite does not build, so none of the Go hosts is open. `proxy.golang.org` alone would also open something: it asks the server of any module path that it is given.
+Only what is in `vendor` works; `GOPROXY=off` makes everything else fail at once. `go mod download` was measured with a proxy that logs each host: with a complete `go.sum` it asks only `proxy.golang.org`, but that redirects larger modules (`modernc.org/sqlite`, `modernc.org/libc`) to `storage.googleapis.com`, a host on which anyone can have a bucket: a way out for data. The proxy passes TLS through, so it can limit neither path nor method. Without that host a project with SQLite does not build, so none of the Go hosts is open. `proxy.golang.org` alone would also open something: it asks the server of any module path that it is given, and its front end serves other Google services for another `Host` header.
+
+JIT-Pack is such a project: its Go checks cannot run here. Its npm lock file is in `client/`, so neither `install` nor a new worktree loads those packages; the agent runs `task-install` there.
 
 A way that would work, not built: a forward like the model's, for `GOPROXY=http://127.0.0.1:<port>`, `GET` only, only modules in the `go.sum` of the base commit, which follows the redirect itself, outside of the sandbox.
 

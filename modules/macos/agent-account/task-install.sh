@@ -11,7 +11,7 @@ elif [ -f package-lock.json ]; then
 elif [ -f vendor/modules.txt ]; then
   echo "task-install: the Go modules are in vendor, nothing to load"
 elif [ -f go.mod ]; then
-  die "Go modules outside of vendor cannot be loaded in the sandbox"
+  die "Go modules outside of vendor cannot be loaded in the sandbox; for a lock file in another folder, run task-install there"
 else
-  die "no lock file in $PWD"
+  die "no lock file in $PWD, run task-install in the folder that has one"
 fi
