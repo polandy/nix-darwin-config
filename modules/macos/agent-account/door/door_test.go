@@ -200,6 +200,10 @@ func TestRules(t *testing.T) {
 		}},
 		{"other ref", "refused: bundle: its ref is not refs/judge/<task> at the commit of the request", func(f *fixture) { f.replace("refs/judge/kind-panda", "refs/heads/main") }},
 		{"other commit", "refused: bundle: its ref is not refs/judge/<task> at the commit of the request", func(f *fixture) { f.req["commit"] = f.base }},
+		{"commit with more text", "refused: bundle: the commit of the request is not a hash", func(f *fixture) {
+			f.replace(f.tip+" refs", f.tip+" \x1b[31m\u202e refs")
+			f.req["commit"] = f.tip + " \x1b[31m\u202e"
+		}},
 		{"whole history", "refused: bundle: it has 0 prerequisites, not one", func(f *fixture) { f.offer(f.tip, "refs/judge/kind-panda") }},
 		{"base not on main", "refused: bundle: its prerequisite is not a commit of main", func(f *fixture) {
 			first := f.tip

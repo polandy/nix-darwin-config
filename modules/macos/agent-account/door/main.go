@@ -82,6 +82,9 @@ func check(ctx context.Context, o options) error {
 	if err := quarantine.unpack(clone, pack); err != nil {
 		return err
 	}
+	if err := checkTitle(req.Title); err != nil {
+		return err
+	}
 	if err := checkCommits(quarantine, req, base); err != nil {
 		return err
 	}

@@ -6,12 +6,16 @@ import (
 )
 
 var (
+	commitHash   = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	prerequisite = regexp.MustCompile(`^-([0-9a-f]{40})(?: .*)?$`)
 	bundleRef    = regexp.MustCompile(`^([0-9a-f]{40}) (.+)$`)
 )
 
 // parseBundle reads the header itself, so that git only ever sees the pack. A linear branch has exactly one prerequisite: its base.
 func parseBundle(data []byte, req request) (base string, pack []byte, err error) {
+	if !commitHash.MatchString(req.Commit) {
+		return "", nil, refuse("bundle", "the commit of the request is not a hash")
+	}
 	header, pack, found := bytes.Cut(data, []byte("\n\n"))
 	lines := bytes.Split(header, []byte("\n"))
 	if !found || string(lines[0]) != "# v2 git bundle" {

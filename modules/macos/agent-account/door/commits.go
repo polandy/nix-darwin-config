@@ -13,11 +13,15 @@ var (
 	subject  = regexp.MustCompile(`^(feat|fix|docs|refactor|test|chore|perf|style)(\([a-z0-9-]+\))?: [a-z][A-Za-z0-9 ,.'/_-]{0,90}$`)
 )
 
-// checkCommits walks from the request's commit back to base.
-func checkCommits(r repo, req request, base string) error {
-	if !subject.MatchString(req.Title) {
+func checkTitle(title string) error {
+	if !subject.MatchString(title) {
 		return refuse("title", "it must be one line like \"fix(scope): what it does\", in plain letters, without a sign such as # or @")
 	}
+	return nil
+}
+
+// checkCommits walks from the request's commit back to base.
+func checkCommits(r repo, req request, base string) error {
 	if req.Commit == base {
 		return refuse("commits", "there are none")
 	}
