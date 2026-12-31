@@ -77,7 +77,7 @@ page "$1" https://cache.nixos.org/nix-cache-info | grep "home's public address i
 sudo tee /etc/agent-account/refused-names <<<$'home.example\n192.0.2.1'
 page "$1" https://cache.nixos.org/nix-cache-info | grep StoreDir
 page "$1" https://home.example/ | grep "this name is refused"
-page "$1" http://127.0.0.1:47101/ | grep '"isError":true'
+page "$1" http://127.0.0.1:47101/ | grep "the address needs a full host name"
 if as_agent "$1" exec workspace/one -- cat /var/log/agent-proxy/research.log; then exit 1; fi
 sudo grep 'read "https://home.example/"' /var/log/agent-proxy/research.log
 until signed_in "http://127.0.0.1:47200/api/mcp?$at" | grep '"connected"'; do :; done

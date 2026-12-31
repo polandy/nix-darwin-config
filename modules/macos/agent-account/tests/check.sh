@@ -189,7 +189,7 @@ state "server down" server "/api/session 401" "OpenCode on 127.0.0.1:47110: the 
 state "way in shows a page without a password" server "http://127.0.0.1:47200/ 200" "OpenCode on 127.0.0.1:47200: the page answers '200' instead of 401"
 state "page not read" research "" "agent cannot read https://unlisted.example/"
 state "listed name read" research $'https:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
-state "listed name only without an address" research $'home.example {"text":"name not resolved","isError":true}\nhttps:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
+state "listed name only without an address" research $'home.example {"text":"the name does not lead to a public address","isError":true}\nhttps:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
 state "search broken" research $'home.example this name is refused\nhttps:// {"isError":false}\n"search" {"text":"the search server answers 403","isError":true}' "search does not work"
 state "way in without clients" wayin 0 "way in's allowlist not loaded"
 broken "way in open to the agent" "agent nc 47200 0" "loopback 127.0.0.1:47200: agent REACHES IT"

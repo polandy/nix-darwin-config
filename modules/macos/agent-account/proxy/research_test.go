@@ -4,13 +4,18 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +23,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -59,7 +66,7 @@ func newWeb(t *testing.T, site http.HandlerFunc) *web {
 		site(rw, r)
 	}))
 	t.Cleanup(server.Close)
-	w.research = newResearch(ownedFile(t, "home.example # ours\n9.9.9.0/24\n"), ownedFile(t, "192.0.2.7:8080\n"), me, log.New(w.log, "", 0))
+	w.research = newResearch(ownedFile(t, "home.example # ours\n9.9.9.0/24\n"), ownedFile(t, "192.0.2.7:8080\n"), me, x509.NewCertPool(), log.New(w.log, "", 0))
 	w.now = func() time.Time { return w.clock }
 	w.own = func() ([]net.Addr, error) {
 		return []net.Addr{&net.IPNet{IP: net.ParseIP("2a00:1:2:3::5"), Mask: net.CIDRMask(64, 128)}, &net.IPNet{IP: net.ParseIP("5.5.5.5"), Mask: net.CIDRMask(24, 32)}}, nil
@@ -231,7 +238,7 @@ func TestReadRefusesWhereNamesLead(t *testing.T) {
 		w.addrs["evil.example"] = []string{addr}
 		w.addrs["mixed.example"] = []string{"8.8.8.8", addr}
 		for _, address := range []string{"http://evil.example/", "https://evil.example/", "http://mixed.example/"} {
-			if text, failed := w.tool("read", object{"url": address}); !failed || !strings.Contains(text, "not public") {
+			if text, failed := w.tool("read", object{"url": address}); !failed || text != "the name does not lead to a public address" {
 				t.Errorf("%s at %s: %s", address, addr, text)
 			}
 		}
@@ -711,6 +718,101 @@ func TestReadRefusesTheHomesPublicAddress(t *testing.T) {
 	w.namesFile = ownedFile(t, "home.example\n")
 	if read() {
 		t.Error("read although neither a name nor the list gives an address")
+	}
+}
+
+// The agent must not learn which names exist inside.
+func TestMissingNameLooksLikeAnInnerOne(t *testing.T) {
+	w := newWeb(t, plain("reached"))
+	w.addrs["inner.example"], w.addrs["missing.example"] = []string{"10.0.0.1"}, []string{}
+	for _, public := range []string{"8.8.4.4", "no answer"} {
+		w.public = map[string][]string{"home.example": {public}}
+		w.clock = w.clock.Add(publicFor)
+		inner, _ := w.tool("read", object{"url": "http://inner.example/"})
+		missing, _ := w.tool("read", object{"url": "http://missing.example/"})
+		if inner != missing {
+			t.Errorf("home %s: %q and %q", public, inner, missing)
+		}
+	}
+	if got := w.log.String(); !strings.Contains(got, "not resolved") || !strings.Contains(got, "10.0.0.1") {
+		t.Errorf("log %s", got)
+	}
+}
+
+func TestNamesWithoutAddressAreLogged(t *testing.T) {
+	w := newWeb(t, plain(""))
+	w.namesFile = ownedFile(t, "home.example\nother.example\n9.9.9.9\n")
+	w.public = map[string][]string{"home.example": {"7.7.7.7"}}
+	lines := func() int {
+		w.clock = w.clock.Add(publicFor)
+		w.tool("read", object{"url": "http://docs.example/"})
+		return strings.Count(w.log.String(), "no public address")
+	}
+	if lines() != 1 || lines() != 1 || !strings.Contains(w.log.String(), `no public address: ["other.example"]`) {
+		t.Errorf("log %s", w.log)
+	}
+	w.public = nil
+	if lines() != 2 || lines() != 2 {
+		t.Errorf("after a change: %s", w.log)
+	}
+}
+
+func TestReadRoots(t *testing.T) {
+	missing, empty := filepath.Join(t.TempDir(), "x"), ownedFile(t, "")
+	for _, roots := range []string{"", missing, empty, ownedFile(t, "no certificate")} {
+		logFile := filepath.Join(t.TempDir(), "log")
+		if err := run([]string{"-log", logFile, "-refused-names", empty, "-roots", roots}, me); err == nil {
+			t.Errorf("%q: no error", roots)
+		}
+		if got, _ := os.ReadFile(logFile); strings.Contains(string(got), "listening") {
+			t.Errorf("%q: %s", roots, got)
+		}
+	}
+	w := newWeb(t, plain(""))
+	for name, transport := range map[string]*http.Transport{"pages": w.transport, "resolver": w.resolver} {
+		if transport.TLSClientConfig == nil || transport.TLSClientConfig.RootCAs == nil {
+			t.Errorf("%s: the platform would verify", name)
+		}
+	}
+}
+
+// A certificate can name an address to fetch its issuer from; macOS' own verifier follows it, past dialPublic.
+func TestCertificatesFetchNothing(t *testing.T) {
+	var fetched atomic.Int32
+	issuer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { fetched.Add(1) }))
+	defer issuer.Close()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"docs.example"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		Subject: pkix.Name{CommonName: "docs.example"}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IssuingCertificateURL: []string{issuer.URL + "/ca.cer"}}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, &x509.Certificate{Subject: pkix.Name{CommonName: "nobody"}}, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := httptest.NewUnstartedServer(plain("reached"))
+	site.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	site.Config.ErrorLog = log.New(io.Discard, "", 0)
+	site.StartTLS()
+	defer site.Close()
+	w := newWeb(t, plain(""))
+	w.dial = func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", site.Listener.Addr().String())
+	}
+	if text, _ := w.tool("read", object{"url": "https://docs.example/"}); text != "the site's certificate is not valid" || fetched.Load() != 0 {
+		t.Errorf("%s, fetched %d times", text, fetched.Load())
+	}
+	// The listener does count, and says what the platform would do.
+	w.transport.TLSClientConfig = nil
+	w.tool("read", object{"url": "https://docs.example/"})
+	t.Logf("%s's own verifier fetched %d times", runtime.GOOS, fetched.Load())
+	before := fetched.Load()
+	if resp, err := http.Get(leaf.IssuingCertificateURL[0]); err != nil || fetched.Load() != before+1 {
+		t.Errorf("the listener does not count: %v", err)
+	} else {
+		resp.Body.Close()
 	}
 }
 
