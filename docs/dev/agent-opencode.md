@@ -13,7 +13,9 @@ browser or app -> reverse proxy (HTTPS) -> :47200 agent-opencode-in -> 127.0.0.1
 | `agent-opencode-in` | `_agent-proxy` | `agent-proxy -server`: listens on port 47200, passes to that one loopback port |
 | `agent-opencode-pf` | root | `my.pfAllowlist`: port 47200 only from `/etc/agent-account/opencode-clients` |
 
-**Start.** `agent-run serve` refuses, and launchd tries again every 30 seconds, unless: the pf marker of `agent-egress` is younger than 5 minutes (the same condition as a login); the password file is there, not empty, not readable for everyone and not writable for `agent`; every probe of the sandbox passes. When pf falls, `agent-egress` ends all processes of the account, and the marker keeps the server down until the rule stands.
+**Start.** `agent-run serve` refuses, and launchd tries again every 30 seconds, unless: the pf marker of `agent-egress` is younger than 5 minutes (the same condition as a login); the password file is there, not empty, not readable for everyone and not writable for `agent`; every probe of the sandbox passes; both shells below find `task-new`. When pf falls, `agent-egress` ends all processes of the account, and the marker keeps the server down until the rule stands.
+
+**Shells.** opencode (2.5.1) runs commands with `zsh -c` and a project's start command with `bash -lc`. Both read nix-darwin's files in `/etc`, which would replace `PATH` and set the workers' limits: `agent-run` sets `__NIX_DARWIN_SET_ENVIRONMENT_DONE` against that. In `bash -lc` macOS' `path_helper` still puts the system's directories first; a file in the Nix store, as `BASH_ENV`, puts the sandbox's back in front. Nothing of this is in the workspace's home, which the agent can change.
 
 **Port 47200** is open only while the marker of `agent-opencode-in-pf` is younger than 10 minutes and names at least one client (the job removes it when pf refuses the rules), and both password files are as they were at the start; checked before listening and every 30 seconds.
 
