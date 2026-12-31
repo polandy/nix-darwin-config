@@ -46,7 +46,7 @@ let
       STATE_DIR = "${home}/Library/Caches/ollama-memory-watch";
       OLLAMA_URL = "http://127.0.0.1:${toString cfg.port}";
       SERVER_PORT = toString cfg.port;
-      NETSTAT = "/usr/sbin/netstat";
+      LSOF = "/usr/sbin/lsof";
       SLEEP = "${pkgs.coreutils}/bin/sleep";
       IDLE_SAMPLE_SECONDS = "5";
       # 1% of the sample; a request uses far more.
