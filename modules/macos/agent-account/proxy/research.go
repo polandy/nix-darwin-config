@@ -96,13 +96,13 @@ func newResearch(namesFile, searchFile string, owner uint32, roots *x509.CertPoo
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	}
 	// No proxy from the environment and no connection kept: every request dials, and every dial is checked.
-	r.transport = &http.Transport{DialContext: r.dialPublic, TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 256 << 10}
+	r.transport = &http.Transport{DialContext: r.dialPublic, TLSHandshakeTimeout: helloTimeout, TLSClientConfig: &tls.Config{RootCAs: roots}, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 256 << 10}
 	return r
 }
 
 // to connects to one address, whatever the request says.
 func (r *research) to(target netip.AddrPort) *http.Transport {
-	return &http.Transport{DisableKeepAlives: true, DisableCompression: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	return &http.Transport{TLSHandshakeTimeout: helloTimeout, DisableKeepAlives: true, DisableCompression: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return r.dial(ctx, target)
 	}}
 }
@@ -149,8 +149,10 @@ func (r *research) call(ctx context.Context, tool, subject string, run func(cont
 	text, outcome, err := "", "", error(said("too many calls at once"))
 	select {
 	case r.slots <- struct{}{}:
-		text, outcome, err = run(ctx)
-		<-r.slots
+		func() {
+			defer func() { <-r.slots }()
+			text, outcome, err = run(ctx)
+		}()
 	case <-ctx.Done():
 	}
 	if err == nil {
@@ -467,7 +469,7 @@ func (r *research) read(ctx context.Context, address string, offset int) (text, 
 		note += " The page is longer than what can be read."
 	}
 	final := resp.Request.URL.String()
-	return untrusted("page "+final, string(all[from:to])) + "\n" + note, fmt.Sprintf("ok, %d bytes from %s", len(content), final), nil
+	return untrusted("page", final+"\n\n"+string(all[from:to])) + "\n" + note, fmt.Sprintf("ok, %d bytes from %s", len(content), final), nil
 }
 
 // toUTF8 takes what is not UTF-8 for Latin-1. A cut can split the last character.

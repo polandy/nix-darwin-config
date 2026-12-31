@@ -25,15 +25,14 @@ func (p *page) put(s string) {
 	if s == "" || p.full {
 		return
 	}
-	// A short link becomes a full address, so the text can be much longer than the page.
-	if p.Len()+len(s) >= maxPage {
-		p.full = true
-		return
-	}
 	if p.space && p.breaks == 0 {
 		p.WriteByte(' ')
 	}
 	p.space = false
+	// A short link becomes a full address, so the text can be much longer than the page.
+	if room := max(0, maxPage-p.Len()); len(s) > room {
+		s, p.full = strings.ToValidUTF8(s[:room], ""), true
+	}
 	p.WriteString(s)
 	p.breaks = len(s) - len(strings.TrimRight(s, "\n"))
 }
