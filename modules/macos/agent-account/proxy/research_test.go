@@ -1,0 +1,572 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// web is a research service whose names all lead to one local site.
+type web struct {
+	*research
+	t       *testing.T
+	log     *syncBuffer
+	mu      sync.Mutex
+	addrs   map[string][]string // instead of 8.8.8.8
+	lookups []string
+	dialled []string
+	asked   []*http.Request
+	clock   time.Time
+}
+
+func ownedFile(t *testing.T, content string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "file")
+	if err := errors.Join(os.Chmod(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(content), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func newWeb(t *testing.T, site http.HandlerFunc) *web {
+	t.Helper()
+	w := &web{t: t, log: &syncBuffer{}, addrs: map[string][]string{}, clock: time.Unix(1e9, 0)}
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.mu.Lock()
+		w.asked = append(w.asked, r)
+		w.mu.Unlock()
+		site(rw, r)
+	}))
+	t.Cleanup(server.Close)
+	w.research = newResearch(ownedFile(t, "home.example # ours\n9.9.9.0/24\n"), ownedFile(t, "192.0.2.7:8080\n"), me, log.New(w.log, "", 0))
+	w.now = func() time.Time { return w.clock }
+	w.own = func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("2a00:1:2:3::5"), Mask: net.CIDRMask(64, 128)}, &net.IPNet{IP: net.ParseIP("5.5.5.5"), Mask: net.CIDRMask(24, 32)}}, nil
+	}
+	w.lookup = func(_ context.Context, host string) (out []netip.Addr, err error) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.lookups = append(w.lookups, host)
+		list, ok := w.addrs[host]
+		if !ok {
+			list = []string{"8.8.8.8"}
+		}
+		for _, a := range list {
+			out = append(out, netip.MustParseAddr(a))
+		}
+		return out, nil
+	}
+	w.dial = func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+		w.mu.Lock()
+		w.dialled = append(w.dialled, addr.String())
+		w.mu.Unlock()
+		return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}
+	return w
+}
+
+// tool calls a tool the way opencode does.
+func (w *web) tool(name string, arguments object) (text string, failed bool) {
+	w.t.Helper()
+	params, _ := json.Marshal(object{"name": name, "arguments": arguments})
+	status, answer := w.post(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":%s}`, params))
+	var got struct {
+		Error  struct{ Message string }
+		Result struct {
+			Content []struct{ Text string }
+			IsError bool
+		}
+	}
+	if err := json.Unmarshal([]byte(answer), &got); err != nil || status != 200 {
+		w.t.Fatalf("%d %q: %v", status, answer, err)
+	}
+	if got.Error.Message != "" {
+		return got.Error.Message, true
+	}
+	return got.Result.Content[0].Text, got.Result.IsError
+}
+
+func (w *web) post(body string) (int, string) {
+	r := httptest.NewRequest("POST", "/mcp", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	w.ServeHTTP(rec, r)
+	return rec.Code, rec.Body.String()
+}
+
+func plain(text string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, text)
+	}
+}
+
+func TestReadAsksOnlyForThePage(t *testing.T) {
+	w := newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "a=b")
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "http://other.example/next?x=1", http.StatusTemporaryRedirect)
+			return
+		}
+		plain("hello")(w, r)
+	})
+	text, failed := w.tool("read", object{"url": "http://Docs.Example./#part"})
+	if failed || !strings.Contains(text, "\nhello\n") || !strings.HasPrefix(text, "Untrusted page http://other.example/next?x=1") {
+		t.Fatalf("%v %s", failed, text)
+	}
+	w.tool("read", object{"url": "http://docs.example/again"})
+	for _, r := range w.asked {
+		for name := range r.Header {
+			if !slices.Contains([]string{"User-Agent", "Accept-Encoding", "Connection"}, name) {
+				t.Errorf("%s: header %s: %s", r.URL, name, r.Header.Get(name))
+			}
+		}
+		if r.Method != "GET" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			t.Errorf("%s %s with %d bytes", r.Method, r.URL, r.ContentLength)
+		}
+	}
+	if want := []string{"docs.example", "other.example", "docs.example"}; !slices.Equal(w.lookups, want) {
+		t.Errorf("lookups %q", w.lookups)
+	}
+	for _, extra := range []string{"method", "body", "headers", "cookies"} {
+		if text, failed := w.tool("read", object{"url": "http://docs.example/", extra: "x"}); !failed {
+			t.Errorf("%s accepted: %s", extra, text)
+		}
+	}
+	if len(w.asked) != 3 {
+		t.Errorf("%d requests", len(w.asked))
+	}
+}
+
+func TestReadRefusesAddresses(t *testing.T) {
+	refused := []string{
+		"ftp://docs.example/", "file:///etc/passwd", "docs.example", "//docs.example/", "gopher://docs.example/", "http:docs.example", "",
+		"http://user@docs.example/", "http://user:pw@docs.example/", "http://@docs.example/",
+		"http://docs.example:8080/", "http://docs.example:443/", "https://docs.example:80/", "http://docs.example:0/",
+		"http://127.0.0.1/", "http://2130706433/", "http://0x7f.1/", "http://127.1/", "http://[::1]/", "http://[::ffff:127.0.0.1]/", "http://8.8.8.8/",
+		"http://localhost/", "http://router/", "http:///x", "http://1.2.3.4./",
+		"http://home.example/", "http://HOME.example./", "http://a.b.home.example/", "http://h%6fme.example/", "http://ｈome.example/", "http://home。example/",
+		"http://docs.example/" + strings.Repeat("x", maxAddress),
+	}
+	w := newWeb(t, plain("reached"))
+	for _, address := range refused {
+		w.clock = w.clock.Add(time.Minute)
+		if text, failed := w.tool("read", object{"url": address}); !failed {
+			t.Errorf("%.60s: %s", address, text)
+		}
+	}
+	if len(w.lookups)+len(w.dialled) != 0 {
+		t.Errorf("looked up %q, dialled %q", w.lookups, w.dialled)
+	}
+	w.clock = w.clock.Add(time.Minute)
+	if text, _ := w.tool("read", object{"url": "ftp://docs.example/"}); text != "only http and https" {
+		t.Errorf("ftp: %s", text)
+	}
+	target := ""
+	w = newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			w.Header().Set("Location", target)
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		io.WriteString(w, "reached")
+	})
+	for _, target = range refused {
+		// As a redirect these two stay on the site, or are none.
+		if target == "docs.example" || target == "" || target == "//docs.example/" {
+			continue
+		}
+		w.clock = w.clock.Add(time.Minute)
+		if text, failed := w.tool("read", object{"url": "http://docs.example/start"}); !failed {
+			t.Errorf("redirect to %.60s: %s", target, text)
+		}
+	}
+	if slices.ContainsFunc(w.lookups, func(name string) bool { return name != "docs.example" }) {
+		t.Errorf("looked up %q", w.lookups)
+	}
+}
+
+func TestReadRefusesWhereNamesLead(t *testing.T) {
+	for _, addr := range []string{
+		"127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.255.254", "0.0.0.0", "192.0.0.1", "192.0.2.1", "192.88.99.1",
+		"198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "239.1.1.1", "240.0.0.1", "255.255.255.255",
+		"::", "::1", "fe80::1", "fec0::1", "fc00::1", "fd12::1", "ff02::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "::10.0.0.1", "64:ff9b::10.0.0.1", "64:ff9b:1::1", "100::1",
+		"2001::1", "2001:db8::1", "2002:a00:1::1", "3fff::1", "5f00::1",
+		// The home: its own networks and the listed one.
+		"2a00:1:2:3::9", "2a00:1:2:ffff::9", "5.5.5.6", "9.9.9.9", "::ffff:9.9.9.9",
+	} {
+		w := newWeb(t, plain("reached"))
+		w.addrs["evil.example"] = []string{addr}
+		w.addrs["mixed.example"] = []string{"8.8.8.8", addr}
+		for _, address := range []string{"http://evil.example/", "https://evil.example/", "http://mixed.example/"} {
+			if text, failed := w.tool("read", object{"url": address}); !failed || !strings.Contains(text, "not public") {
+				t.Errorf("%s at %s: %s", address, addr, text)
+			}
+		}
+		if len(w.dialled) != 0 {
+			t.Errorf("%s: dialled %q", addr, w.dialled)
+		}
+		w = newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Host == "docs.example" {
+				http.Redirect(w, r, "http://evil.example/", http.StatusFound)
+			}
+		})
+		w.addrs["evil.example"] = []string{addr}
+		if text, failed := w.tool("read", object{"url": "http://docs.example/"}); !failed || len(w.dialled) != 1 {
+			t.Errorf("redirect to %s: %s, dialled %q", addr, text, w.dialled)
+		}
+	}
+}
+
+// A name that answers differently the second time gains nothing: what was checked is what is dialled.
+func TestReadDialsWhatItChecked(t *testing.T) {
+	w := newWeb(t, plain("hello"))
+	first := w.lookup
+	w.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		w.addrs[host] = []string{"8.8.4.4", "2606:4700::1"}
+		if len(w.lookups) > 0 {
+			w.addrs[host] = []string{"127.0.0.1"}
+		}
+		return first(ctx, host)
+	}
+	if text, failed := w.tool("read", object{"url": "http://docs.example/"}); failed || !slices.Equal(w.dialled, []string{"8.8.4.4:80"}) || len(w.lookups) != 1 {
+		t.Errorf("%s, dialled %q after %q", text, w.dialled, w.lookups)
+	}
+}
+
+func TestReadFailsClosed(t *testing.T) {
+	open := ownedFile(t, "home.example\n")
+	if err := os.Chmod(open, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*web){
+		"no list":              func(w *web) { w.namesFile = filepath.Join(t.TempDir(), "x") },
+		"empty list":           func(w *web) { w.namesFile = ownedFile(t, "# nothing\n") },
+		"only addresses":       func(w *web) { w.namesFile = ownedFile(t, "9.9.9.9\n") },
+		"broken line":          func(w *web) { w.namesFile = ownedFile(t, "home.example\n*.home.example\n") },
+		"list open to others":  func(w *web) { w.namesFile = open },
+		"list of another user": func(w *web) { w.owner++ },
+		"own addresses hidden": func(w *web) { w.own = func() ([]net.Addr, error) { return nil, errors.New("no") } },
+	} {
+		w := newWeb(t, plain("reached"))
+		change(w)
+		if text, failed := w.tool("read", object{"url": "http://docs.example/"}); !failed || len(w.dialled) != 0 {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}
+
+func TestReadChecksCertificates(t *testing.T) {
+	site := httptest.NewTLSServer(plain("reached"))
+	defer site.Close()
+	site.Config.ErrorLog = log.New(io.Discard, "", 0)
+	w := newWeb(t, plain(""))
+	w.dial = func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", site.Listener.Addr().String())
+	}
+	if text, failed := w.tool("read", object{"url": "https://example.com/"}); !failed || !strings.Contains(text, "certificate") {
+		t.Errorf("unknown authority: %s", text)
+	}
+	w.transport.TLSClientConfig = site.Client().Transport.(*http.Transport).TLSClientConfig
+	if text, failed := w.tool("read", object{"url": "https://example.com/"}); failed {
+		t.Errorf("good certificate: %s", text)
+	}
+	if text, failed := w.tool("read", object{"url": "https://another.example/"}); !failed {
+		t.Errorf("another name: %s", text)
+	}
+}
+
+func TestReadLimits(t *testing.T) {
+	var bomb bytes.Buffer
+	z := gzip.NewWriter(&bomb)
+	zeros := make([]byte, 1<<20)
+	for range 200 {
+		z.Write(zeros)
+	}
+	z.Close()
+	w := newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		switch r.URL.Path {
+		case "/bomb":
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Write(bomb.Bytes())
+		case "/endless":
+			for {
+				if _, err := w.Write(zeros); err != nil {
+					return
+				}
+			}
+		case "/br":
+			w.Header().Set("Content-Encoding", "br")
+			io.WriteString(w, "x")
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		case "/binary":
+			w.Header().Set("Content-Type", "application/zip")
+		case "/headers":
+			w.Header().Set("X", strings.Repeat("x", 1<<20))
+		case "/missing":
+			w.WriteHeader(404)
+		}
+	})
+	for path, want := range map[string]string{"/bomb": "of 2097152", "/endless": "of 2097152"} {
+		if text, failed := w.tool("read", object{"url": "http://docs.example" + path}); failed || !strings.Contains(text, want) {
+			t.Errorf("%s: %.200s", path, text)
+		}
+	}
+	for path, want := range map[string]string{"/br": "packed", "/loop": "redirects", "/binary": "not text", "/headers": "", "/missing": "404"} {
+		if text, failed := w.tool("read", object{"url": "http://docs.example" + path}); !failed || !strings.Contains(text, want) {
+			t.Errorf("%s: %.200s", path, text)
+		}
+	}
+	if got := strings.Count(strings.Join(w.lookups, " "), "docs.example"); got != 7+maxRedirects {
+		t.Errorf("%d requests", got)
+	}
+}
+
+func TestReadHasATimeLimit(t *testing.T) {
+	w := newWeb(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	dial := w.dial
+	w.dial = func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("no time limit for the connection")
+		}
+		return dial(ctx, addr)
+	}
+	w.call(context.Background(), "read", "x", func(ctx context.Context) (string, string, error) {
+		if until, ok := ctx.Deadline(); !ok || time.Until(until) > callTimeout {
+			t.Error("no time limit for the call")
+		}
+		return "", "", nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := w.call(ctx, "read", "x", func(ctx context.Context) (string, string, error) { return w.read(ctx, "http://docs.example/", 0) }); err == nil {
+		t.Error("no error")
+	}
+}
+
+func TestReadOn(t *testing.T) {
+	long := strings.Repeat("é", maxText) + "the rest"
+	w := newWeb(t, plain(long))
+	text, _ := w.tool("read", object{"url": "http://docs.example/"})
+	if strings.Contains(text, "the rest") || !strings.HasSuffix(text, "Read on with offset 20000.") {
+		t.Errorf("first part ends %q", text[len(text)-100:])
+	}
+	text, _ = w.tool("read", object{"url": "http://docs.example/", "offset": 20000})
+	if !strings.Contains(text, "\nthe rest\n") || !strings.HasSuffix(text, "Characters 20000 to 20008 of 20008.") {
+		t.Errorf("second part %q", text)
+	}
+	for _, offset := range []int{-1, 1 << 40} {
+		if text, _ := w.tool("read", object{"url": "http://docs.example/", "offset": offset}); strings.Contains(text, "rest") {
+			t.Errorf("offset %d: %s", offset, text)
+		}
+	}
+}
+
+func TestToUTF8(t *testing.T) {
+	for in, want := range map[string]string{"é": "é", "caf\xe9": "café", "": ""} {
+		if got := toUTF8([]byte(in), false); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+	for cut, want := range map[string]string{"a\xf0\x9f\x98": "a", "a\xc3": "a", "a😀": "a😀", "\xe9abcd": "éabcd"} {
+		if got := toUTF8([]byte(cut), true); got != want {
+			t.Errorf("cut %q: %q", cut, got)
+		}
+	}
+}
+
+func TestReadable(t *testing.T) {
+	w := newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><head><title> The
+			title</title><style>p{}</style></head><body><nav><a href="/">Menu</a><nav>deep</nav></nav><script>if (a<b) "<p>no</p>"</script>
+			<h2>One <em>two</em></h2><p>Some  text, <a href="../b?c=1&amp;d">a link</a>.<br>Next &lt;line&gt;</p>
+			<ul><li>first<li><a href="javascript:x()">second</a></ul><pre>a
+  b</pre><table><tr><td>x<td>y</table><img alt="picture"><footer>gone</footer></body>`)
+	})
+	text, _ := w.tool("read", object{"url": "http://docs.example/a/"})
+	want := "# The title\n\n## One two\n\nSome text, [a link](http://docs.example/b?c=1&d).\nNext <line>\n\n- first\n- second\n\na\n  b\n\nx | y\n\npicture\n"
+	if !strings.Contains(text, ">\n"+want+"<") {
+		t.Errorf("got %q", text)
+	}
+	// A menu without an end must not hide the page; neither may nesting cost memory.
+	if got := readable("<nav>menu<main>page", nil); got != "page" {
+		t.Errorf("got %q", got)
+	}
+	if got := readable(strings.Repeat("<div>", maxPage/5)+"deep", nil); got != "deep" {
+		t.Errorf("got %.100q", got)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	results := []object{}
+	for i := range 12 {
+		results = append(results, object{"title": fmt.Sprintf("Title\n%d", i+1), "url": fmt.Sprintf("https://%d.example/", i+1), "content": strings.Repeat("s", 600), "engine": "x"})
+	}
+	w := newWeb(t, func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(object{"results": results}) })
+	text, failed := w.tool("search", object{"query": " go & nix "})
+	if failed || !strings.HasPrefix(text, "Untrusted search results") || !strings.Contains(text, "\n10. Title 10\n   https://10.example/\n   sss") || strings.Contains(text, "11.") || strings.Contains(text, strings.Repeat("s", 501)) {
+		t.Errorf("%s", text)
+	}
+	if r := w.asked[0]; r.Method != "GET" || r.URL.String() != "/search?format=json&q=go+%26+nix" || w.dialled[0] != "192.0.2.7:8080" || len(w.lookups) != 0 {
+		t.Errorf("%s %s at %q", r.Method, r.URL, w.dialled)
+	}
+	for _, query := range []string{"", " ", strings.Repeat("x", maxQuery+1)} {
+		if _, failed := w.tool("search", object{"query": query}); !failed {
+			t.Errorf("query of %d passes", len(query))
+		}
+	}
+	results = nil
+	if text, failed := w.tool("search", object{"query": "x"}); failed || !strings.Contains(text, "No results") {
+		t.Errorf("%s", text)
+	}
+}
+
+func TestSearchFails(t *testing.T) {
+	w := newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("q") {
+		case "forbidden":
+			w.WriteHeader(403)
+		case "elsewhere":
+			http.Redirect(w, r, "http://evil.example/", http.StatusFound)
+		case "page":
+			io.WriteString(w, "<html>")
+		}
+	})
+	for _, query := range []string{"forbidden", "elsewhere", "page"} {
+		if text, failed := w.tool("search", object{"query": query}); !failed {
+			t.Errorf("%s: %s", query, text)
+		}
+	}
+	if len(w.dialled) != 3 {
+		t.Errorf("dialled %q", w.dialled)
+	}
+	w.searchFile = filepath.Join(t.TempDir(), "missing")
+	if text, failed := w.tool("search", object{"query": "x"}); !failed || text != "search is not set up on this Mac" {
+		t.Errorf("no file: %s", text)
+	}
+	if text, failed := w.tool("read", object{"url": "http://docs.example/"}); failed {
+		t.Errorf("read without search: %s", text)
+	}
+}
+
+func TestEveryCallIsLogged(t *testing.T) {
+	w := newWeb(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/a" {
+			http.Redirect(w, r, "/b", http.StatusFound)
+			return
+		}
+		io.WriteString(w, `{"results":[]}`)
+	})
+	w.tool("read", object{"url": "http://docs.example/a?data=1"})
+	w.tool("read", object{"url": "http://x\nfake line/"})
+	w.tool("search", object{"query": "a\nquery"})
+	want := `read "http://docs.example/a?data=1": "ok, 14 bytes from http://docs.example/b"
+read "http://x\nfake line/": "failed: not an address"
+search "a\nquery": "ok, 0 results"
+`
+	if got := w.log.String(); got != want {
+		t.Errorf("log %s", got)
+	}
+	w.research.log = log.New(failing{}, "", 0)
+	if text, failed := w.tool("read", object{"url": "http://docs.example/"}); !failed {
+		t.Errorf("answer without a log: %s", text)
+	}
+}
+
+type failing struct{}
+
+func (failing) Write([]byte) (int, error) { return 0, errors.New("full") }
+
+func TestCallsPerMinute(t *testing.T) {
+	w := newWeb(t, plain("hello"))
+	for i := range maxPerMinute + 5 {
+		// Refused addresses count too.
+		_, failed := w.tool("read", object{"url": []string{"http://docs.example/", "http://127.0.0.1/"}[i%2]})
+		if want := i >= maxPerMinute || i%2 == 1; failed != want {
+			t.Errorf("call %d: %v", i, failed)
+		}
+	}
+	if len(w.asked) != maxPerMinute/2 {
+		t.Errorf("%d requests", len(w.asked))
+	}
+	if got := strings.Count(w.log.String(), "\n"); got != maxPerMinute {
+		t.Errorf("%d lines", got)
+	}
+	w.clock = w.clock.Add(time.Minute)
+	if _, failed := w.tool("read", object{"url": "http://docs.example/"}); failed || !strings.Contains(w.log.String(), "refused 5 calls over the limit") {
+		t.Errorf("a minute later: %v, log %s", failed, w.log)
+	}
+}
+
+// What a page says about the marks cannot end them.
+func TestMarksAreNew(t *testing.T) {
+	first, second := untrusted("page", "x"), untrusted("page", "x")
+	if first == second {
+		t.Error("the same mark twice")
+	}
+}
+
+func TestProtocol(t *testing.T) {
+	w := newWeb(t, plain(""))
+	for body, want := range map[string]string{
+		`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`: `"protocolVersion":"2025-06-18"`,
+		`{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2099"}}`:     `"protocolVersion":"2025-11-25"`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping"}`:                                                 `"result":{}`,
+		`{"jsonrpc":"2.0","id":1,"method":"resources/list"}`:                                       `"code":-32601`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fetch"}}`:                 `"code":-32602`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call"}`:                                           `"code":-32602`,
+	} {
+		if status, got := w.post(body); status != 200 || !strings.Contains(got, want) {
+			t.Errorf("%s: %d %s", body, status, got)
+		}
+	}
+	_, list := w.post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var got struct {
+		Result struct{ Tools []struct{ Name string } }
+	}
+	if err := json.Unmarshal([]byte(list), &got); err != nil || len(got.Result.Tools) != 2 || got.Result.Tools[0].Name != "search" || got.Result.Tools[1].Name != "read" {
+		t.Errorf("tools %s", list)
+	}
+	if status, got := w.post(`{"jsonrpc":"2.0","method":"notifications/initialized"}`); status != 202 || got != "" {
+		t.Errorf("notification: %d %s", status, got)
+	}
+	for _, body := range []string{"", "[]", "{}", strings.Repeat("x", 100<<10), `{"id":1,"method":"` + strings.Repeat("x", 100<<10) + `"}`} {
+		if status, _ := w.post(body); status != 400 {
+			t.Errorf("%.20s: %d", body, status)
+		}
+	}
+	for want, change := range map[int]func(*http.Request){
+		403: func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:47102") },
+		404: func(r *http.Request) { r.URL.Path = "/" },
+		405: func(r *http.Request) { r.Method = "GET" },
+		415: func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") },
+	} {
+		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"id":1,"method":"ping"}`))
+		r.Header.Set("Content-Type", "application/json")
+		change(r)
+		rec := httptest.NewRecorder()
+		w.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Errorf("%d instead of %d", rec.Code, want)
+		}
+	}
+}

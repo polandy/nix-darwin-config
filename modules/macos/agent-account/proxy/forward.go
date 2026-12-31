@@ -83,20 +83,11 @@ func forward(target netip.AddrPort, paths []string, logger *log.Logger) http.Han
 
 // readTarget reads one <ip>:<port> from a file that only its owner can change.
 func readTarget(file string, owner uint32) (none netip.AddrPort, err error) {
-	for _, path := range []string{filepath.Dir(file), file} {
-		info, err := os.Stat(path)
-		if err != nil {
-			return none, err
-		}
-		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != owner || info.Mode().Perm()&0o022 != 0 {
-			return none, fmt.Errorf("%s must be owned by uid %d and writable only by it", path, owner)
-		}
-	}
-	content, err := os.ReadFile(file)
+	content, err := readOwned(file, owner)
 	if err != nil {
 		return none, err
 	}
-	target, err := netip.ParseAddrPort(strings.TrimSpace(string(content)))
+	target, err := netip.ParseAddrPort(strings.TrimSpace(content))
 	if err != nil || target.Port() == 0 {
 		return none, fmt.Errorf("%s must hold exactly one <ip>:<port>", file)
 	}
@@ -110,6 +101,28 @@ func readTarget(file string, owner uint32) (none netip.AddrPort, err error) {
 		return none, fmt.Errorf("%s must hold the address of another machine", file)
 	}
 	return target, nil
+}
+
+// readOwned reads a file that only its owner can change.
+func readOwned(file string, owner uint32) (string, error) {
+	for _, path := range []string{filepath.Dir(file), file} {
+		if err := ownedBy(path, owner, 0o022); err != nil {
+			return "", err
+		}
+	}
+	content, err := os.ReadFile(file)
+	return string(content), err
+}
+
+func ownedBy(path string, owner uint32, closed os.FileMode) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != owner || info.Mode().Perm()&closed != 0 {
+		return fmt.Errorf("%s must be owned by uid %d, without the mode bits %03o", path, owner, closed)
+	}
+	return nil
 }
 
 func isOwn(addr netip.Addr, own []net.Addr) bool {

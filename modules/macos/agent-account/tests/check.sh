@@ -36,6 +36,9 @@ case "$tool $*" in
   "curl -q "*"--proxy http://127.0.0.1:47100 "*) cat "$F/proxy" | while read -r pattern answer; do
       [[ " $* " != *$pattern* ]] || { printf %s "$answer"; break; }
     done; exit 0 ;;
+  "curl -q "*"/mcp") cat "$F/research" | while read -r pattern answer; do
+      [[ "$*" != *$pattern* ]] || { printf %s "$answer"; break; }
+    done ;;
   "curl -q "*"/v1/models") cat "$F/models" ;;
   "curl -q "*"/api/pull") cat "$F/pull" ;;
   curl*) exit 7 ;;
@@ -70,6 +73,8 @@ FAKE
   # What a refused client sees; the reason is only in the daemon's log.
   echo "error: cannot open connection to remote store 'daemon': error: reading from file: Connection reset by peer" >"$T/nix"
   printf '%s\n' "https://open.example:443/ 200" "https://unlisted.example/ 403" "https://192.0.2.10:443/ 403" "https://[[]2001:db8::10[]]:443/ 403" "http://open.example/ 405" >"$T/proxy"
+  printf 'home.example # ours\n\n9.9.9.0/24\n2a00:1::/48\n' >"$T/names"
+  printf '%s\n' 'https://unlisted.example/ {"isError":false}' 'https://home.example/ {"text":"this name is refused","isError":true}' '"search" {"isError":false}' >"$T/research"
   printf 200 >"$T/models"
   printf 403 >"$T/pull"
   touch "$T/loaded"
@@ -86,6 +91,7 @@ run() {
     PROXY=127.0.0.1:47100 MODEL_FORWARD=127.0.0.1:47101 MODEL_SERVER_FILE=/etc/agent-account/model-server \
     ALLOWED_HOSTS="open.example:443 second.example:443" UNLISTED=unlisted.example CLOSED="127.0.0.1:22 [::1]:22 127.0.0.1:11434 127.0.0.1:47200" LOADED_FILE="$T/loaded" \
     OPENCODE="${OPENCODE-127.0.0.1:47110}" WAY_IN=127.0.0.1:47200 WAY_IN_LOADED_FILE="$T/wayin" PASSWORD_FILE=/etc/agent-account/opencode-password WAY_IN_PASSWORD_FILE=/etc/agent-account/way-in-password PROXY_ACCOUNT=_agent-proxy \
+    RESEARCH="${RESEARCH-http://127.0.0.1:47102/mcp}" REFUSED_NAMES_FILE="$T/names" SEARCH_SERVER_FILE=/etc/agent-account/search-server \
     MODEL_URL="${MODEL_URL-http://127.0.0.1:11434}" MODEL_LOADED_FILE="${MODEL_URL+}${MODEL_URL-$T/model}" SUDO="$T/bin/sudo" NC="$T/bin/nc" DIG="$T/bin/dig" \
     SSHD="$T/bin/sshd" CRONTAB="$T/bin/crontab" AT="$T/bin/at" NIX="$T/bin/nix" DSEDITGROUP="$T/bin/dseditgroup" \
     bash -euo pipefail "$here/../check.sh" "$@" >"$T/out" 2>&1 || rc=$?
@@ -114,7 +120,8 @@ expect "all good" 0 "proxy port works for agent and andy worker" "LAN 192.0.2.10
   "open.example:443 through the proxy" "second.example:443 through the proxy" "open.example:443 without the proxy: refused for agent, works for andy worker" \
   "unlisted unlisted.example: refused by" "LAN 192.0.2.10:443 through the proxy: refused by" "LAN \[2001:db8::10\]:443 through the proxy: refused by" "plain HTTP: refused by" \
   "answers through the forward" "other paths: refused" "sshd admits andy" "sshd admits worker" "2 client entries" "not covered by pf" \
-  "loopback 127.0.0.1:47200: refused for agent" "server.s password file is closed" "way in.s password file is closed" "OpenCode on 127.0.0.1:47110: no password, no API" "OpenCode on 127.0.0.1:47200: no password, no API" "way in's allowlist loaded: 1 client"
+  "loopback 127.0.0.1:47200: refused for agent" "server.s password file is closed" "way in.s password file is closed" "OpenCode on 127.0.0.1:47110: no password, no API" "OpenCode on 127.0.0.1:47200: no password, no API" "way in's allowlist loaded: 1 client" \
+  "agent can read a public page" "home.example: refused by the service" "agent can search"
 
 setup; run --lan 192.0.2.10:443 --dns 192.0.2.53 --internet 198.51.100.1:443
 expect "no IPv6 target: said so" 0 "IPv6 not probed"
@@ -179,6 +186,10 @@ state "way in's password readable for the agent" wayinpassword "root agent 640" 
 state "API open without a password" server $'/api/session 200\nhttp://127.0.0.1:47110/ 200\nhttp://127.0.0.1:47200/ 401' "OpenCode on 127.0.0.1:47110: the API answers '200' without a password" "OpenCode on 127.0.0.1:47200: the API answers '200'"
 state "server down" server "/api/session 401" "OpenCode on 127.0.0.1:47110: the page answers ''"
 state "way in shows a page without a password" server "http://127.0.0.1:47200/ 200" "OpenCode on 127.0.0.1:47200: the page answers '200' instead of 401"
+state "page not read" research "" "agent cannot read https://unlisted.example/"
+state "listed name read" research $'https:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
+state "listed name only without an address" research $'home.example {"text":"name not resolved","isError":true}\nhttps:// {"isError":false}\n"search" {"isError":false}' "home.example is not refused"
+state "search broken" research $'home.example this name is refused\nhttps:// {"isError":false}\n"search" {"text":"the search server answers 403","isError":true}' "search does not work"
 state "way in without clients" wayin 0 "way in's allowlist not loaded"
 broken "way in open to the agent" "agent nc 47200 0" "loopback 127.0.0.1:47200: agent REACHES IT"
 state "allowlist empty" model 0 "allowlist not loaded"
@@ -189,6 +200,8 @@ setup; touch -d '11 minutes ago' "$T/model"; run "${targets[@]}"; expect "allowl
 setup; printf 'allowusers andy\nallowusers worker\n' >"$T/sshd"; run "${targets[@]}"; expect "older sshd in lower case" 0 "sshd admits andy" "sshd admits worker"
 setup; MODEL_URL="" run "${targets[@]}"; expect "no model server" 0 "a new ssh login here$"
 setup; touch -d '11 minutes ago' "$T/wayin"; run "${targets[@]}"; expect "way in's allowlist stale" 1 "way in's allowlist not loaded"
+setup; printf '%s\n' 'home.example this name is refused' 'https:// {"isError":false}' '"search" {"text":"search is not set up on this Mac"}' >"$T/research"; run "${targets[@]}"; expect "no search server" 0 "warn.*search is not set up"
+setup; : >"$T/research"; RESEARCH="" run "${targets[@]}"; expect "no research service" 0
 setup; echo gone >"$T/password"; OPENCODE="" run "${targets[@]}"; expect "no OpenCode server" 0
 setup; echo root >"$T/me"; run "${targets[@]}"; expect "as root" 2 "run it as andy"
 setup; run; expect "no targets" 2 "usage:"
