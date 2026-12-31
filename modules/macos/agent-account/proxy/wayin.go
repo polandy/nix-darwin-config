@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,9 @@ import (
 
 // Added to opencode's own policy, so both apply: nothing in an answer or a mockup loads from, or sends to, another site.
 const samePageOnly = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+
+// Headers that make a browser contact another site whatever the policy says.
+var elsewhere = []string{"Content-Security-Policy-Report-Only", "Reporting-Endpoints", "Report-To", "NEL", "Link", "Refresh"}
 
 // The pf job renews its marker every 5 minutes.
 const readyFor = 10 * time.Minute
@@ -51,7 +55,13 @@ func newWayIn(target netip.AddrPort, logger *log.Logger) http.Handler {
 			r.Out.Host = r.In.Host
 		},
 		ModifyResponse: func(r *http.Response) error {
-			r.Header.Add("Content-Security-Policy", samePageOnly)
+			for _, name := range elsewhere {
+				r.Header.Del(name)
+			}
+			own := slices.DeleteFunc(r.Header.Values("Content-Security-Policy"), func(policy string) bool {
+				return strings.Contains(strings.ToLower(policy), "report-")
+			})
+			r.Header["Content-Security-Policy"] = append(own, samePageOnly)
 			return nil
 		},
 		Transport: &http.Transport{

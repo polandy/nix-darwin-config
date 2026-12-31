@@ -113,6 +113,7 @@ new)
     [ ! -e "$base" ] || die "project '$project' exists already"
     made=$D
     workspace
+    probe
     take_in "$2"
   else
     mkdir "$T" 2>/dev/null || die "task '$1' exists already, or $TASKS is not writable"
@@ -145,6 +146,7 @@ refresh)
   [ $# = 3 ] || usage
   existing "$1"
   given "$2" "$3"
+  probe
   take_in "$2"
   # shellcheck disable=SC2016 # expands inside
   sandbox -- /bin/bash --norc -ec '
@@ -175,6 +177,7 @@ serve)
     export OPENCODE_PASSWORD
     pipe=$TMPDIR/stdin.$$
     mkfifo "$pipe"
+    [ ! -e "$HOME/serve.log" ] || mv -f "$HOME/serve.log" "$HOME/serve.log.1"
     exec 0<>"$pipe" >"$HOME/serve.log" 2>&1
     rm "$pipe"
     exec opencode serve --stdio --hostname 127.0.0.1 --port "$1"' serve "$OPENCODE_PORT" < <(printf '%s\n' "$password")

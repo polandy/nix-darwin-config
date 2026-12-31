@@ -99,6 +99,10 @@ func TestWayInCarriesWebSockets(t *testing.T) {
 func TestWayInAddsPolicy(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "connect-src *")
+		w.Header().Add("Content-Security-Policy", "img-src 'none'; Report-URI https://elsewhere.example")
+		for _, name := range elsewhere {
+			w.Header().Set(name, "https://elsewhere.example")
+		}
 	}))
 	defer server.Close()
 	url, _ := wayInTo(t, server)
@@ -109,6 +113,11 @@ func TestWayInAddsPolicy(t *testing.T) {
 	resp.Body.Close()
 	if got := resp.Header.Values("Content-Security-Policy"); len(got) != 2 || got[0] != "connect-src *" || got[1] != samePageOnly {
 		t.Errorf("policies %q", got)
+	}
+	for _, name := range elsewhere {
+		if got := resp.Header.Get(name); got != "" {
+			t.Errorf("%s: %s", name, got)
+		}
 	}
 }
 

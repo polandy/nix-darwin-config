@@ -247,10 +247,11 @@ done
 
 probe() { # probe <name> <line for $F/broken> <pattern>: every command that probes stops
   setup; echo "$2" >"$T/broken"; touch "$T/tasks/t/s/bun.lock"
-  for args in "exec t -- jq x" "install t" "vibe t $S/prompt" "result t $T/r"; do
+  for args in "exec t -- jq x" "install t" "vibe t $S/prompt" "result t $T/r" "refresh t $S/next.bundle $next" "new workspace/one $S/in.bundle $base"; do
     read -ra words <<<"$args"
     run "${words[@]}"; expect "$1: $args" 70 "$3" "nothing started" "!jq x" "!bun install" "!vibe -p"
   done
+  check "$1: nothing cloned or merged" [ "$(cat "$T/tasks/t/ro/commit") $(ls "$T/tasks/workspace/s")" = "$base " ]
 }
 probe "home readable" "ls /Users/agent 0" "OPEN: read the agent's home"
 probe "tool missing" "bun --version 1 broken" "does not work: bun: broken"

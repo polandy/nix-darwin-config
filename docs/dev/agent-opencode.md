@@ -27,13 +27,14 @@ What the agent could try:
 
 | Try | Refused by |
 |-----|------------|
+| Another local account takes 47110 while the server is down, and gets the password | Not refused; the other accounts here are the owner's own and the workers', and the password opens only this server |
 | Rewrite its config, or loosen it from a clone | Nix store; project config off |
 | Read the password | The sandbox denies the file, tools do not get the variable. Not a wall: the agent may find it in the memory or first environment of the server, end the server, listen on 47110 itself and read what clients send. So the password is used nowhere else |
 | Serve without a password after ending the server | Not refused. pf still admits only the reverse proxy, and behind the port is only the agent's own sandbox |
 | Use 47200 as a way out | pf: outside 47100 to 47199, so closed to `agent`; the forward's target is fixed and is the agent itself |
 | Relay, sharing, updates, telemetry, push | pf and the sandbox: no internet. The config turns sharing, updates and automations off, too |
-| Send data out through the owner's browser: images or scripts in an answer or a mockup | The forward adds a Content-Security-Policy to every answer: only the same origin. opencode's own allows images and connections to anywhere. It refuses service workers, which would answer later pages without that policy |
+| Send data out through the owner's browser: images or scripts in an answer or a mockup | The forward adds a Content-Security-Policy to every answer: only the same origin. opencode's own allows images and connections to anywhere. It drops headers that report or connect elsewhere, and refuses service workers, which would answer later pages without that policy |
 | Use another site in the owner's browser | The forward refuses an `Origin` that is not its own `Host`; opencode alone trusts a few others |
-| The same through a link that the owner opens, a page that navigates away, or WebRTC | Not refused; in the docs |
+| The same through a link that the owner opens, a page that navigates away, WebRTC, looking up names (`dns-prefetch`), or a 103 answer | Not refused; in the docs |
 | Listen on 47200 while the forward is down | The sandbox: it may listen on loopback only. A probe tries it |
 | Survive as a leftover process, or occupy 47110 | Same sandbox; the server does not start and `serve.log` says so |
