@@ -28,7 +28,7 @@ From an allowed client, `curl -s http://<amst-ip>:8188/system_stats` must answer
 | A new picture from a text | Z-Image-Turbo | `z_image_turbo_bf16.safetensors` | `qwen_3_4b.safetensors`, `lumina2` | `ae.safetensors` |
 | The same character in new scenes, or a change to a picture | FLUX.2 klein 4B | `flux-2-klein-4b.safetensors` | `qwen_3_4b.safetensors`, `flux2` | `flux2-vae.safetensors` |
 
-klein takes up to four reference pictures, each through `VAEEncode` and a `ReferenceLatent` node, chained one after the other. Describe the new scene in the prompt. It is distilled: 4 steps with `Flux2Scheduler`, CFG 1, and `EmptyFlux2LatentImage` as the empty picture. ComfyUI's blueprint "Image Edit (Flux.2 Klein 4B)" is made for the base model: put in the file from the table, 4 steps and CFG 1.
+klein takes up to four reference pictures ([Black Forest Labs](https://docs.bfl.ml/flux_2/flux2_overview.md)). Scale each to about one megapixel (`ImageScaleToTotalPixels`), then pass it through `VAEEncode` and a `ReferenceLatent` node, chained one after the other. Describe the new scene in the prompt. It is distilled: 4 steps with `Flux2Scheduler`, CFG 1, and `EmptyFlux2LatentImage` as the empty picture. ComfyUI's blueprint "Image Edit (Flux.2 Klein 4B)" is made for the base model: put in the file from the table, 4 steps and CFG 1.
 
 ## Where things are
 

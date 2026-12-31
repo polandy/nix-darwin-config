@@ -54,6 +54,8 @@ Disk: the chat model takes about 17 GB in `~/.ollama/models`, ComfyUI's models a
 
 Measured on `amst` with ComfyUI 0.45.4 and Z-Image-Turbo (bf16), 1024x1024, 9 steps, two Ollama models loaded beside it: 30 seconds for the first image including the model load, 7 for the next.
 
+Licences: Z-Image-Turbo and FLUX.2 klein 4B are Apache-2.0. The FLUX.2 VAE comes from `Comfy-Org/flux2-dev`, the file ComfyUI's klein workflow names. That repository is labelled non-commercial because of the dev model in it; the VAE itself is released under Apache-2.0 ([Black Forest Labs](https://github.com/black-forest-labs/flux2#flux2-autoencoder)).
+
 FLUX.2 klein 4B is not measured on `amst` yet. Its files are smaller, 16 GB with the shared text encoder against 21 GB for Z-Image-Turbo, so it should fit the same share of the memory plan; reference pictures and a change from one model to the other can add to that.
 
 Tests: `modules/macos/comfyui/tests`, against fake commands.

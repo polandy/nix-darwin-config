@@ -53,7 +53,7 @@
     enable = true;
     # The same clients as Ollama's.
     allowedClientsFile = "/etc/ollama/allowed-clients";
-    # Z-Image-Turbo and FLUX.2 klein 4B (both Apache-2.0), which share the text encoder.
+    # Z-Image-Turbo and FLUX.2 klein 4B share the text encoder. Licences: docs/dev/ai-server.md.
     models =
       let
         zImage = "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files";
