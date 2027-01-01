@@ -78,7 +78,7 @@ The door is to be the only way from a finished task to GitHub. It believes nobod
 | `check <request file>` | The request, the lists, the clones, the off file, a new quarantine repository | The rules below, without network and key |
 | `push` | On standard input what `check` printed; the list of projects, the key and the App's two IDs, the state folder, the off file, GitHub's addresses for API and git, the limits | Pushes the branch, creates or updates the PR, prints `PR <number>` |
 
-Every path must be absolute and every address `https`, without user, query or slash at the end; else nothing runs and the exit code is 2. A refusal has exit code 1, and so has a result that cannot be written to standard output; a push may have been made then, and can be run again. The time limit (`-timeout`, 2 minutes) covers the whole command, reading standard input included, and ends git together with its helpers; SIGTERM and SIGINT do the same. Git runs in a process group of its own, so whoever kills the door with SIGKILL must end git as well.
+Every path must be absolute and every address `https`, without user, query or slash at the end; else nothing runs and the exit code is 2. A refusal has exit code 1. A result that cannot be written to standard output gives 1 as well, or ends the door with SIGPIPE, never 0; a push may have been made then, and can be run again. The time limit (`-timeout`, 2 minutes) covers the whole command, reading standard input included, and ends git together with its helpers; SIGTERM and SIGINT do the same. Git runs in a process group of its own, so whoever kills the door with SIGKILL must end git as well.
 
 A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), then a git bundle. In this order:
 
@@ -129,7 +129,7 @@ Git gets the token through its environment, never as an argument, for the one ad
 
 **Limits** (`door/limits.go`, for the push): 12 attempts per task and 30 in all within 24 hours, and 4 tasks with an open PR. The caller passes the numbers and the time. An attempt is written to disk before it is made, so one that fails or finds no place counts too.
 
-A task takes its place directly before its first push, so one that fails earlier, for example without a token, holds none. It keeps the place until a push finds its PR closed or merged. When all places are taken and another task needs one, the door asks GitHub about each task that holds one, with a token for that task's repository, and frees those without an open PR: closed, merged, or never made. Without a clear answer (an error, a PR without a state, a project that is no longer on the list) the task keeps its place.
+A task takes its place once GitHub has given the token and the list of its PRs, so one that fails before that holds none. It keeps the place until a push finds its PR closed or merged. When all places are taken and another task needs one, the door asks GitHub about each task that holds one, with a token for that task's repository, and frees those without an open PR: closed, merged, or never made. Without a clear answer (an error, a PR without a state, a project that is no longer on the list) the task keeps its place.
 
 The count and the place of each branch are in `state.json`, in a folder that only the door may use, and is replaced as a whole. A file that is missing, broken, locked by another run or not writable refuses the attempt. Only the setup may create folder and file, once: a door that made them itself would forget its limits.
 
