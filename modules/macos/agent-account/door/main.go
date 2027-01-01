@@ -131,9 +131,8 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 		result, code = err.Error()+"\n", 1
 	}
 	// The rest of the grace, for outputs that nobody reads.
-	if put(ctx, *grace/8, out, result) != nil {
-		cancel()
-		put(ctx, *grace/8, os.Stderr, "agent-door "+command+": the result cannot be written\n")
+	if put(*grace/8, out, result) != nil {
+		put(*grace/8, os.Stderr, "agent-door "+command+": the result cannot be written\n")
 		return 1
 	}
 	return code
@@ -161,8 +160,11 @@ func finish(ctx context.Context, grace time.Duration, do func() (string, error))
 	}
 }
 
-func put(ctx context.Context, grace time.Duration, out io.Writer, text string) error {
-	_, err := finish(ctx, grace, func() (string, error) { _, err := io.WriteString(out, text); return "", err })
+// put waits only so long: what hangs elsewhere must not get more time because nobody reads this.
+func put(limit time.Duration, out io.Writer, text string) error {
+	over, stop := context.WithCancel(context.Background())
+	stop()
+	_, err := finish(over, limit, func() (string, error) { _, err := io.WriteString(out, text); return "", err })
 	return err
 }
 

@@ -72,12 +72,12 @@ func TestRunAnswersOnce(t *testing.T) {
 func TestRunEmptiesTheFolder(t *testing.T) {
 	f := newRun(t)
 	in := f.r.in
-	for _, name := range []string{"zero.req", ".young.req", ".old.req", "other", "UP.req", "a b.req"} {
+	for _, name := range []string{"zero.req", ".young.req", ".old.req", ".ahead.req", "other", "UP.req", "a b.req"} {
 		f.write("spool/in/"+name, "secret words")
 	}
 	if err := errors.Join(
 		os.Chtimes(in+"/zero.req", noon, noon), // Older than the good one.
-		os.Chtimes(in+"/.young.req", noon, noon.Add(-writing+time.Second)), os.Chtimes(in+"/.old.req", noon, noon.Add(-writing)),
+		os.Chtimes(in+"/.young.req", noon, noon.Add(-writing+time.Second)), os.Chtimes(in+"/.old.req", noon, noon.Add(-writing)), os.Chtimes(in+"/.ahead.req", noon, noon.Add(writing)),
 		os.Symlink(f.dir+"/words", in+"/link.req"), os.Symlink("/none", in+"/gone"), syscall.Mkfifo(in+"/pipe.req", 0o600),
 		os.MkdirAll(in+"/folder.req/more", 0o755), os.Mkdir(in+"/held", 0o755), os.WriteFile(in+"/held/file", nil, 0o600), os.Chmod(in+"/held", 0o555),
 	); err != nil {
@@ -88,6 +88,32 @@ func TestRunEmptiesTheFolder(t *testing.T) {
 	f.pass(stuck, "in/.young.req in/held out/one.json out/zero.json")
 	if _, err := os.Stat(f.dir + "/words"); err != nil {
 		t.Error("the link was followed")
+	}
+}
+
+// A good request that comes while others are at work, under the name of an entry that is to be removed.
+func TestRunKeepsNewRequest(t *testing.T) {
+	f := newRun(t)
+	if err := os.Symlink("/none", f.r.in+"/two.req"); err != nil {
+		t.Fatal(err)
+	}
+	f.onGit(`case "$*" in *ls-remote*) echo x > ` + f.r.in + "/two.req;; esac")
+	f.pass(published, "in/two.req out/one.json")
+}
+
+// failing counts the lines that it does not take.
+type failing int
+
+func (n *failing) Write([]byte) (int, error) { *n++; return 0, io.ErrClosedPipe }
+
+func TestRunGivesUpTheLog(t *testing.T) {
+	f := newRun(t)
+	var lines failing
+	f.r.log = &lines
+	f.write("spool/in/two.req", "bad")
+	f.pass("", "out/one.json out/two.json")
+	if lines != 1 {
+		t.Errorf("%d lines", lines)
 	}
 }
 
@@ -249,21 +275,27 @@ func TestRunSlowRequest(t *testing.T) {
 func TestRunStopsWhenHung(t *testing.T) {
 	f := newRun(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	release, ended := make(chan bool), make(chan bool)
+	release := make(chan bool)
 	var calls atomic.Int32
 	f.r.now = func() time.Time {
 		if calls.Add(1) == 3 { // The push: after the stamps of the move and the try.
 			cancel()
 			<-release
-			defer close(ended)
 		}
 		return noon
 	}
 	f.r.grace = 20 * time.Millisecond
 	expect(t, f.r.run(ctx), "refused: run: a request hangs, and may still have the locks")
-	f.files("work/1.one")
 	close(release)
-	<-ended
+	// The push frees this lock when it has written its last file.
+	key, err := os.Open(f.p.app.key)
+	if err != nil || syscall.Flock(int(key.Fd()), syscall.LOCK_EX) != nil {
+		t.Fatal(err)
+	}
+	key.Close()
+	if list, _ := filepath.Glob(f.r.work + "/*.one"); len(list) != 1 || filepath.Base(list[0]) != first+".1.one" {
+		t.Errorf("queue: %q", list)
+	}
 }
 
 // Without a place for answers or quarantine no try is counted.

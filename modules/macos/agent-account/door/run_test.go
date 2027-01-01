@@ -370,7 +370,9 @@ func TestSurvivors(t *testing.T) {
 				alive.Close()
 			})
 			f.onCheck(`"$@" || exit; ` + os.Args[0] + " " + how + " " + f.r.work + "/check-*/quarantine " + f.dir + " > /dev/null & read x < " + f.dir + "/ready; exit 0")
-			if out, err := exec.Command(os.Args[0], f.args("-timeout", "30s", "-grace", "200ms", "-child", f.dir+"/sandbox")...).CombinedOutput(); err != nil {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second) // Only when the test fails; less than the helper lives.
+			defer cancel()
+			if out, err := exec.CommandContext(ctx, os.Args[0], f.args("-timeout", "20s", "-grace", "200ms", "-child", f.dir+"/sandbox")...).CombinedOutput(); err != nil {
 				t.Errorf("%v: %s", err, out)
 			}
 			out, _ := os.ReadFile(f.r.out + "/one.json")

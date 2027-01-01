@@ -140,6 +140,13 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 		time     time.Time
 	}
 	var fresh []arrival
+	// Out of the way at once: until it is removed, a good request could come under the same name.
+	discard := func(path string) {
+		if to := filepath.Join(r.work, "junk-"+strconv.Itoa(len(junk))); os.Rename(path, to) == nil {
+			path = to
+		}
+		junk = append(junk, path)
+	}
 	for _, file := range arrived {
 		path := filepath.Join(r.in, file.Name())
 		info, err := file.Info()
@@ -148,7 +155,11 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 		}
 		name := dropped.FindStringSubmatch(file.Name())
 		if err != nil || name == nil || !info.Mode().IsRegular() {
-			junk = append(junk, path)
+			if err == nil && info.IsDir() { // Moving one that is not the door's own is not allowed.
+				junk = append(junk, path)
+			} else {
+				discard(path)
+			}
 			continue
 		}
 		fresh = append(fresh, arrival{path, name[1], info.ModTime()})
@@ -157,7 +168,7 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 	for _, file := range fresh {
 		if known[file.id] { // The answer under this name belongs to the first.
 			r.write(logLine{Result: "refused", Rule: "id"})
-			junk = append(junk, file.path)
+			discard(file.path)
 			continue
 		}
 		w := waiting{r.stamp(), 0, file.id}
@@ -279,7 +290,5 @@ func (r *runner) write(line logLine) {
 	}
 	line.Time = r.now().UTC().Format(time.RFC3339)
 	data, _ := json.Marshal(line)
-	over, stop := context.WithCancel(context.Background())
-	stop()
-	r.mute = put(over, r.grace/10, r.log, string(data)+"\n") != nil
+	r.mute = put(r.grace/10, r.log, string(data)+"\n") != nil
 }

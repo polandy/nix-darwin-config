@@ -19,7 +19,7 @@ import (
 
 const (
 	tooLong   = "it took too long or was stopped"
-	waitDelay = 2 * time.Second // Clearly below half the grace, see runner.handle.
+	waitDelay = 2 * time.Second // Clearly below half the default grace, see runner.handle.
 	maxOutput = 32 << 20
 	maxCommit = 8 << 10
 	maxPack   = 64 << 20 // Above maxRequest: index-pack adds the files of main that a thin pack builds on.
