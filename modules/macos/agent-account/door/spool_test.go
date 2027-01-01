@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -99,6 +101,23 @@ func TestRunKeepsNewRequest(t *testing.T) {
 	}
 	f.onGit(`case "$*" in *ls-remote*) echo x > ` + f.r.in + "/two.req;; esac")
 	f.pass(published, "in/two.req out/one.json")
+}
+
+// An earlier run can leave any number of entries: they wait for the requests, and are not removed all at once.
+func TestRunManyLeftovers(t *testing.T) {
+	f := newRun(t)
+	f.write("spool/work/junk-7", "")
+	f.onGit(`case "$*" in *ls-remote*) cp ` + f.r.work + "/junk-7 " + f.dir + "/late;; esac")
+	f.pass(published, "out/one.json")
+	if _, err := os.Stat(f.dir + "/late"); err != nil {
+		t.Error("it was removed before the request")
+	}
+	f.r.grace = 0
+	before := runtime.NumGoroutine()
+	f.r.remove(slices.Repeat([]string{f.dir + "/none"}, 50000)...)
+	if n := runtime.NumGoroutine() - before; n > removers {
+		t.Errorf("%d at once", n)
+	}
 }
 
 // failing counts the lines that it does not take.

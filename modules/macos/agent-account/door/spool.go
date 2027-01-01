@@ -18,6 +18,7 @@ import (
 
 const (
 	maxTries = 3
+	removers = 16               // At a time: each can need a thread, and too many end the program.
 	writing  = 10 * time.Minute // For a file under a dot name, before it counts as left behind.
 )
 
@@ -126,6 +127,10 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 	}
 	for _, file := range old {
 		name := kept.FindStringSubmatch(file.Name())
+		if strings.HasPrefix(file.Name(), "junk-") {
+			junk = append(junk, filepath.Join(r.work, file.Name()))
+			continue
+		}
 		if name == nil || known[name[3]] { // With an answer, only the removal was missing.
 			left = append(left, filepath.Join(r.work, file.Name()))
 			continue
@@ -189,9 +194,17 @@ func (r *runner) file(w waiting) string {
 
 // remove waits for all of them together, but not for long: who still writes there could hold it up for good.
 func (r *runner) remove(paths ...string) {
-	gone := make(chan bool, len(paths))
+	next, gone := make(chan string, len(paths)), make(chan bool, len(paths))
 	for _, path := range paths {
-		go func() { gone <- os.RemoveAll(path) == nil }()
+		next <- path
+	}
+	close(next)
+	for range min(removers, len(paths)) {
+		go func() {
+			for path := range next {
+				gone <- os.RemoveAll(path) == nil
+			}
+		}()
 	}
 	limit := time.After(r.grace / 10)
 	for i := range paths {

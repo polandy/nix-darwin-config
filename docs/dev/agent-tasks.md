@@ -126,7 +126,7 @@ The owner's uid, the lists, the clones, git, the off file and the new repository
 
 **The spool folder** (`door/spool.go`). One run at a time, by a lock on the work folder; a second one ends with exit code 0 and does nothing. The three folders are opened without following a link. All of `-in` and `-work` must be on one volume.
 
-1. What an earlier run left is removed: half answers, quarantines, requests that have their answer.
+1. What an earlier run left is removed: half answers, quarantines, requests that have their answer. Entries that it had only moved out of the way (`junk-*`) come after the requests, as in step 2.
 2. Every `<id>.req` in `-in` (a plain file; the id is a slug of 64 characters at most) is moved into the work folder. Files under a dot name stay for 10 minutes, because they are still being written. Everything else is moved out of the way, folders excepted, and removed, but after the requests, so that it cannot hold them up. An id that is waiting or has its answer is taken: the second request is removed, and only the log says so.
 3. In the work folder a request is called `<since>.<tries>.<id>`, and the names are the queue. A try is counted by renaming the file, before it is made, and puts the request behind the others. So in one run a slow one costs the others its own time limit at most. The run starts no request that its time is too short for, and none after one that still hangs when its limit and half of `-grace` are over, because that one may have the locks: the rest waits for the next run.
 4. `out/<id>.json` is `{"pr":5}` or `{"refused":"refused: …"}`, mode 640, written under a dot name and renamed. An existing one is never replaced. Before the first try the run makes sure that it can write there.
