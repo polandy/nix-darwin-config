@@ -34,28 +34,3 @@ On `ammi` it is declared ([ammi.md](./ammi.md#docker)), currently off; do not st
 
 * `colima start --vm-type=vz --vz-rosetta --cpu 2 --memory 2 --disk 20`
   (`vz` and Rosetta run x86 images natively on Apple Silicon instead of through QEMU)
-
-## Coding CLIs on amba: Mistral Vibe and opencode
-
-`vibe` (Mistral Vibe) and `opencode` are set up in `hosts/amba/home.nix`, on
-amba only: `pkgs.mistral-vibe` as a plain package and `programs.opencode`. Vibe
-does not use home-manager's `programs.mistral-vibe`, because that module always
-links a read-only `~/.vibe/config.toml` from the store, which vibe's own setup
-wants to write. Newer releases arrive with `nix flake update nixpkgs`, not
-through their own installers, `uv` or `npm`.
-
-Both keep their credentials outside this repo: on the first run `vibe` asks for
-a Mistral API key and stores it in `~/.vibe/.env`; `opencode auth login` stores
-provider keys in `~/.local/share/opencode/auth.json`. Never commit either file.
-This opencode is not the local-Ollama one on ammi (`docs/user/ammi.md`).
-
-## Signed commits on amba
-
-The `main` ruleset accepts only signed commits. `hosts/amba/home.nix` turns on
-SSH signing with `~/.ssh/id_ed25519` for every commit and tag, and writes
-`~/.config/git/allowed_signers` so `git log --show-signature` can check them.
-The public half of that key must be on GitHub as a **signing** key (it is, as
-`amba13`): `gh auth refresh -h github.com -s admin:ssh_signing_key`, then
-`gh ssh-key add ~/.ssh/id_ed25519.pub --type signing --title <name>`. Only the
-public key is in this repo; the private key never leaves the Mac. Name and email
-still come from the unmanaged `~/.gitconfig`.
