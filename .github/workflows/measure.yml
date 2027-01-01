@@ -1,0 +1,43 @@
+name: Measure
+on:
+  push:
+    branches: [feat/agent-door-sandbox]
+permissions: {}
+concurrency:
+  group: measure
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Small facts
+        run: |
+          set -x
+          sw_vers; uname -m; cat /System/Library/Sandbox/Profiles/system.sb
+          sudo sysadminctl -addUser one; sudo sysadminctl -addUser two
+          sudo mkdir -m 777 /private/var/db/m; sudo chown one /private/var/db/m
+          sudo /usr/bin/install -d -m 750 -o two -g admin /private/var/db/m; stat -f '%Su %Sg %Lp' /private/var/db/m
+          sudo -u two touch /private/var/db/m/file; stat -f 'new file: %Su %Sg %Lp' /private/var/db/m/file; id two
+          sudo mkdir /private/var/db/s; sudo chown one /private/var/db/s; sudo chmod 1777 /private/var/db/s
+          cd /; sudo -u two mkdir -m 755 /private/var/db/s/d; sudo -u one mv /private/var/db/s/d /private/var/db/s/e || echo "rename refused"
+          sudo -u two touch /private/var/db/s/f; sudo -u one mv /private/var/db/s/f /private/var/db/s/g && echo "file rename works"
+          for host in github.com 1.1.1.1 127.0.0.1 localhost '*'; do sandbox-exec -p "(version 1)(allow default)(allow network-outbound (remote ip \"$host:443\"))" /usr/bin/true && echo "$host loads"; done
+          bash -c '/bin/ps -o vsz= -p $$; ulimit -v; ulimit -v 4194304'
+      - name: The door
+        if: always()
+        timeout-minutes: 20
+        run: |
+          build() { nix build --no-link --print-out-paths ".#darwinConfigurations.ammi.config.$1"; }
+          proxy=$(grep -o '/nix/store/[^ ]*/bin/agent-proxy' "$(build 'environment.launchDaemons."org.nixos.agent-proxy.plist".source')")
+          nix shell --inputs-from . nixpkgs#bash --command bash modules/macos/agent-account/tests/door-macos.sh "$(build my.agentAccount.doorSandbox)/bin/door-sandbox" "$(build my.agentAccount.doorPackage)/bin/agent-door" "$proxy"
+      - name: Refusals
+        if: always()
+        run: |
+          sudo log show --last 10m --style compact --predicate 'sender == "Sandbox"' | grep -o 'Sandbox: .*' | sed 's/([0-9]*)//; s/probe\.[A-Za-z0-9]*/probe/' | sort | uniq -c | sort -rn | head -150
