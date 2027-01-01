@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -16,41 +15,44 @@ import (
 	"time"
 )
 
-var refusedLine = regexp.MustCompile(`^refused: ([a-z]{1,20}): ([ -~]{1,1000})\n$`)
+var refusedLine = regexp.MustCompile(`^refused: (off|file|project|task|bundle|pack|title|commits|base|paths|size|words|text|time): ([ -~]{1,1000})\n$`)
 
-// runner takes one request through all steps.
+// runner works through the spool folder once.
 type runner struct {
 	*publisher
-	fetcher      fetcher
-	owner        uint
-	words, child []string // child starts the door's program, in a sandbox.
-	work         string
-	limit        time.Duration // The child's own, in case that the runner is killed.
-	grace        time.Duration
-	stderr       io.Writer
+	fetcher       fetcher
+	owner         uint
+	words, child  []string // child starts the door's program, in a sandbox.
+	in, out, work string
+	limit         time.Duration // For each request.
+	grace         time.Duration
+	log           io.Writer
+	mute          bool // The log takes no more.
+	stuck         int  // Entries that can be neither moved nor removed.
 }
 
 func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
-	r := runner{publisher: publisherFlags(flags), stderr: os.Stderr}
-	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request file")
+	r := runner{publisher: publisherFlags(flags), log: os.Stderr}
+	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request files")
 	flags.Uint64Var(&r.fetcher.most, "max-bytes", maxFetch, "size of what one fetch may bring")
 	flags.Var((*pathsFlag)(&r.words), "words", "file with private words, one per line; may be given more than once")
 	flags.Var((*commandFlag)(&r.child), "child", "command that starts the check in its sandbox, one word each time")
-	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, for the quarantine")
-	return func(ctx context.Context, file string) (string, error) {
+	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, on the same volume as -in")
+	flags.Var((*pathFlag)(&r.in), "in", "folder where requests arrive")
+	flags.Var((*pathFlag)(&r.out), "out", "folder for the answers")
+	return func(ctx context.Context, _ string) (string, error) {
 		self, err := os.Executable()
 		if err != nil {
 			return "", refuse("run", "the door's program cannot be found")
 		}
 		r.child, r.limit, r.grace = append(r.child, self), *limit, *grace
 		r.fetcher.projects, r.fetcher.clones, r.fetcher.git, r.fetcher.gitURL, r.fetcher.off = r.projects, r.clones, r.git, r.gitURL, r.off
-		number, err := r.try(ctx, file)
-		return fmt.Sprintf("PR %d\n", number), err
+		return "", r.run(ctx)
 	}
 }
 
-// try fetches main, checks the request in a child and publishes the result.
-func (r *runner) try(ctx context.Context, file string) (number int, err error) {
+// try fetches main, checks the request in a child and publishes the result. The quarantine goes into dir.
+func (r *runner) try(ctx context.Context, file, dir string, line *logLine) (number int, err error) {
 	data, err := readRequest(file, r.owner)
 	if err != nil {
 		return 0, err
@@ -62,22 +64,12 @@ func (r *runner) try(ctx context.Context, file string) (number int, err error) {
 	if err := r.fetcher.fetch(ctx, req.Project); err != nil {
 		return 0, err
 	}
-	dir, err := os.MkdirTemp(r.work, "check-")
-	if err != nil {
-		return 0, refuse("run", "the quarantine has no place")
-	}
-	defer func() {
-		// Half the grace, so that the result comes first. Who still writes there could hold it up for good.
-		over, stop := context.WithCancel(context.Background())
-		stop()
-		if _, err := finish(over, r.grace/2, func() (string, error) { return "", os.RemoveAll(dir) }); err != nil {
-			fmt.Fprintln(r.stderr, "agent-door run: the quarantine cannot be removed")
-		}
-	}()
+	line.Project = req.Project
 	res, err := r.check(ctx, file, req, filepath.Join(dir, "quarantine"))
 	if err != nil {
 		return 0, err
 	}
+	line.Task, line.Commit = res.Task, res.Commit
 	return r.push(ctx, res)
 }
 
@@ -106,7 +98,8 @@ func (r *runner) check(ctx context.Context, file string, req request, quarantine
 	res, resultErr := readResult(&out.data)
 	same := strings.HasPrefix(res.Body, req.Body)
 	req.Body = res.Body // With the footer.
-	if err != nil || resultErr != nil || !same || res.request != req || res.Quarantine != quarantine {
+	if err != nil || resultErr != nil || !same || res.request != req || res.Quarantine != quarantine ||
+		checkTask(res.Task) != nil || !commitHash.MatchString(res.Commit) {
 		return result{}, refuse("check", "it did not end as it should, or the request has changed meanwhile")
 	}
 	return res, nil
