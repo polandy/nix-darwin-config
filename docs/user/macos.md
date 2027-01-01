@@ -46,3 +46,14 @@ Both keep their credentials outside this repo: on the first run `vibe` asks for
 a Mistral API key and stores it in `~/.vibe/.env`; `opencode auth login` stores
 provider keys in `~/.local/share/opencode/auth.json`. Never commit either file.
 This opencode is not the local-Ollama one on ammi (`docs/user/ammi.md`).
+
+## Signed commits on amba
+
+The `main` ruleset accepts only signed commits. `hosts/amba/home.nix` turns on
+SSH signing with `~/.ssh/id_ed25519` for every commit and tag, and writes
+`~/.config/git/allowed_signers` so `git log --show-signature` can check them.
+The public half of that key must be on GitHub as a **signing** key (it is, as
+`amba13`): `gh auth refresh -h github.com -s admin:ssh_signing_key`, then
+`gh ssh-key add ~/.ssh/id_ed25519.pub --type signing --title <name>`. Only the
+public key is in this repo; the private key never leaves the Mac. Name and email
+still come from the unmanaged `~/.gitconfig`.
