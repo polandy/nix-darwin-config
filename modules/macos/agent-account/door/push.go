@@ -14,10 +14,10 @@ import (
 
 // publisher has the key and the network; it never sees the request file, only what the checks let through.
 type publisher struct {
-	ledger                     ledger
-	app                        app
-	projects, git, gitURL, off string
-	now                        func() time.Time
+	ledger                             ledger
+	app                                app
+	projects, clones, git, gitURL, off string
+	now                                func() time.Time
 }
 
 // pushCommand has no flag for the request or the quarantine: both come from the result of the check, on standard input.
@@ -36,6 +36,7 @@ func pushCommand(flags *flag.FlagSet, in io.Reader) action {
 func publisherFlags(flags *flag.FlagSet) *publisher {
 	p := &publisher{app: app{owner: os.Getuid()}, now: time.Now}
 	flags.Var((*pathFlag)(&p.projects), "projects", "JSON file, project to GitHub repository")
+	flags.Var((*pathFlag)(&p.clones), "clones", "directory with the door's bare clone of each project, <project>.git")
 	flags.Var((*pathFlag)(&p.git), "git", "git's path")
 	flags.Var((*pathFlag)(&p.off), "off", "file that switches the door off when it exists")
 	flags.Var((*pathFlag)(&p.app.key), "key", "the App's key, mode 600 or 400")
@@ -77,11 +78,21 @@ func (p publisher) push(ctx context.Context, res result) (number int, err error)
 		return 0, err
 	}
 	defer free(&err)
-	// The check wrote the quarantine: its configuration could start a program, which would get the token.
+	// Is this the state folder at all? Only then is something removed there.
+	if _, err := p.ledger.branch(res.Project+"/"+res.Task, nil); err != nil {
+		return 0, err
+	}
 	git := repo{ctx: ctx, git: p.git, dir: filepath.Join(p.ledger.dir, "push")}
+	if os.RemoveAll(git.dir) != nil { // Of a killed push.
+		return 0, refuse("state", "the repository of an earlier push cannot be removed")
+	}
 	defer os.RemoveAll(git.dir)
-	if os.RemoveAll(git.dir) != nil || git.create(res.Quarantine) != nil {
-		return 0, git.refuse("state", "the repository for the push cannot be made")
+	pack, err := readPack(res.Quarantine)
+	if err != nil {
+		return 0, refuse("result", "its quarantine is gone or does not have the commit")
+	}
+	if err := git.unpack(repo{dir: filepath.Join(p.clones, res.Project+".git")}, pack, maxPack); err != nil {
+		return 0, err
 	}
 	if _, err := git.run(nil, "cat-file", "-e", res.Commit+"^{commit}"); err != nil {
 		return 0, git.refuse("result", "its quarantine is gone or does not have the commit")

@@ -191,7 +191,7 @@ func check(ctx context.Context, o options, file string) (request, error) {
 		return request{}, clone.refuse("bundle", "its prerequisite is not a commit of main")
 	}
 	quarantine := repo{ctx: ctx, git: o.git, dir: o.quarantine, shared: true}
-	if err := quarantine.unpack(clone, pack); err != nil {
+	if err := quarantine.unpack(clone, pack, maxRequest); err != nil {
 		return request{}, err
 	}
 	if problem := checkSubject(req.Title); problem != "" {
