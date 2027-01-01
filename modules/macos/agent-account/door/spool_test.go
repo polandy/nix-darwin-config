@@ -215,8 +215,12 @@ func TestBundleIsNotMadeBesideTheCheck(t *testing.T) {
 				target = f.p.ledger.file()
 			}
 			f.onCheck("ln -s " + target + " " + f.r.work + "/demo.bundle")
-			f.onGit(`case "$*" in *" bundle "*) cp ` + target + " " + f.dir + "/before;; esac")
+			f.onGit(`case "$*" in *" bundle "*) cp ` + target + " " + f.dir + "/before; echo " + f.p.ledger.dir + "/main-*.half > " + f.dir + "/half;; esac")
 			f.pass(published, "out/one.json work/demo.bundle")
+			// A name that the shell found, not its pattern: made where the check cannot swap it.
+			if half, err := os.ReadFile(f.dir + "/half"); err != nil || strings.Contains(string(half), "*") {
+				t.Errorf("no half bundle in the state folder: %s, %v", half, err)
+			}
 			before, err := os.ReadFile(f.dir + "/before")
 			after, _ := os.ReadFile(target)
 			if info, statErr := os.Lstat(target); errors.Join(err, statErr) != nil || info.Mode() != 0o600 || string(after) != string(before) {
