@@ -5,7 +5,6 @@
     ./packages.nix
     ./homebrew.nix
     ./user.nix
-    ./colima.nix
   ];
 
   nixpkgs.config.allowUnfree = true;

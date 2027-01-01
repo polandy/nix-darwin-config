@@ -1,7 +1,13 @@
-{ pkgs, ... }:
+{ pkgs, nixpkgs-latest, ... }:
 
+let
+  latest = nixpkgs-latest.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+in
 {
-  home.packages = [ pkgs.mistral-vibe ];
+  home.packages = [ latest.mistral-vibe ];
 
-  programs.opencode.enable = true;
+  programs.opencode = {
+    enable = true;
+    package = latest.opencode;
+  };
 }
