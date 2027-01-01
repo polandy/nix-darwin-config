@@ -1,8 +1,8 @@
-; Version 1 would allow process-info*, which is enough to read the environment of every process of the account, git's token included; so is sysctl-read.
-(version 3)
+(version 1)
 (deny default)
 (import "system.sb")
-; It allows more than the door needs. What it allows by name only a rule with a name takes back.
+; This allows more than the door needs. What it allows by name only a rule with a name takes back.
+; Each of the first two alone shows the environment of every process of the account, git's token included; version 1 allows process-info* by default.
 (deny sysctl-read process-info* network*)
 (deny mach-lookup (global-name-prefix "") (local-name-prefix "") (xpc-service-name-prefix ""))
 (deny network-outbound (literal "/private/var/run/syslog"))
@@ -10,7 +10,7 @@
   (sysctl-name "hw.ncpu" "hw.pagesize" "hw.pagesize_compat" "hw.memsize" "kern.osrelease" "kern.osproductversion")
   (sysctl-name-prefix "hw.optional."))
 (allow process-fork)
-(allow process-exec* file-map-executable (subpath "/nix/store"))
+(allow process-exec* (subpath "/nix/store"))
 (allow signal process-info* (target same-sandbox))
 (allow file-read* (subpath "/nix/store") (subpath (param "CLONES")))
 (allow file-read-metadata
