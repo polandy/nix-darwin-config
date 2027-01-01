@@ -17,17 +17,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-      - name: Rename
-        run: |
-          set -x
-          sudo sysadminctl -addUser one; sudo sysadminctl -addUser two
-          cd /
-          for mode in 755 700; do
-            sudo mkdir /private/var/db/s$mode; sudo chown one /private/var/db/s$mode; sudo chmod 1777 /private/var/db/s$mode
-            sudo -u two mkdir -m $mode /private/var/db/s$mode/d; sudo -u two touch /private/var/db/s$mode/d/x
-            sudo -u one perl -e 'rename($ARGV[0], $ARGV[1]) or die "rename: $!"' /private/var/db/s$mode/d /private/var/db/s$mode/e || true
-            sudo ls -lai /private/var/db/s$mode
-          done
       - name: The door
         if: always()
         timeout-minutes: 20
@@ -45,3 +34,45 @@ jobs:
         if: always()
         run: |
           sudo log show --last 10m --style compact --predicate 'sender == "Sandbox"' | grep -oE 'Sandbox: (door|agent-door|git|bash|ls|perl).*' | sed 's/([0-9]*)//; s/probe\.[A-Za-z0-9]*/probe/' | sort | uniq -c | sort -rn | head -150
+  rules:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Variants
+        run: |
+          cat /System/Library/Sandbox/Profiles/dyld-support.sb
+          clang -o /tmp/peek modules/macos/agent-account/door-sandbox/peek.c
+          mkfifo /tmp/in; DOOR_PROBE=visible /tmp/peek hold </tmp/in >/tmp/out & pid=$!
+          exec 9>/tmp/in
+          until [ -s /tmp/out ]; do :; done
+          base='(allow process-exec* process-fork)(allow file-read*)'
+          try() {
+            for what in "environment $pid" "processes" "service com.apple.system.opendirectoryd.libinfo" "service com.apple.cfprefsd.daemon"; do
+              # shellcheck disable=SC2086
+              if said=$(sandbox-exec -p "$2" /tmp/peek $what 2>&1 >/tmp/data); then
+                echo "$1 | $what | open, $(grep -ac DOOR_PROBE=visible /tmp/data || true)"
+              else echo "$1 | $what | $(echo "$said" | head -3 | tr '\n' ' ')"; fi
+            done
+          }
+          v='(version 1)(deny default)' i='(import "system.sb")'
+          try "version 1, no import" "$v$base"
+          try "version 1, dyld-support" "$v(import \"dyld-support.sb\")$base"
+          try "version 3, no import" "(version 3)(deny default)$base"
+          try "import" "$v$i$base"
+          try "import, plain deny" "$v$i(deny mach-lookup)(deny sysctl-read)$base"
+          try "import, filtered deny" "$v$i(deny mach-lookup (global-name-regex #\"\"))(deny sysctl-read (sysctl-name-regex #\"\"))$base"
+          try "import, prefix deny" "$v$i(deny mach-lookup (global-name-prefix \"\"))(deny sysctl-read (sysctl-name-prefix \"\"))$base"
+          try "import, deny by name" "$v$i(deny sysctl-read (sysctl-name \"kern.procargs2\"))(deny mach-lookup (global-name \"com.apple.system.opendirectoryd.libinfo\"))$base"
+          try "import, deny by name prefix" "$v$i(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))$base"
+          try "import, deny process-info" "$v$i(deny process-info*)$base"
+          try "import, deny process-info others" "$v$i(deny process-info* (target others))$base"
+          try "import, sysctl and process-info" "$v$i(deny sysctl-read)(deny process-info*)(deny process-info-pidinfo)$base"
+      - name: What the sandbox said
+        if: always()
+        run: |
+          sudo log show --last 3m --style compact --predicate 'sender == "Sandbox"' | grep -oE 'Sandbox: peek.*' | sort | uniq -c

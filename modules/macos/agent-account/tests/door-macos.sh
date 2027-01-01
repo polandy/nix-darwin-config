@@ -7,7 +7,7 @@ D=/private/var/db/agent-door P=/private/var/spool/agent-door E=/private/etc/agen
 S=/Users/Shared/door-test
 mkdir "$S"
 sudo sysadminctl -addUser _agent-door -UID 554
-as_door() { (cd / && sudo -u _agent-door "$@"); }
+as_door() { (cd / && sudo -u _agent-door /usr/bin/env -i PATH=/usr/bin:/bin "$@"); }
 sudo mkdir -p "$E"
 sudo install -d -m 700 -o _agent-door "$D" "$D"/{state,work,clones,state/push,work/check-1} "$P" "$P"/{in,out,main}
 echo '{"own":"o/own","nix-darwin-config":"polandy/nix-darwin-config"}' >"$S/projects"
