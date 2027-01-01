@@ -76,7 +76,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, https)) }
 func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int {
 	command := append(args[:len(args):len(args)], "")[0] // Capped: append must not write into the caller's array.
 	flags := flag.NewFlagSet("agent-door "+command, flag.ContinueOnError)
-	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command")
+	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command; for run, for each request")
 	var do action
 	arguments := 0
 	switch command {
@@ -89,15 +89,15 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 	case "push":
 		do = pushCommand(flags, in)
 	case "run":
-		do, arguments = runCommand(flags, timeout), 1
+		do = runCommand(flags, timeout)
 	default:
-		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project>, check <request file>, push or run <request file>")
+		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project>, check <request file>, push or run")
 		return 2
 	}
 	if flags.Parse(args[1:]) != nil {
 		return 2
 	}
-	valid := flags.NArg() == arguments && (command != "check" && command != "run" || filepath.IsAbs(flags.Arg(0)))
+	valid := flags.NArg() == arguments && (command != "check" || filepath.IsAbs(flags.Arg(0)))
 	flags.VisitAll(func(f *flag.Flag) {
 		switch value := f.Value.(type) {
 		case *pathFlag:
@@ -114,8 +114,12 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 		fmt.Fprintf(os.Stderr, "agent-door %s: needs %d arguments, absolute paths and https addresses\n", command, arguments)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-	defer cancel()
+	ctx := context.Background()
+	if command != "run" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		defer cancel()
+	}
 	// Git is in another process group, so a signal to the door's does not reach it.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()

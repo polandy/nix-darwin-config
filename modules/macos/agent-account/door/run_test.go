@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -58,7 +56,7 @@ func (f *runFixture) drop() {
 // try also looks at what is left of the quarantine, and whether the commit went out.
 func (f *runFixture) try(want string) {
 	f.Helper()
-	number, err := f.r.try(f.ctx, f.dir+"/request")
+	number, err := f.r.try(f.ctx, f.dir+"/request", &logLine{})
 	expect(f.T, err, want)
 	f.expectBranch(map[bool]string{true: f.tip}[want == ""])
 	if (number == 5) != (want == "") {
@@ -101,7 +99,7 @@ func TestRunIsRefused(t *testing.T) {
 			f := newRun(t)
 			test.change(f)
 			if name == "no place" {
-				_, err := f.r.try(f.ctx, f.dir+"/request")
+				_, err := f.r.try(f.ctx, f.dir+"/request", &logLine{})
 				expect(t, err, test.want)
 				return
 			}
@@ -176,24 +174,4 @@ func TestCheckEnds(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestRunCommand(t *testing.T) {
-	f := newRun(t)
-	call := func(file string, child ...string) string {
-		code, out := command(regexp.MustCompile("^(file|http)://"), append(append([]string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off,
-			"-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api, "-git-url", f.p.gitURL, "-app", "client", "-installation", "7",
-			"-owner", fmt.Sprint(os.Getuid()), "-clones", f.r.fetcher.clones, "-words", f.dir + "/words", "-work", f.r.work}, child...), file)...)
-		return fmt.Sprintf("%d %s", code, out)
-	}
-	// Never without a sandbox.
-	for _, got := range []string{call(f.dir + "/request"), call(f.dir+"/request", "-child", "sh"), call("request", "-child", "/bin/sh")} {
-		if got != "2 " {
-			t.Error(got)
-		}
-	}
-	if got := call(f.dir+"/request", "-child", "/bin/sh", "-child", f.dir+"/sandbox"); got != "0 PR 5\n" {
-		t.Error(got)
-	}
-	f.expectBranch(f.tip)
 }

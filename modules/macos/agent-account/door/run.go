@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,38 +16,43 @@ import (
 
 var refusedLine = regexp.MustCompile(`^refused: ([a-z]+): ([ -~]+)\n$`)
 
-// runner takes one request through all steps.
+// runner works through the spool folder once. In its work folder a request is called <id>.<tries so far>.
 type runner struct {
 	*publisher
-	fetcher      fetcher
-	owner        uint
-	words, child []string // child starts the door's program, in a sandbox.
-	work         string
-	limit        time.Duration // The child's own, in case that the runner is killed.
+	fetcher       fetcher
+	owner         uint
+	words, child  []string // child starts the door's program, in a sandbox.
+	in, out, work string
+	limit         time.Duration // For each request.
+	log           io.Writer
+	stuck         int // Entries that can be neither moved nor removed.
 }
 
 func runCommand(flags *flag.FlagSet, limit *time.Duration) action {
-	r := runner{publisher: publisherFlags(flags)}
-	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request file")
+	r := runner{publisher: publisherFlags(flags), log: os.Stderr}
+	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request files")
 	flags.Var((*pathFlag)(&r.fetcher.clones), "clones", "directory with the door's bare clone of each project, <project>.git")
 	flags.Uint64Var(&r.fetcher.most, "max-bytes", maxFetch, "size of what one fetch may bring")
 	flags.Var((*pathsFlag)(&r.words), "words", "file with private words, one per line; may be given more than once")
 	flags.Var((*commandFlag)(&r.child), "child", "command that starts the check in its sandbox, one word each time")
-	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, for the quarantine")
-	return func(ctx context.Context, file string) (string, error) {
+	flags.Var((*pathFlag)(&r.in), "in", "folder where requests arrive")
+	flags.Var((*pathFlag)(&r.out), "out", "folder for the answers")
+	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, on the same volume as -in")
+	return func(ctx context.Context, _ string) (string, error) {
 		self, err := os.Executable()
 		if err != nil {
 			return "", refuse("run", "the door's program cannot be found")
 		}
 		r.child, r.limit = append(r.child, self), *limit
 		r.fetcher.projects, r.fetcher.git, r.fetcher.gitURL, r.fetcher.off = r.projects, r.git, r.gitURL, r.off
-		number, err := r.try(ctx, file)
-		return fmt.Sprintf("PR %d\n", number), err
+		return "", r.run(ctx)
 	}
 }
 
 // try fetches main, checks the request in a child and publishes the result.
-func (r *runner) try(ctx context.Context, file string) (number int, err error) {
+func (r *runner) try(ctx context.Context, file string, line *logLine) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.limit)
+	defer cancel()
 	data, err := readRequest(file, r.owner)
 	if err != nil {
 		return 0, err
@@ -59,15 +64,17 @@ func (r *runner) try(ctx context.Context, file string) (number int, err error) {
 	if err := r.fetcher.fetch(ctx, req.Project); err != nil {
 		return 0, err
 	}
+	line.Project = req.Project
 	dir, err := os.MkdirTemp(r.work, "check-")
 	if err != nil {
 		return 0, refuse("run", "the quarantine has no place")
 	}
-	defer os.RemoveAll(dir)
+	defer r.remove(dir)
 	res, err := r.check(ctx, file, req, filepath.Join(dir, "quarantine"))
 	if err != nil {
 		return 0, err
 	}
+	line.Task, line.Commit = res.Task, res.Commit
 	return r.push(ctx, res)
 }
 
