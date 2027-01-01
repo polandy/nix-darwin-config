@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"syscall"
 )
@@ -12,6 +13,7 @@ import (
 const (
 	maxRequest = 5 << 20
 	maxLine    = 32 << 10
+	maxResult  = 8 * maxLine // The text can grow sixfold as JSON, and has the footer.
 )
 
 var taskName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
@@ -22,6 +24,12 @@ type request struct {
 	Commit  string `json:"commit"`
 	Title   string `json:"title"`
 	Body    string `json:"body"`
+}
+
+// result is what the checks let through: the request with the door's footer, and the repository that holds its commits.
+type result struct {
+	request
+	Quarantine string `json:"quarantine"`
 }
 
 // readRequest reads the file once, so that a later change by its owner counts for nothing.
@@ -55,17 +63,32 @@ func parseRequest(data []byte) (req request, bundle []byte, err error) {
 	if !found || len(line) > maxLine {
 		return req, nil, refuse("file", "its first line has more than %d bytes or no end", maxLine)
 	}
-	if !req.parse(line) {
+	if !parseStrings(line, req.fields()) {
 		return req, nil, refuse("file", "its first line is not one JSON object with exactly the expected fields, each once and a string")
 	}
 	return req, bundle, nil
 }
 
-// parse is strict where encoding/json is not: it takes a key in another case, and the last of two.
-func (req *request) parse(line []byte) bool {
-	fields := map[string]*string{
+// readResult takes the output of a check that passed, and nothing else.
+func readResult(in io.Reader) (res result, err error) {
+	data, err := io.ReadAll(io.LimitReader(in, maxResult+1))
+	line, passes := bytes.CutPrefix(data, []byte("passes\n"))
+	fields := res.fields()
+	fields["quarantine"] = &res.Quarantine
+	if err != nil || len(data) > maxResult || !passes || !parseStrings(line, fields) || !filepath.IsAbs(res.Quarantine) {
+		return result{}, refuse("result", "it is not that of a check that passed")
+	}
+	return res, nil
+}
+
+func (req *request) fields() map[string]*string {
+	return map[string]*string{
 		"project": &req.Project, "task": &req.Task, "commit": &req.Commit, "title": &req.Title, "body": &req.Body,
 	}
+}
+
+// parseStrings is strict where encoding/json is not: it takes a key in another case, and the last of two.
+func parseStrings(line []byte, fields map[string]*string) bool {
 	decoder := json.NewDecoder(bytes.NewReader(line))
 	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
 		return false

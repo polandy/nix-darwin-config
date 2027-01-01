@@ -10,7 +10,7 @@ import (
 
 func command(allowed *regexp.Regexp, args ...string) (int, string) {
 	var out bytes.Buffer
-	code := run(args, &out, allowed)
+	code := run(args, strings.NewReader(""), &out, allowed)
 	return code, out.String()
 }
 
@@ -31,14 +31,16 @@ func TestWrongUse(t *testing.T) {
 	fetch := func(url string) []string {
 		return []string{"fetch", "-projects", dir + "/none", "-clones", dir, "-git", "/git", "-off", dir + "/off", "-git-url", url, "demo"}
 	}
+	push := strings.Fields("push -projects /p -git /git -off /none/off -key /key -state /state -api https://example.org -git-url https://example.org -app Iv1.a -installation 7")
 	check := []string{"check", "-projects", "/p", "-clones", "/c", "-quarantine", "/q", "-git", "/git", "-off", "/none/off", "/request"}
 	for want, calls := range map[int][][]string{
 		// These get as far as a rule.
-		1: {fetch("https://example.org"), check},
+		1: {fetch("https://example.org"), check, push},
 		2: {
 			{}, {"other"}, {"setup"}, {"setup", "-state", "relative"}, {"setup", "-state", dir + "/state", "more"},
 			fetch(""), fetch("http://example.org"), fetch("file:///tmp"), fetch("https://user@example.org"), fetch("https://example.org/?x"), fetch("https://example.org/"), fetch("https://example.org")[:11],
 			append([]string{"check", "-key", "/key"}, check[1:]...), append([]string{"check", "-git-url", "https://example.org"}, check[1:]...), check[:11],
+			push[:17], push[:15], append(push[:17:17], "-installation", "7/8"), append(push[:len(push):len(push)], "-quarantine", "/q"), append(push[:len(push):len(push)], "/request"),
 			append(check[:11:11], "request"), append(check[:11:11], "-words", "words", "/request"),
 		},
 	} {

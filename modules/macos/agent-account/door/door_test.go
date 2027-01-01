@@ -15,7 +15,7 @@ import (
 
 const (
 	who  = "agent <agent@localhost> 1700000000 +0000"
-	good = "passes\n" + `{"project":"demo","task":"kind-panda","commit":"TIP","title":"fix(demo): correct the text","body":"What changed.\n\n---\nCommits: 1, files: 1, changed lines: 2.\n\nExisting tests changed: none\n"}`
+	good = "passes\n" + `{"project":"demo","task":"kind-panda","commit":"TIP","title":"fix(demo): correct the text","body":"What changed.\n\n---\nCommits: 1, files: 1, changed lines: 2.\n\nExisting tests changed: none\n","quarantine":"DIR/quarantine"}`
 )
 
 // fixture holds a request that passes; each test breaks one thing. main and the agent's objects are in separate repositories.
@@ -157,7 +157,7 @@ func (f *fixture) write(name string, data string) {
 	}
 }
 
-// door runs the program on the request and returns its line, with TIP for the commit.
+// door runs the program on the request and returns its line, with TIP for the commit and DIR for the folder.
 func (f *fixture) door() string {
 	f.Helper()
 	path := f.dir + "/request"
@@ -177,10 +177,10 @@ func (f *fixture) door() string {
 		"-words", f.dir + "/words", "-words", f.dir + "/more-words",
 	}, f.flags...)
 	var out bytes.Buffer
-	if code := run(append(args, path), &out, https); (code == 0) != strings.HasPrefix(out.String(), "passes\n") || code > 1 {
+	if code := run(append(args, path), nil, &out, https); (code == 0) != strings.HasPrefix(out.String(), "passes\n") || code > 1 {
 		f.Errorf("exit code %d", code)
 	}
-	return strings.ReplaceAll(strings.TrimSuffix(out.String(), "\n"), f.tip, "TIP")
+	return strings.NewReplacer(f.tip, "TIP", f.dir, "DIR").Replace(strings.TrimSuffix(out.String(), "\n"))
 }
 
 // firstLine changes the JSON text of the request.
@@ -615,7 +615,7 @@ func TestGitOutputIsLimited(t *testing.T) {
 func TestArguments(t *testing.T) {
 	for _, args := range [][]string{{}, {"-git", "git", "-clones", "/c", "-quarantine", "/q", "-off", "/o", "request"}, {"-git", "/g", "-clones", "/c", "-quarantine", "/q", "request"}, {"-unknown", "request"}} {
 		var out bytes.Buffer
-		if code := run(append([]string{"check"}, args...), &out, https); code != 2 || out.Len() != 0 {
+		if code := run(append([]string{"check"}, args...), nil, &out, https); code != 2 || out.Len() != 0 {
 			t.Errorf("%q: exit code %d, output %q", args, code, &out)
 		}
 	}
