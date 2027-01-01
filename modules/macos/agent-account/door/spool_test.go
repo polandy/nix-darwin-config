@@ -301,6 +301,13 @@ func TestNoMainAfterHung(t *testing.T) {
 	}
 	f.r.fetcher.projects, f.p.projects = pipe, f.dir+"/none" // A step for main would log that there is no list.
 	f.r.limit, f.r.grace = time.Millisecond, 20*time.Millisecond
+	calls := 0
+	f.r.now = func() time.Time {
+		if calls++; calls == 3 { // The log line, after the hang: nothing after it must race the short grace.
+			f.r.grace = time.Hour
+		}
+		return noon
+	}
 	expect(t, f.r.run(f.ctx), "refused: run: a request hangs, and may still have the locks")
 	if strings.Contains(f.out.String(), `"main"`) {
 		t.Errorf("log: %s", &f.out)
@@ -534,6 +541,7 @@ func TestRunStopsWhenHung(t *testing.T) {
 	var calls atomic.Int32
 	f.r.now = func() time.Time {
 		if calls.Add(1) == 3 { // The push: after the stamps of the move and the try.
+			f.r.grace = time.Hour // That for the hang is taken already; what comes after it must not race a short one.
 			cancel()
 			<-release
 		}
