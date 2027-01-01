@@ -121,7 +121,8 @@ func (p publisher) push(ctx context.Context, res result) (number int, err error)
 		return 0, refuse("pr", "there is one into another branch than main")
 	}
 	if err := p.ledger.take(res.Project+"/"+res.Task, p.now(), func(key string) bool { return p.hasNoOpenPull(ctx, key) }); err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil { // GitHub was not asked about all of them, so the next try asks again.
+			p.ledger.update(func(s *state) error { s.Full = 0; return nil })
 			return 0, refuse("time", tooLong)
 		}
 		return 0, err

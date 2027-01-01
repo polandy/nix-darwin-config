@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 )
 
 const maxPacks = 20 // In a clone: every fetch with something new adds one.
@@ -21,7 +23,16 @@ func (r *runner) mains(ctx context.Context) {
 	if err != nil || json.Unmarshal(data, &projects) != nil {
 		r.write(logLine{Result: "main", Rule: "project"})
 	}
-	for _, project := range slices.Sorted(maps.Keys(projects)) {
+	clone := func(project string) string { return filepath.Join(r.clones, project+".git") }
+	looked := map[string]time.Time{} // Every fetch, a failed one too, begins with git init, which writes there.
+	for project := range projects {
+		if info, err := os.Lstat(clone(project)); err == nil {
+			looked[project] = info.ModTime()
+		}
+	}
+	list := slices.Sorted(maps.Keys(projects))
+	slices.SortStableFunc(list, func(a, b string) int { return looked[a].Compare(looked[b]) })
+	for _, project := range list {
 		if !r.ready(ctx) {
 			return
 		}
@@ -39,7 +50,7 @@ func (r *runner) main(ctx context.Context, project string) error {
 	}
 	clone := repo{ctx: ctx, git: r.git, dir: filepath.Join(r.clones, project+".git")}
 	tip, err := clone.run(nil, "rev-parse", "--verify", "refs/heads/main^{commit}")
-	path, half := filepath.Join(r.bundles, project+".bundle"), filepath.Join(r.bundles, "."+project+".bundle")
+	path, half := filepath.Join(r.bundles, project+".bundle"), filepath.Join(r.work, project+".bundle") // Nobody else can plant a link there.
 	if err == nil && !startsWith(path, "# v2 git bundle\n"+strings.TrimSpace(string(tip))+" refs/heads/main\n\n") {
 		if _, err = clone.run(nil, "bundle", "create", "--quiet", "--version=2", half, "refs/heads/main"); err == nil {
 			err = show(half, path)
@@ -60,11 +71,14 @@ func (r *runner) main(ctx context.Context, project string) error {
 }
 
 func startsWith(path, text string) bool {
-	file, err := os.Open(path)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	start := make([]byte, len(text))
 	_, err = io.ReadFull(file, start)
 	return err == nil && string(start) == text

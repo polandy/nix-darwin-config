@@ -294,6 +294,38 @@ func TestPlaceIsFreed(t *testing.T) {
 	}
 }
 
+// While all places are taken, GitHub is asked once in ten minutes, not for every request.
+func TestFullIsRemembered(t *testing.T) {
+	f := newPush(t)
+	for _, task := range []string{"a", "b", "c", "d"} {
+		expect(t, f.p.ledger.take("demo/"+task, noon, nil), "")
+		f.pulls["owner:agent/"+task] = pullJSON(2, task, "open", "main")
+	}
+	calls, answer, now := 0, f.answer, noon
+	f.answer = func(w http.ResponseWriter, r *http.Request) { calls++; answer(w, r) }
+	f.fault = func(http.ResponseWriter, *http.Request) bool { calls++; return false }
+	f.p.now = func() time.Time { return now }
+	for i, want := range []int{10, 10, 20, 30} {
+		now = noon.Add([]time.Duration{0, 10*time.Minute - time.Second, 10 * time.Minute, 0}[i]) // Back at last: a time in the future counts for nothing.
+		expect(t, f.push(), "refused: limits: 4 tasks have an open PR, or may have one")
+		if calls != want {
+			t.Errorf("%d: %d calls, not %d", i, calls, want)
+		}
+	}
+	f.pulls["owner:agent/a"] = ""
+	ctx, cancel := context.WithCancel(t.Context())
+	now, f.ctx = noon.Add(time.Hour), ctx
+	f.fault = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Query().Get("head") != ours { // The question about the places.
+			cancel()
+		}
+		return false
+	}
+	expect(t, f.push(), "refused: time: it took too long or was stopped")
+	f.ctx, f.fault = t.Context(), nil
+	expect(t, f.push(), "")
+}
+
 // The PR is not made, or made without the door hearing of it: the next run does only what is missing.
 func TestPullAfterCrash(t *testing.T) {
 	for name, want := range map[string][]string{"not made": {created}, "made": {created, updated}} {

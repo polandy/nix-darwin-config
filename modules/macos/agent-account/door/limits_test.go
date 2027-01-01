@@ -85,6 +85,10 @@ func TestPlaceIsKeptAtFirst(t *testing.T) {
 	expect(t, l.attempt("demo", "a", noon), "refused: limits: 1 attempts for this task in 24 hours")
 	expect(t, l.take("demo/b", noon.Add(10*time.Minute), done), "")
 	expectOpen(t, l, "demo/b")
+	// An attempt of a clock that was ahead keeps nothing.
+	expect(t, l.attempt("demo", "b", noon.Add(time.Hour)), "")
+	expect(t, l.take("demo/c", noon, done), "")
+	expectOpen(t, l, "demo/c")
 }
 
 func expectOpen(t *testing.T, l ledger, want ...string) {

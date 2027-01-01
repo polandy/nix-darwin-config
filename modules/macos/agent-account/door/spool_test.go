@@ -137,7 +137,6 @@ func TestRunBringsMain(t *testing.T) {
 	f := newRun(t)
 	os.Remove(f.r.in + "/one.req")
 	f.r.packs = 2
-	f.write("main/.demo.bundle.lock", "left by a killed run")
 	tip := f.base
 	for i, packs := range []int{1, 2, 1, 1} {
 		if i < 3 {
@@ -159,6 +158,75 @@ func TestRunBringsMain(t *testing.T) {
 	}
 	if list, _ := os.ReadDir(f.dir + "/main"); len(list) != 1 {
 		t.Errorf("left: %v", list)
+	}
+}
+
+// Whatever lies in -main is replaced, neither followed nor waited for.
+func TestMainIsNotMisled(t *testing.T) {
+	for name, plant := range map[string]func(f *runFixture, path string) error{
+		"link":   func(f *runFixture, path string) error { return os.Symlink(f.p.app.key, path) },
+		"pipe":   func(_ *runFixture, path string) error { return syscall.Mkfifo(path, 0o600) },
+		"folder": func(_ *runFixture, path string) error { return os.Mkdir(path, 0o755) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRun(t)
+			os.Remove(f.r.in + "/one.req")
+			path := f.dir + "/main/demo.bundle"
+			if err := plant(f, path); err != nil {
+				t.Fatal(err)
+			}
+			f.onGit("ln -sf " + f.p.app.key + " " + f.dir + "/main/.demo.bundle") // Also after the start of the run.
+			before, _ := os.ReadFile(f.p.app.key)
+			over, stop := context.WithCancel(t.Context())
+			stop()
+			log := map[string]string{"folder": `{"result":"main","rule":"bundle","project":"demo"}`}[name]
+			if _, err := finish(over, 10*time.Second, func() (string, error) { return "", f.r.run(f.ctx) }); err != nil || !strings.Contains(f.out.String(), strings.TrimPrefix(log, "{")) || (log == "") != (f.out.Len() == 0) {
+				t.Fatalf("%v, log: %s", err, &f.out)
+			}
+			info, err := os.Lstat(path)
+			if name != "folder" && (err != nil || info.Mode() != 0o640) {
+				t.Errorf("%v, %v", info, err)
+			}
+			after, _ := os.ReadFile(f.p.app.key)
+			if key, err := os.Stat(f.p.app.key); err != nil || key.Mode().Perm() != 0o600 || string(after) != string(before) {
+				t.Errorf("the link was followed: %v", err)
+			}
+		})
+	}
+}
+
+// The project that was looked at longest ago is the first.
+func TestMainsTakeTurns(t *testing.T) {
+	f := newRun(t)
+	os.Remove(f.r.in + "/one.req")
+	f.write("projects.json", `{"a": "owner/a", "b": "owner/b"}`)
+	line := func(project string) string { return `{"result":"main","rule":"fetch","project":"` + project + `"}` }
+	f.pass(line("a")+line("b"), "")
+	if err := os.Chtimes(f.p.clones+"/b.git", noon, noon.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	os.Chtimes(f.p.clones+"/a.git", noon, noon.Add(-time.Minute))
+	f.pass(line("b")+line("a"), "")
+	if info, err := os.Stat(f.p.clones + "/b.git"); err != nil || info.ModTime().Before(noon) {
+		t.Errorf("it does not count as looked at: %v", err)
+	}
+}
+
+// What hangs may have the clone, so main waits too. The time of the run itself is not over here.
+func TestNoMainAfterHung(t *testing.T) {
+	f := newRun(t)
+	pipe := f.dir + "/pipe"
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.r.fetcher.projects, f.p.projects = pipe, f.dir+"/none" // A step for main would log that there is no list.
+	f.r.limit, f.r.grace = time.Millisecond, 20*time.Millisecond
+	expect(t, f.r.run(f.ctx), "refused: run: a request hangs, and may still have the locks")
+	if strings.Contains(f.out.String(), `"main"`) {
+		t.Errorf("log: %s", &f.out)
+	}
+	if file, err := os.OpenFile(pipe, os.O_WRONLY, 0); err == nil { // Lets it end.
+		file.Close()
 	}
 }
 

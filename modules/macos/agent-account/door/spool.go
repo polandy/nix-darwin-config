@@ -121,8 +121,7 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	bundles, err := readFolder(r.bundles)
-	if err != nil {
+	if _, err := readFolder(r.bundles); err != nil {
 		return nil, nil, err
 	}
 	old, err := readFolder(r.work)
@@ -135,11 +134,6 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 	}
 	var left []string
 	known := map[string]bool{}
-	for _, file := range bundles {
-		if strings.HasPrefix(file.Name(), ".") {
-			left = append(left, filepath.Join(r.bundles, file.Name()))
-		}
-	}
 	for _, file := range answers {
 		if strings.HasPrefix(file.Name(), ".") {
 			left = append(left, filepath.Join(r.out, file.Name()))
