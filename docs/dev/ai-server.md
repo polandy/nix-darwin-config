@@ -1,10 +1,10 @@
 # AI server (Mac Studio, host `amst`)
 
-A headless Mac Studio with 256 GB unified memory. First step: it serves the same chat model as `ammi`, with the same modules, so that a client moves over by changing one address. It has not run on the hardware yet.
+A headless Mac Studio with 256 GB unified memory. It serves every local model on the LAN: the coding model, the chat model and embeddinggemma. The Mac mini `ammi` did that before, with the same modules.
 
 | Step | State |
 |------|-------|
-| Ollama with ammi's chat model, reached over the LAN | This configuration |
+| Ollama with the coding model, the chat model and embeddinggemma, reached over the LAN | This configuration |
 | ComfyUI for images, used by other programs through its API | This configuration |
 | A second engine for a local coding model (oMLX is the candidate) | Later; memory and disk are kept free for it |
 | `my.aiServer`: MLX behind LiteLLM, exposed through Tailscale | [Parked](#parked-myaiserver) |
@@ -18,9 +18,9 @@ Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
 | Part | Size | Where it comes from |
 |------|------|---------------------|
 | Second engine, later | 70 | What is left for its model and caches |
-| Two loaded Ollama models | 93 | Measured on `amst`: `qwen3.8-flash-next:125b-a6b-nvfp4` and `qwen3.8-local:27b-4bit` together wire 97 to 100 GB. `maxLoadedModels = 2` keeps it at two; the configured chat model with embeddinggemma needs less: up to 41, the memory watcher's limit plus 1 |
+| Three loaded Ollama models | 112 | `maxLoadedModels = 3`: the coding model `qwen3.8-flash-next:125b-a6b-nvfp4` 71 (76 GB in `ollama ps`), the chat model up to 40 (the memory watcher's limit; 18 GB fresh), embeddinggemma under 1. With a limit of two, an embedding call would evict one of the others |
 | ComfyUI | 24 | Measured on `amst` with Z-Image-Turbo: 21 GB after the first image, 24 GB (22.4 GiB) after the second |
-| Spare | 37 | A model can pass its limit while requests run, and MLX needs a workspace per engine |
+| Spare | 18 | A model can pass its limit while requests run, and MLX needs a workspace per engine |
 | **GPU limit** | **224** | 229376 MiB |
 | macOS and everything else | 32 | At least 24 for macOS, the rest for the second engine's processes and agent sessions |
 | **Total** | **256** | |

@@ -35,8 +35,8 @@
     allowedClientsFile = "/etc/ollama/allowed-clients";
     contextLength = 65536;
     keepAlive = "-1";
-    # Chat model plus embeddinggemma.
-    maxLoadedModels = 2;
+    # Coding model, chat model and embeddinggemma; with fewer, an embedding call evicts one.
+    maxLoadedModels = 3;
     # A background job does not block a chat.
     numParallel = 2;
     kvCacheType = "q8_0";
