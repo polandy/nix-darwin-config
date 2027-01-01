@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -25,11 +26,13 @@ type runner struct {
 	words, child  []string // child starts the door's program, in a sandbox.
 	in, out, work string
 	limit         time.Duration // For each request.
+	grace         time.Duration // For one that hangs then.
 	log           io.Writer
-	stuck         int // Entries that can be neither moved nor removed.
+	stuck         atomic.Int32 // Entries that can be neither moved nor removed.
+	late          bool         // A request ran out of time, and what hangs may still have the locks.
 }
 
-func runCommand(flags *flag.FlagSet, limit *time.Duration) action {
+func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
 	r := runner{publisher: publisherFlags(flags), log: os.Stderr}
 	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request files")
 	flags.Uint64Var(&r.fetcher.most, "max-bytes", maxFetch, "size of what one fetch may bring")
@@ -43,7 +46,7 @@ func runCommand(flags *flag.FlagSet, limit *time.Duration) action {
 		if err != nil {
 			return "", refuse("run", "the door's program cannot be found")
 		}
-		r.child, r.limit = append(r.child, self), *limit
+		r.child, r.limit, r.grace = append(r.child, self), *limit, *grace
 		r.fetcher.projects, r.fetcher.clones, r.fetcher.git, r.fetcher.gitURL, r.fetcher.off = r.projects, r.clones, r.git, r.gitURL, r.off
 		return "", r.run(ctx)
 	}
@@ -51,8 +54,6 @@ func runCommand(flags *flag.FlagSet, limit *time.Duration) action {
 
 // try fetches main, checks the request in a child and publishes the result.
 func (r *runner) try(ctx context.Context, file string, line *logLine) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.limit)
-	defer cancel()
 	data, err := readRequest(file, r.owner)
 	if err != nil {
 		return 0, err
@@ -100,7 +101,7 @@ func (r *runner) check(ctx context.Context, file string, req request, quarantine
 	if why := refusedLine.FindStringSubmatch(out.data.String()); why != nil {
 		return result{}, refusal{why[1], why[2]}
 	}
-	res, resultErr := readResult(ctx, &out.data)
+	res, resultErr := readResult(&out.data)
 	same := strings.HasPrefix(res.Body, req.Body)
 	req.Body = res.Body // With the footer.
 	if err != nil || resultErr != nil || !same || res.request != req || res.Quarantine != quarantine {

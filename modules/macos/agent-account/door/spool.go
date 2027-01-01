@@ -56,14 +56,14 @@ func (r *runner) run(ctx context.Context) (err error) {
 	defer free(&err)
 	list, err := r.collect()
 	for _, w := range list {
-		// Switched off or stopped: the rest waits, and no try is counted.
-		if err != nil || ctx.Err() != nil || checkOff(r.off) != nil {
+		// Switched off, stopped or out of time: the rest waits, and no try is counted.
+		if err != nil || ctx.Err() != nil || r.late || checkOff(r.off) != nil {
 			break
 		}
 		err = r.handle(ctx, w)
 	}
-	if r.stuck > 0 {
-		r.write(logLine{Result: "stuck", Count: r.stuck})
+	if r.stuck.Load() > 0 {
+		r.write(logLine{Result: "stuck", Count: int(r.stuck.Load())})
 	}
 	return err
 }
@@ -121,7 +121,7 @@ func (r *runner) collect() (list []waiting, err error) {
 		}
 		w := waiting{name[1], 0, info.ModTime()}
 		if os.Rename(path, r.file(w)) != nil {
-			r.stuck++
+			r.stuck.Add(1)
 			continue
 		}
 		list = append(list, w)
@@ -137,8 +137,11 @@ func (r *runner) file(w waiting) string {
 }
 
 func (r *runner) remove(path string) {
-	if os.RemoveAll(path) != nil {
-		r.stuck++
+	// Half the grace, so that the result comes first. Who still writes there could hold it up for good.
+	over, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := finish(over, r.grace/2, func() (string, error) { return "", os.RemoveAll(path) }); err != nil {
+		r.stuck.Add(1)
 	}
 }
 
@@ -150,19 +153,29 @@ func (r *runner) handle(ctx context.Context, w waiting) error {
 		before := r.file(w)
 		w.tries++
 		if os.Rename(before, r.file(w)) != nil {
-			r.stuck++
+			r.stuck.Add(1)
 			return nil
 		}
 		if syncFolder(r.work) != nil {
 			return refuse("run", "the try cannot be written down")
 		}
-		line.PR, refused = r.try(ctx, r.file(w), &line)
+		limited, cancel := context.WithTimeout(ctx, r.limit)
+		defer cancel()
+		var tried logLine // What hangs could still write to it.
+		file := r.file(w)
+		_, refused = finish(limited, r.grace, func() (_ string, err error) {
+			tried.PR, err = r.try(limited, file, &tried)
+			return "", err
+		})
 		var why refusal
 		errors.As(refused, &why)
+		if r.late = why.rule == "time"; !r.late {
+			line = tried
+		}
 		line.Rule = why.rule
 		if why.rule == "off" {
 			if os.Rename(r.file(w), before) != nil {
-				r.stuck++
+				r.stuck.Add(1)
 			}
 		}
 		if why.rule == "off" || w.tries < maxTries && slices.Contains([]string{"fetch", "github", "token", "time"}, why.rule) {

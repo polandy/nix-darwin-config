@@ -77,6 +77,7 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 	command := append(args[:len(args):len(args)], "")[0] // Capped: append must not write into the caller's array.
 	flags := flag.NewFlagSet("agent-door "+command, flag.ContinueOnError)
 	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command; for run, for each request")
+	grace := flags.Duration("grace", 10*time.Second, "how long after its limit or a signal the command may take to end")
 	var do action
 	arguments := 0
 	switch command {
@@ -89,7 +90,7 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 	case "push":
 		do = pushCommand(flags, in)
 	case "run":
-		do = runCommand(flags, timeout)
+		do = runCommand(flags, timeout, grace)
 	default:
 		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project>, check <request file>, push or run")
 		return 2
@@ -123,7 +124,7 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 	// Git, or the child of run, is in another process group, so a signal to the door's does not reach it.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	result, err := do(ctx, flags.Arg(0))
+	result, err := finish(ctx, *grace, func() (string, error) { return do(ctx, flags.Arg(0)) })
 	if err != nil {
 		fmt.Fprintln(out, err)
 		return 1
@@ -133,6 +134,28 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 		return 1
 	}
 	return 0
+}
+
+// finish waits for do, but after the end of ctx only for the grace. What hangs then, a file that the check has left for example, ends with the process, and so do its locks.
+func finish(ctx context.Context, grace time.Duration, do func() (string, error)) (result string, err error) {
+	done := make(chan struct{})
+	var late string // Not result and err: what hangs could still write them.
+	var lateErr error
+	go func() {
+		late, lateErr = do()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return late, lateErr
+	case <-ctx.Done():
+	}
+	select {
+	case <-done:
+		return late, lateErr
+	case <-time.After(grace):
+		return "", refuse("time", tooLong)
+	}
 }
 
 func setupCommand(flags *flag.FlagSet) action {

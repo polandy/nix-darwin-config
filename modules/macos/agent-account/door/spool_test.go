@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -30,7 +29,7 @@ func newSpool(t *testing.T) *spoolFixture {
 	}
 	f.r = runner{
 		publisher: &f.p, fetcher: fetcher{f.p.projects, f.dir + "/clones", f.p.git, f.p.gitURL, f.p.off, maxFetch},
-		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, in: dir + "/in", out: dir + "/out", work: dir + "/work", limit: time.Minute, log: &f.out,
+		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, in: dir + "/in", out: dir + "/out", work: dir + "/work", limit: time.Minute, grace: time.Minute, log: &f.out,
 	}
 	f.onCheck("")
 	f.drop("in/one.req")
@@ -55,7 +54,8 @@ func (f *spoolFixture) drop(name string) {
 func (f *spoolFixture) pass(log, files string) {
 	f.Helper()
 	f.out.Reset()
-	f.r.stuck = 0
+	f.r.stuck.Store(0) // Each run is a process of its own.
+	f.r.late = false
 	expect(f.T, f.r.run(f.ctx), "")
 	if got := strings.NewReplacer(`"time":"2026-01-02T12:00:00Z",`, "", f.tip, "TIP", "\n", "").Replace(f.out.String()); got != log {
 		f.Errorf("log:  %s\nwant: %s", got, log)
@@ -235,18 +235,31 @@ func TestRunOneAtATime(t *testing.T) {
 	f.pass(published, "out/one.json")
 }
 
+// What hung in the first request may still have the locks, so the second one keeps all its tries.
+func TestRunStopsWhenLate(t *testing.T) {
+	f := newSpool(t)
+	f.r.limit = 1
+	f.drop("in/two.req")
+	if err := os.Chtimes(f.r.in+"/one.req", noon, noon); err != nil {
+		t.Fatal(err)
+	}
+	f.pass(`{"result":"waits","rule":"time"}`, "work/one.1 work/two.0")
+}
+
+func (f *spoolFixture) args(more ...string) []string {
+	return append([]string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off, "-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api,
+		"-git-url", f.p.gitURL, "-app", "client", "-installation", "7", "-owner", fmt.Sprint(os.Getuid()), "-clones", f.p.clones, "-words", f.dir + "/words",
+		"-in", f.r.in, "-out", f.r.out, "-work", f.r.work}, more...)
+}
+
 func TestSpoolCommand(t *testing.T) {
 	f := newSpool(t)
-	args := []string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off, "-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api,
-		"-git-url", f.p.gitURL, "-app", "client", "-installation", "7", "-owner", fmt.Sprint(os.Getuid()), "-clones", f.p.clones, "-words", f.dir + "/words",
-		"-in", f.r.in, "-out", f.r.out, "-work", f.r.work}
-	allowed := regexp.MustCompile("^(file|http)://")
 	for _, child := range [][]string{nil, {"-child", "relative"}} {
-		if code, out := command(allowed, append(args[:len(args):len(args)], child...)...); code != 2 {
+		if code, out := command(local, f.args(child...)...); code != 2 {
 			t.Errorf("%q: %d %s", child, code, out)
 		}
 	}
-	if code, out := command(allowed, append(args, "-child", "/bin/sh", "-child", f.dir+"/sandbox")...); code != 0 || out != "" {
+	if code, out := command(local, f.args("-child", "/bin/sh", "-child", f.dir+"/sandbox")...); code != 0 || out != "" {
 		t.Errorf("%d %s", code, out)
 	}
 	f.answer(`{"pr":5}`)
