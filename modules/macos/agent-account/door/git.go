@@ -138,16 +138,15 @@ func readPack(quarantine string) ([]byte, error) {
 	if len(names) != 1 {
 		return nil, errors.New("not one pack")
 	}
-	pack := "objects/pack/" + names[0]
 	// Root follows a link, though not to the outside.
-	if info, err := root.Lstat(pack); err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
-	}
-	file, err := root.OpenFile(pack, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := root.OpenFile("objects/pack/"+names[0], os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
 	data, err := io.ReadAll(io.LimitReader(file, maxPack+1))
 	if err == nil && len(data) > maxPack {
 		err = errors.New("too big")

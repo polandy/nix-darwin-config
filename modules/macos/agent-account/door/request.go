@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -71,19 +70,8 @@ func parseRequest(data []byte) (req request, bundle []byte, err error) {
 }
 
 // readResult takes the output of a check that passed, and nothing else.
-func readResult(ctx context.Context, in io.Reader) (res result, err error) {
-	var data []byte
-	var readErr error // Not err: after the time limit the reader goes on.
-	done := make(chan struct{})
-	go func() {
-		data, readErr = io.ReadAll(io.LimitReader(in, maxResult+1))
-		close(done)
-	}()
-	select {
-	case <-ctx.Done():
-		return result{}, refuse("time", tooLong)
-	case <-done:
-	}
+func readResult(in io.Reader) (res result, err error) {
+	data, readErr := io.ReadAll(io.LimitReader(in, maxResult+1))
 	line, passes := bytes.CutPrefix(data, []byte("passes\n"))
 	fields := res.fields()
 	fields["quarantine"] = &res.Quarantine

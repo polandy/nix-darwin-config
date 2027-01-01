@@ -26,10 +26,11 @@ type runner struct {
 	words, child []string // child starts the door's program, in a sandbox.
 	work         string
 	limit        time.Duration // The child's own, in case that the runner is killed.
+	grace        time.Duration
 	stderr       io.Writer
 }
 
-func runCommand(flags *flag.FlagSet, limit *time.Duration) action {
+func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
 	r := runner{publisher: publisherFlags(flags), stderr: os.Stderr}
 	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request file")
 	flags.Uint64Var(&r.fetcher.most, "max-bytes", maxFetch, "size of what one fetch may bring")
@@ -41,7 +42,7 @@ func runCommand(flags *flag.FlagSet, limit *time.Duration) action {
 		if err != nil {
 			return "", refuse("run", "the door's program cannot be found")
 		}
-		r.child, r.limit = append(r.child, self), *limit
+		r.child, r.limit, r.grace = append(r.child, self), *limit, *grace
 		r.fetcher.projects, r.fetcher.clones, r.fetcher.git, r.fetcher.gitURL, r.fetcher.off = r.projects, r.clones, r.git, r.gitURL, r.off
 		number, err := r.try(ctx, file)
 		return fmt.Sprintf("PR %d\n", number), err
@@ -66,7 +67,10 @@ func (r *runner) try(ctx context.Context, file string) (number int, err error) {
 		return 0, refuse("run", "the quarantine has no place")
 	}
 	defer func() {
-		if os.RemoveAll(dir) != nil {
+		// Half the grace, so that the result comes first. Who still writes there could hold it up for good.
+		over, stop := context.WithCancel(context.Background())
+		stop()
+		if _, err := finish(over, r.grace/2, func() (string, error) { return "", os.RemoveAll(dir) }); err != nil {
 			fmt.Fprintln(r.stderr, "agent-door run: the quarantine cannot be removed")
 		}
 	}()
@@ -99,7 +103,7 @@ func (r *runner) check(ctx context.Context, file string, req request, quarantine
 	if why := refusedLine.FindStringSubmatch(out.data.String()); why != nil {
 		return result{}, refusal{why[1], why[2]}
 	}
-	res, resultErr := readResult(ctx, &out.data)
+	res, resultErr := readResult(&out.data)
 	same := strings.HasPrefix(res.Body, req.Body)
 	req.Body = res.Body // With the footer.
 	if err != nil || resultErr != nil || !same || res.request != req || res.Quarantine != quarantine {

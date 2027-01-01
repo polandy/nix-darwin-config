@@ -24,7 +24,7 @@ type publisher struct {
 func pushCommand(flags *flag.FlagSet, in io.Reader) action {
 	p := publisherFlags(flags)
 	return func(ctx context.Context, _ string) (string, error) {
-		res, err := readResult(ctx, in)
+		res, err := readResult(in)
 		if err != nil {
 			return "", err
 		}

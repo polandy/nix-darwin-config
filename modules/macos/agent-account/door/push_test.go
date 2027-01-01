@@ -365,7 +365,7 @@ func TestPushCommandEnds(t *testing.T) {
 	const want = "1 refused: time: it took too long or was stopped\n"
 	f := newPush(t)
 	silent, _ := io.Pipe()
-	if got := f.command(silent, "-timeout", "1ms"); got != want {
+	if got := f.command(silent, "-timeout", "1ms", "-grace", "1ms"); got != want {
 		t.Errorf("without input: %s", got)
 	}
 	// SIGTERM to the door alone ends git, which waits for a writer that never comes.

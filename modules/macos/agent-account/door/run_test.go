@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -19,15 +22,24 @@ import (
 
 // The runner starts its own program for the check, which is this one in a test.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "check" {
+	switch append(os.Args, "")[1] {
+	case "check":
 		main()
+	case "run":
+		os.Exit(run(os.Args[1:], nil, os.Stdout, local))
+	case "swap", "fill":
+		survive(os.Args[1], os.Args[2], os.Args[3])
+		return
 	}
 	os.Exit(m.Run())
 }
 
+var local = regexp.MustCompile("^(file|http)://")
+
 type runFixture struct {
 	*pushFixture
-	r runner
+	r      runner
+	stderr bytes.Buffer
 }
 
 func newRun(t *testing.T) *runFixture {
@@ -37,7 +49,7 @@ func newRun(t *testing.T) *runFixture {
 	}
 	f.r = runner{
 		publisher: &f.p, fetcher: fetcher{f.p.projects, f.dir + "/clones", f.p.git, f.p.gitURL, f.p.off, maxFetch},
-		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, work: f.dir + "/work", limit: time.Minute, stderr: io.Discard,
+		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, work: f.dir + "/work", limit: time.Minute, grace: time.Minute, stderr: &f.stderr,
 	}
 	f.onCheck("")
 	f.drop()
@@ -66,6 +78,9 @@ func (f *runFixture) try(want string) {
 	f.expectBranch(map[bool]string{true: f.tip}[want == ""])
 	if (number == 5) != (want == "") {
 		f.Errorf("PR %d", number)
+	}
+	if f.stderr.Len() != 0 {
+		f.Errorf("standard error: %s", &f.stderr)
 	}
 	if left, err := os.ReadDir(f.dir + "/work"); err != nil || len(left) != 0 {
 		f.Errorf("left: %v, %v", left, err)
@@ -198,7 +213,6 @@ func TestPackIsRefused(t *testing.T) {
 	for name, test := range map[string]struct{ code, want string }{
 		"none":                      {"rm -f *.pack", gone},
 		"two":                       {"cp *.pack more.pack", gone},
-		"link":                      {"mv *.pack elsewhere; ln -s elsewhere a.pack", gone},
 		"folder":                    {"rm -f *.pack; mkdir a.pack", gone},
 		"pipe":                      {"rm -f *.pack; mkfifo a.pack", gone},
 		"outside":                   {"cd ..; mv pack ../../pack; ln -s ../../pack pack", gone},
@@ -240,14 +254,12 @@ func TestPushLeftover(t *testing.T) {
 
 func TestQuarantineStays(t *testing.T) {
 	f := newRun(t)
-	var log bytes.Buffer
-	f.r.stderr = &log
 	f.onCheck("chmod 555 " + f.r.work)
 	t.Cleanup(func() { os.Chmod(f.r.work, 0o755) })
 	number, err := f.r.try(f.ctx, f.dir+"/request")
 	expect(t, err, "")
-	if number != 5 || log.String() != "agent-door run: the quarantine cannot be removed\n" {
-		t.Errorf("PR %d, %s", number, &log)
+	if number != 5 || f.stderr.String() != "agent-door run: the quarantine cannot be removed\n" {
+		t.Errorf("PR %d, %s", number, &f.stderr)
 	}
 }
 
@@ -301,12 +313,73 @@ func TestCheckEnds(t *testing.T) {
 	})
 }
 
+// survive is a process of the check that has left its group: it exchanges the pack for a pipe and back, or fills the quarantine, until the test ends.
+func survive(how, quarantine, dir string) {
+	syscall.Setsid()
+	alive, _ := os.OpenFile(dir+"/alive", os.O_WRONLY, 0) // Until it ends.
+	defer alive.Close()
+	packs, _ := filepath.Glob(quarantine + "/objects/pack/*.pack")
+	syscall.Mkfifo(dir+"/pipe", 0o600)
+	os.Link(packs[0], dir+"/real")
+	os.WriteFile(dir+"/ready", []byte("\n"), 0)
+	os.Mkdir(quarantine+"/fill", 0o700)
+	var group sync.WaitGroup
+	for worker := range 8 {
+		group.Go(func() {
+			next := fmt.Sprintf("%s/next%d", dir, worker)
+			for i := 0; ; i++ {
+				if _, err := os.Stat(dir + "/go"); err != nil {
+					return
+				}
+				if how == "fill" {
+					os.WriteFile(fmt.Sprintf("%s/fill/%d-%d", quarantine, worker, i%1000), nil, 0o600) // The same names again, or the disk runs out of inodes.
+				} else {
+					os.Link(dir+[]string{"/pipe", "/real"}[i%2], next)
+					os.Rename(next, packs[0])
+					os.Remove(next) // Rename does nothing for two names of one file.
+				}
+			}
+		})
+	}
+	group.Wait()
+}
+
+func TestSurvivors(t *testing.T) {
+	for how, want := range map[string]string{"fill": "^PR 5\n$", "swap": "^(PR 5|refused: result: .*)\n$"} {
+		t.Run(how, func(t *testing.T) {
+			f := newRun(t)
+			f.write("go", "")
+			if err := errors.Join(syscall.Mkfifo(f.dir+"/ready", 0o600), syscall.Mkfifo(f.dir+"/alive", 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			alive, err := os.OpenFile(f.dir+"/alive", os.O_RDONLY|syscall.O_NONBLOCK, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				os.Remove(f.dir + "/go")
+				io.ReadAll(alive)
+				alive.Close()
+			})
+			f.onCheck(`"$@" || exit; ` + os.Args[0] + " " + how + " " + f.r.work + "/check-*/quarantine " + f.dir + " > /dev/null & read x < " + f.dir + "/ready; exit 0")
+			out, _ := exec.Command(os.Args[0], f.args(f.dir+"/request", "-timeout", "30s", "-grace", "200ms", "-child", f.dir+"/sandbox")...).Output()
+			if !regexp.MustCompile(want).Match(out) {
+				t.Errorf("%s", out)
+			}
+		})
+	}
+}
+
+func (f *runFixture) args(file string, more ...string) []string {
+	return append(append([]string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off,
+		"-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api, "-git-url", f.p.gitURL, "-app", "client", "-installation", "7",
+		"-owner", fmt.Sprint(os.Getuid()), "-clones", f.p.clones, "-words", f.dir + "/words", "-work", f.r.work}, more...), file)
+}
+
 func TestRunCommand(t *testing.T) {
 	f := newRun(t)
 	call := func(file string, child ...string) string {
-		code, out := command(regexp.MustCompile("^(file|http)://"), append(append([]string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off,
-			"-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api, "-git-url", f.p.gitURL, "-app", "client", "-installation", "7",
-			"-owner", fmt.Sprint(os.Getuid()), "-clones", f.p.clones, "-words", f.dir + "/words", "-work", f.r.work}, child...), file)...)
+		code, out := command(local, f.args(file, child...)...)
 		return fmt.Sprintf("%d %s", code, out)
 	}
 	// Never without a sandbox.
