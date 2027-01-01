@@ -37,10 +37,12 @@ On `ammi` it is declared ([ammi.md](./ammi.md#docker)), currently off; do not st
 
 ## Coding CLIs on amba: Mistral Vibe and opencode
 
-`vibe` (Mistral Vibe) and `opencode` come from nixpkgs (`mistral-vibe` and
-`opencode` in `modules/home-manager/generic/personal-cli-tools.nix`); newer
-releases arrive with `nix flake update nixpkgs`, not through their own
-installers, `uv` or `npm`.
+`vibe` (Mistral Vibe) and `opencode` are set up in `hosts/amba/home.nix`, on
+amba only: `pkgs.mistral-vibe` as a plain package and `programs.opencode`. Vibe
+does not use home-manager's `programs.mistral-vibe`, because that module always
+links a read-only `~/.vibe/config.toml` from the store, which vibe's own setup
+wants to write. Newer releases arrive with `nix flake update nixpkgs`, not
+through their own installers, `uv` or `npm`.
 
 Both keep their credentials outside this repo: on the first run `vibe` asks for
 a Mistral API key and stores it in `~/.vibe/.env`; `opencode auth login` stores
