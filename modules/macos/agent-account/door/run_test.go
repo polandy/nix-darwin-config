@@ -196,17 +196,18 @@ func testOnlyThePackCounts(t *testing.T, later string) {
 func TestPackIsRefused(t *testing.T) {
 	const gone = "refused: result: its quarantine is gone or does not have the commit"
 	for name, test := range map[string]struct{ code, want string }{
-		"none":                    {"rm -f *.pack", gone},
-		"two":                     {"cp *.pack more.pack", gone},
-		"link":                    {"mv *.pack elsewhere; ln -s elsewhere a.pack", gone},
-		"folder":                  {"rm -f *.pack; mkdir a.pack", gone},
-		"pipe":                    {"rm -f *.pack; mkfifo a.pack", gone},
-		"outside":                 {"cd ..; mv pack ../../../../pack; ln -s ../../../../pack pack", gone},
-		"pipe for the folder":     {"cd ..; rm -rf pack; mkfifo pack", gone},
-		"pipe for objects":        {"cd ../..; rm -rf objects; mkfifo objects", gone},
-		"pipe for the quarantine": {"cd ../../..; mv quarantine old; mkfifo quarantine", gone},
-		"too big":                 {"rm -f *.pack; dd if=/dev/zero of=a.pack bs=1 count=0 seek=67108865 2> /dev/null", gone},
-		"broken":                  {"rm -f *.pack; echo x > a.pack", "refused: pack: git index-pack --strict does not accept it"},
+		"none":                      {"rm -f *.pack", gone},
+		"two":                       {"cp *.pack more.pack", gone},
+		"link":                      {"mv *.pack elsewhere; ln -s elsewhere a.pack", gone},
+		"folder":                    {"rm -f *.pack; mkdir a.pack", gone},
+		"pipe":                      {"rm -f *.pack; mkfifo a.pack", gone},
+		"outside":                   {"cd ..; mv pack ../../pack; ln -s ../../pack pack", gone},
+		"pipe for the folder":       {"cd ..; rm -rf pack; mkfifo pack", gone},
+		"pipe for objects":          {"cd ../..; rm -rf objects; mkfifo objects", gone},
+		"pipe for the quarantine":   {"cd ../../..; mv quarantine old; mkfifo quarantine", gone},
+		"pipe for the folder above": {`cd ../../..; d=$PWD; cd ..; mv "$d" ../old; mkfifo "$d"`, gone},
+		"too big":                   {"rm -f *.pack; dd if=/dev/zero of=a.pack bs=1 count=0 seek=67108865 2> /dev/null", gone},
+		"broken":                    {"rm -f *.pack; echo x > a.pack", "refused: pack: git index-pack --strict does not accept it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
