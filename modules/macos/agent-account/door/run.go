@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,49 +12,45 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 var refusedLine = regexp.MustCompile(`^refused: ([a-z]{1,20}): ([ -~]{1,1000})\n$`)
 
-// runner works through the spool folder once. In its work folder a request is called <id>.<tries so far>.
+// runner takes one request through all steps.
 type runner struct {
 	*publisher
-	fetcher       fetcher
-	owner         uint
-	words, child  []string // child starts the door's program, in a sandbox.
-	in, out, work string
-	limit         time.Duration // For each request.
-	grace         time.Duration // For one that hangs then.
-	log           io.Writer
-	stuck         atomic.Int32 // Entries that can be neither moved nor removed.
-	late          bool         // A request ran out of time, and what hangs may still have the locks.
+	fetcher      fetcher
+	owner        uint
+	words, child []string // child starts the door's program, in a sandbox.
+	work         string
+	limit        time.Duration // The child's own, in case that the runner is killed.
+	grace        time.Duration
+	stderr       io.Writer
 }
 
 func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
-	r := runner{publisher: publisherFlags(flags), log: os.Stderr}
-	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request files")
+	r := runner{publisher: publisherFlags(flags), stderr: os.Stderr}
+	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request file")
 	flags.Uint64Var(&r.fetcher.most, "max-bytes", maxFetch, "size of what one fetch may bring")
 	flags.Var((*pathsFlag)(&r.words), "words", "file with private words, one per line; may be given more than once")
 	flags.Var((*commandFlag)(&r.child), "child", "command that starts the check in its sandbox, one word each time")
-	flags.Var((*pathFlag)(&r.in), "in", "folder where requests arrive")
-	flags.Var((*pathFlag)(&r.out), "out", "folder for the answers")
-	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, on the same volume as -in")
-	return func(ctx context.Context, _ string) (string, error) {
+	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, for the quarantine")
+	return func(ctx context.Context, file string) (string, error) {
 		self, err := os.Executable()
 		if err != nil {
 			return "", refuse("run", "the door's program cannot be found")
 		}
 		r.child, r.limit, r.grace = append(r.child, self), *limit, *grace
 		r.fetcher.projects, r.fetcher.clones, r.fetcher.git, r.fetcher.gitURL, r.fetcher.off = r.projects, r.clones, r.git, r.gitURL, r.off
-		return "", r.run(ctx)
+		number, err := r.try(ctx, file)
+		return fmt.Sprintf("PR %d\n", number), err
 	}
 }
 
 // try fetches main, checks the request in a child and publishes the result.
-func (r *runner) try(ctx context.Context, file string, line *logLine) (int, error) {
+func (r *runner) try(ctx context.Context, file string) (number int, err error) {
 	data, err := readRequest(file, r.owner)
 	if err != nil {
 		return 0, err
@@ -65,17 +62,22 @@ func (r *runner) try(ctx context.Context, file string, line *logLine) (int, erro
 	if err := r.fetcher.fetch(ctx, req.Project); err != nil {
 		return 0, err
 	}
-	line.Project = req.Project
 	dir, err := os.MkdirTemp(r.work, "check-")
 	if err != nil {
 		return 0, refuse("run", "the quarantine has no place")
 	}
-	defer r.remove(dir)
+	defer func() {
+		// Half the grace, so that the result comes first. Who still writes there could hold it up for good.
+		over, stop := context.WithCancel(context.Background())
+		stop()
+		if _, err := finish(over, r.grace/2, func() (string, error) { return "", os.RemoveAll(dir) }); err != nil {
+			fmt.Fprintln(r.stderr, "agent-door run: the quarantine cannot be removed")
+		}
+	}()
 	res, err := r.check(ctx, file, req, filepath.Join(dir, "quarantine"))
 	if err != nil {
 		return 0, err
 	}
-	line.Task, line.Commit = res.Task, res.Commit
 	return r.push(ctx, res)
 }
 

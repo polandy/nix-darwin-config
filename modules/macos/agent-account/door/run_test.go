@@ -38,7 +38,8 @@ var local = regexp.MustCompile("^(file|http)://")
 
 type runFixture struct {
 	*pushFixture
-	r runner
+	r      runner
+	stderr bytes.Buffer
 }
 
 func newRun(t *testing.T) *runFixture {
@@ -48,7 +49,7 @@ func newRun(t *testing.T) *runFixture {
 	}
 	f.r = runner{
 		publisher: &f.p, fetcher: fetcher{f.p.projects, f.dir + "/clones", f.p.git, f.p.gitURL, f.p.off, maxFetch},
-		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, work: f.dir + "/work", limit: time.Minute, grace: time.Minute,
+		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, work: f.dir + "/work", limit: time.Minute, grace: time.Minute, stderr: &f.stderr,
 	}
 	f.onCheck("")
 	f.drop()
@@ -72,14 +73,14 @@ func (f *runFixture) drop() {
 // try also looks at what is left of the quarantine, and whether the commit went out.
 func (f *runFixture) try(want string) {
 	f.Helper()
-	number, err := f.r.try(f.ctx, f.dir+"/request", &logLine{})
+	number, err := f.r.try(f.ctx, f.dir+"/request")
 	expect(f.T, err, want)
 	f.expectBranch(map[bool]string{true: f.tip}[want == ""])
 	if (number == 5) != (want == "") {
 		f.Errorf("PR %d", number)
 	}
-	if n := f.r.stuck.Load(); n != 0 {
-		f.Errorf("%d stuck", n)
+	if f.stderr.Len() != 0 {
+		f.Errorf("standard error: %s", &f.stderr)
 	}
 	if left, err := os.ReadDir(f.dir + "/work"); err != nil || len(left) != 0 {
 		f.Errorf("left: %v, %v", left, err)
@@ -255,10 +256,10 @@ func TestQuarantineStays(t *testing.T) {
 	f := newRun(t)
 	f.onCheck("chmod 555 " + f.r.work)
 	t.Cleanup(func() { os.Chmod(f.r.work, 0o755) })
-	number, err := f.r.try(f.ctx, f.dir+"/request", &logLine{})
+	number, err := f.r.try(f.ctx, f.dir+"/request")
 	expect(t, err, "")
-	if number != 5 || f.r.stuck.Load() != 1 {
-		t.Errorf("PR %d, %d stuck", number, f.r.stuck.Load())
+	if number != 5 || f.stderr.String() != "agent-door run: the quarantine cannot be removed\n" {
+		t.Errorf("PR %d, %s", number, &f.stderr)
 	}
 }
 
@@ -344,9 +345,9 @@ func survive(how, quarantine, dir string) {
 }
 
 func TestSurvivors(t *testing.T) {
-	for how, want := range map[string]string{"fill": `^{"pr":5}$`, "swap": `^{("pr":5|"refused":"refused: result: .*")}$`} {
+	for how, want := range map[string]string{"fill": "^PR 5\n$", "swap": "^(PR 5|refused: result: .*)\n$"} {
 		t.Run(how, func(t *testing.T) {
-			f := newSpool(t)
+			f := newRun(t)
 			f.write("go", "")
 			if err := errors.Join(syscall.Mkfifo(f.dir+"/ready", 0o600), syscall.Mkfifo(f.dir+"/alive", 0o600)); err != nil {
 				t.Fatal(err)
@@ -361,13 +362,34 @@ func TestSurvivors(t *testing.T) {
 				alive.Close()
 			})
 			f.onCheck(`"$@" || exit; ` + os.Args[0] + " " + how + " " + f.r.work + "/check-*/quarantine " + f.dir + " > /dev/null & read x < " + f.dir + "/ready; exit 0")
-			if out, err := exec.Command(os.Args[0], f.args("-timeout", "30s", "-grace", "200ms", "-child", f.dir+"/sandbox")...).CombinedOutput(); err != nil {
-				t.Errorf("%v: %s", err, out)
-			}
-			out, _ := os.ReadFile(f.r.out + "/one.json")
+			out, _ := exec.Command(os.Args[0], f.args(f.dir+"/request", "-timeout", "30s", "-grace", "200ms", "-child", f.dir+"/sandbox")...).Output()
 			if !regexp.MustCompile(want).Match(out) {
 				t.Errorf("%s", out)
 			}
 		})
 	}
+}
+
+func (f *runFixture) args(file string, more ...string) []string {
+	return append(append([]string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off,
+		"-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api, "-git-url", f.p.gitURL, "-app", "client", "-installation", "7",
+		"-owner", fmt.Sprint(os.Getuid()), "-clones", f.p.clones, "-words", f.dir + "/words", "-work", f.r.work}, more...), file)
+}
+
+func TestRunCommand(t *testing.T) {
+	f := newRun(t)
+	call := func(file string, child ...string) string {
+		code, out := command(local, f.args(file, child...)...)
+		return fmt.Sprintf("%d %s", code, out)
+	}
+	// Never without a sandbox.
+	for _, got := range []string{call(f.dir + "/request"), call(f.dir+"/request", "-child", "sh"), call("request", "-child", "/bin/sh")} {
+		if got != "2 " {
+			t.Error(got)
+		}
+	}
+	if got := call(f.dir+"/request", "-child", "/bin/sh", "-child", f.dir+"/sandbox"); got != "0 PR 5\n" {
+		t.Error(got)
+	}
+	f.expectBranch(f.tip)
 }
