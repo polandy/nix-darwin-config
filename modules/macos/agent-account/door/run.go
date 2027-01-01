@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var refusedLine = regexp.MustCompile(`^refused: ([a-z]+): ([ -~]+)\n$`)
+var refusedLine = regexp.MustCompile(`^refused: ([a-z]+): ([ -~]{1,1000})\n$`)
 
 // runner takes one request through all steps.
 type runner struct {

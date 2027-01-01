@@ -93,6 +93,7 @@ func TestRunIsRefused(t *testing.T) {
 		"silent":            {notAsExpected, line("")},
 		"more than a line":  {notAsExpected, line(`refused: words: a\nb\n`)},
 		"odd signs":         {notAsExpected, line(`refused: words: \033[1m\n`)},
+		"long line":         {notAsExpected, line("refused: words: " + strings.Repeat("a", 1001) + `\n`)},
 		"too much":          {notAsExpected, func(f *runFixture) { f.onCheck("exec yes") }},
 		"passes, then fail": {notAsExpected, func(f *runFixture) { f.onCheck(`"$@"; exit 1`) }},
 	} {
@@ -162,6 +163,7 @@ func TestQuarantineIsNotTrusted(t *testing.T) {
 	}
 }
 
+// Stdout is closed last, because the runner goes on from there.
 // waits returns shell code for a process that waits with a helper, and a way to see that both have ended: they hold the pipe until then.
 func (f *runFixture) waits(started func()) (code string, ended func()) {
 	pipe, never := f.dir+"/pipe", f.dir+"/never"
@@ -176,7 +178,7 @@ func (f *runFixture) waits(started func()) (code string, ended func()) {
 		io.ReadAll(file)
 		close(done)
 	}()
-	return "(exec > /dev/null 3> " + pipe + "; echo >&3; read x < " + never + ") &", func() {
+	return "(exec 3> " + pipe + " > /dev/null; echo >&3; read x < " + never + ") &", func() {
 		f.Helper()
 		select {
 		case <-done:
