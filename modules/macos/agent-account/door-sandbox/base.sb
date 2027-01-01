@@ -1,0 +1,19 @@
+(version 1)
+(deny default)
+(import "system.sb")
+; Each of the first two alone would show git's token in the environment of its process; version 1 allows process-info* by default.
+(deny sysctl-read process-info* network*)
+; What system.sb allows by name only a rule with a name takes back.
+(deny mach-lookup (global-name-prefix "") (local-name-prefix "") (xpc-service-name-prefix ""))
+(deny network-outbound (literal "/private/var/run/syslog"))
+(allow sysctl-read
+  (sysctl-name "hw.ncpu" "hw.pagesize" "hw.pagesize_compat" "hw.memsize" "kern.osrelease" "kern.osproductversion")
+  (sysctl-name-prefix "hw.optional."))
+(allow process-fork)
+(allow process-exec* (subpath "/nix/store"))
+(allow signal process-info* (target same-sandbox))
+(allow file-read* (subpath "/nix/store") (subpath (param "CLONES")))
+(allow file-read-metadata
+  (literal "/") (literal "/nix") (literal "/private") (literal "/private/var") (literal "/private/var/db")
+  (literal (param "DOOR")) (literal (param "WORK")) (literal (param "STATE")))
+(allow file-read* file-write* (subpath (param "DIR")))

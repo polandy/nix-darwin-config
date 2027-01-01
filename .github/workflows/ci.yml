@@ -89,6 +89,8 @@ jobs:
         run: bash modules/macos/agent-account/tests/run.sh
       - name: Test task-start and the plugin for its ports
         run: bash modules/macos/agent-account/tests/task.sh
+      - name: Test door-sandbox
+        run: bash modules/macos/agent-account/tests/door-sandbox.sh
       - name: Test colima-run and colima-prune
         run: bash modules/macos/worker-host/tests/colima.sh
       - name: Test amst's bootstrap script
@@ -184,6 +186,13 @@ jobs:
         if: matrix.name == 'ammi'
         # Not switched on, so nothing else builds it; building runs its tests.
         run: nix build --no-link --print-build-logs .#darwinConfigurations.ammi.config.my.agentAccount.doorPackage
+      - name: Run the door's check and git in macOS' sandbox
+        if: matrix.name == 'ammi'
+        timeout-minutes: 15
+        run: |
+          build() { nix build --no-link --print-out-paths ".#darwinConfigurations.ammi.config.$1"; }
+          proxy=$(grep -o '/nix/store/[^ ]*/bin/agent-proxy' "$(build 'environment.launchDaemons."org.nixos.agent-proxy.plist".source')")
+          nix shell --inputs-from . nixpkgs#bash --command bash modules/macos/agent-account/tests/door-macos.sh "$(build my.agentAccount.doorSandbox)/bin/door-sandbox" "$(build my.agentAccount.doorPackage)/bin/agent-door" "$proxy"
       - name: Run agent-run in macOS' sandbox
         if: matrix.name == 'ammi'
         run: |

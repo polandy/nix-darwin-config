@@ -1,0 +1,3 @@
+(allow file-read* (literal (param "REQUEST")) (literal (param "PROJECTS")) (literal (param "WORDS1")) (literal (param "WORDS2")))
+; Whether the door is off.
+(allow file-read-metadata (literal "/private/etc") (literal (param "OFF")) (literal (param "OFF_FOLDER")))

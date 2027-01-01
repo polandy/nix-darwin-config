@@ -144,9 +144,24 @@ The owner's uid, the lists, the clones, git, the off file and the new repository
 6. The commit is written down, the off file looked at again, then `git push --force-with-lease` with the place from step 5 as the lease. If the branch already is at the commit, only the state is brought up to date.
 7. The off file is looked at once more, then the PR into main is created, or the open one gets the new title and text. After a crash or a lost answer the next run finds in step 4 what is there: a missing PR is created without a second push, an existing one is updated, never a second one made. The answer must name the PR of this task into main and, for an update, the same number.
 
-**Not done yet**: `git index-pack` and `git push` read the pack, which the check wrote, outside the sandbox and in the account that can read the key. Before the door is switched on, the git processes of the push get a sandbox profile of their own, without access to key and state.
+`git index-pack` and `git push` read the pack, which the check wrote, in the account that can read the key. So every git of the runner gets a sandbox too, see below.
 
 Git gets the token through its environment, never as an argument, for the one address of GitHub and with only that address's protocol allowed. The errors of git and of the connection are dropped, because they could repeat it. A time limit hit in between is refused as `time`.
+
+**The sandbox** (`door-sandbox/`, `my.agentAccount.doorSandbox`; nothing calls it yet). `door-sandbox check` is to be the runner's `-child`, and a program that calls `door-sandbox git` its `-git`. Both become the program in macOS' sandbox, so its process group, signals and exit code are its own. The folders are fixed: `state`, `work` and `clones` in `/private/var/db/agent-door`.
+
+| | The check (`check.sb`) | The runner's git (`git.sb`) |
+|---|---|---|
+| Writes | Its own `check-*` folder | Its own repository: one clone, or `state/push` |
+| Reads | The clones; its request, the list of projects, one or two files of private words; whether the off file exists | The clones |
+| Network | None | None; for fetch and push only port 47201 on loopback, where a proxy for `github.com:443` is to listen |
+| Git | The real one, in place of the one behind `-git`: there is no sandbox within a sandbox | |
+
+- Both (`base.sb`): programs only from the Nix store, no system service, no signal to processes outside. They see only a few `sysctl` names, and `process-info*` only within the sandbox: each of these two, left open, would show a process that a check left behind the environment of `git push`, and so git's token.
+- Arguments that do not look as the runner makes them end the script with exit code 70, before anything starts.
+- Before each git, the script ends every other process of the account but its own ancestors. So nobody may run a door command by hand while the job runs, and the script refuses to do this for anyone but the owner of the state folder.
+- Limits for each process: 4 GiB more address space than the script has, 300 seconds of CPU time, no core file.
+- `door-sandbox probe check`, `git` and `online` try every wall, first outside of the sandbox, where each access must work, then in it. They need the key, the App's file, the private words and all folders in place, `online` also the proxy.
 
 **Limits** (`door/limits.go`, for the push): 12 attempts per task and 30 in all within 24 hours, and 4 tasks with an open PR. The caller passes the numbers and the time. An attempt is written to disk before it is made, so one that fails counts too. Only one that finds no place is taken back, because nothing was pushed. For the same 10 minutes after all places were found taken, a task without one is refused before GitHub is asked.
 
@@ -154,4 +169,4 @@ A task takes its place once GitHub has given the token and the list of its PRs, 
 
 The count and the place of each branch are in `state.json`, in a folder that only the door may use, and is replaced as a whole. A file that is missing, broken, locked by another run or not writable refuses the attempt. Only the setup may create folder and file, once: a door that made them itself would forget its limits.
 
-**Tests**: `door/push_test.go` (token, push, PR and the command, with a fake GitHub API and a local bare repository), `door/limits_test.go` (limits and state), `door/run_test.go` (`run`, with a real child), `door/command_test.go` (`setup`, `fetch` and wrong flags), `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start`, `task-new`, `task-remove` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug, `tasks`, `close` with a fake server), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).
+**Tests**: `tests/door-sandbox.sh` (what `door-sandbox` passes on and refuses, with a fake sandbox), `tests/door-macos.sh` (the probes in the real sandbox, and each wall taken out once, which its probe must notice; a real fetch and a check; CI only), `door/push_test.go` (token, push, PR and the command, with a fake GitHub API and a local bare repository), `door/limits_test.go` (limits and state), `door/run_test.go` (`run`, with a real child), `door/command_test.go` (`setup`, `fetch` and wrong flags), `door/door_test.go` (each rule with a real bundle that breaks only that one; the rules for texts and paths also by themselves, because `task-done` is to use them without git), `tests/task.sh` (`task-start`, `task-new`, `task-remove` and the plugin), `tests/run.sh` (`origin/main`, `refresh` beside open tasks, `result` with a slug, `tasks`, `close` with a fake server), `tests/opencode.sh` (the real server in macOS' sandbox and login shell; CI only).
