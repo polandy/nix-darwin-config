@@ -23,7 +23,8 @@ jobs:
         run: |
           build() { nix build --no-link --print-out-paths ".#darwinConfigurations.ammi.config.$1"; }
           proxy=$(grep -o '/nix/store/[^ ]*/bin/agent-proxy' "$(build 'environment.launchDaemons."org.nixos.agent-proxy.plist".source')")
-          nix shell --inputs-from . nixpkgs#bash --command bash modules/macos/agent-account/tests/door-macos.sh "$(build my.agentAccount.doorSandbox)/bin/door-sandbox" "$(build my.agentAccount.doorPackage)/bin/agent-door" "$proxy"
+          sed -E 's/^(without .*|opened check .*)$/if ! { \1; }; then echo "BAD: $said_last"; fi/; s/^for folder in in out main; do (.*); done$/for folder in in out main; do if ! { \1; }; then echo BAD; fi; done/; s/^  if said=.*$/&\n  said_last=$said/' modules/macos/agent-account/tests/door-macos.sh | sed 's/^  local said$//' >"$RUNNER_TEMP/t.sh"
+          nix shell --inputs-from . nixpkgs#bash --command bash "$RUNNER_TEMP/t.sh" "$(build my.agentAccount.doorSandbox)/bin/door-sandbox" "$(build my.agentAccount.doorPackage)/bin/agent-door" "$proxy"
       - name: All probes
         if: always()
         run: |

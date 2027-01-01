@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Usage: modules/macos/agent-account/tests/door-macos.sh <door-sandbox> <agent-door> <agent-proxy> — the built programs in macOS' own sandbox. Adds an account and its folders, so only on a CI runner.
+exec 7>&2
+BASH_XTRACEFD=7 # Not into what the test reads from standard error.
 set -euxo pipefail
 [ "${CI-}" = true ]
 sandbox=$1 door=$2
@@ -30,10 +32,11 @@ without() { # without <kind> <wall> <rule that opens it>
 opened() {
   local said
   chmod +x "$S/open"
-  if said=$(as_door "$S/open" probe "$1" 2>&1); then exit 1; fi
+  if said=$(as_door "$S/open" probe "$1" 2>&1); then return 1; fi
   [ "$said" = "door-sandbox probe, $1, inside: OPEN: $2" ]
 }
 without check "environment of another process" '(allow process-info*)'
+without check "environment of another process" '(allow sysctl-read (sysctl-name-prefix "kern.procargs2."))'
 without check "list of processes" '(allow sysctl-read (sysctl-name "kern.proc.all"))'
 without check "signal to another process" '(allow signal)'
 without check "system service" '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))'
