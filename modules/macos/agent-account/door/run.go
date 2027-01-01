@@ -42,7 +42,7 @@ func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
 	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, on the same volume as -in")
 	flags.Var((*pathFlag)(&r.in), "in", "folder where requests arrive")
 	flags.Var((*pathFlag)(&r.out), "out", "folder for the answers")
-	flags.Var((*pathFlag)(&r.bundles), "main", "folder for a bundle of each project's main, on the same volume as -work")
+	flags.Var((*pathFlag)(&r.bundles), "main", "folder for a bundle of each project's main, on the same volume as -state")
 	flags.IntVar(&r.packs, "packs", maxPacks, "so many packs in a clone are not joined yet")
 	return func(ctx context.Context, _ string) (string, error) {
 		self, err := os.Executable()

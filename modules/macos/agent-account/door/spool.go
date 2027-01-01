@@ -307,8 +307,14 @@ func (r *runner) answer(w waiting, line logLine, refused error) error {
 		line.Result = "refused"
 	}
 	data, _ := json.Marshal(content) // Cannot fail: a number or a string.
-	half := filepath.Join(r.out, "."+w.id+".json")
-	if writeSynced(half, data) != nil || show(half, filepath.Join(r.out, w.id+".json")) != nil {
+	half, err := os.OpenFile(filepath.Join(r.out, "."+w.id+".json"), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err == nil {
+		defer half.Close()
+		if _, err = half.Write(data); err == nil {
+			err = show(half, filepath.Join(r.out, w.id+".json"))
+		}
+	}
+	if err != nil {
 		return refuse("run", "the answer cannot be written")
 	}
 	r.write(line)

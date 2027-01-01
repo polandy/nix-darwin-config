@@ -205,6 +205,72 @@ func TestMainIsNotMisled(t *testing.T) {
 	}
 }
 
+// A check that was taken over plants a link where the bundle used to be made.
+func TestBundleIsNotMadeBesideTheCheck(t *testing.T) {
+	for _, name := range []string{"state/state.json", "key.pem"} {
+		t.Run(name, func(t *testing.T) {
+			f := newRun(t)
+			target := f.p.app.key
+			if name != "key.pem" {
+				target = f.p.ledger.file()
+			}
+			f.onCheck("ln -s " + target + " " + f.r.work + "/demo.bundle")
+			f.onGit(`case "$*" in *" bundle "*) cp ` + target + " " + f.dir + "/before;; esac")
+			f.pass(published, "out/one.json work/demo.bundle")
+			before, err := os.ReadFile(f.dir + "/before")
+			after, _ := os.ReadFile(target)
+			if info, statErr := os.Lstat(target); errors.Join(err, statErr) != nil || info.Mode() != 0o600 || string(after) != string(before) {
+				t.Errorf("the link was followed: %v, %v", info, err)
+			}
+			if info, err := os.Lstat(f.dir + "/main/demo.bundle"); err != nil || info.Mode() != 0o640 {
+				t.Fatalf("%v, %v", info, err)
+			}
+			f.run(f.clone, "", "bundle", "verify", "-q", f.dir+"/main/demo.bundle")
+		})
+	}
+}
+
+func TestHalfBundlesAreRemoved(t *testing.T) {
+	f := newRun(t)
+	left := []string{f.p.ledger.dir + "/main-1.half", f.p.ledger.dir + "/main-2.half"}
+	if err := errors.Join(os.WriteFile(left[0], nil, 0o600), os.Symlink(f.p.app.key, left[1])); err != nil {
+		t.Fatal(err)
+	}
+	f.pass(published, "out/one.json")
+	for _, path := range left {
+		if _, err := os.Lstat(path); err == nil {
+			t.Errorf("%s is still there", path)
+		}
+	}
+	if info, err := os.Stat(f.p.app.key); err != nil || info.Mode().Perm() != 0o600 || info.Size() == 0 {
+		t.Errorf("the link was followed: %v, %v", info, err)
+	}
+}
+
+func TestBundleFails(t *testing.T) {
+	for _, code := range []string{"0", "1"} { // Git fails, or says nothing of it.
+		f := newRun(t)
+		os.Remove(f.r.in + "/one.req")
+		f.write("main/demo.bundle", "old")
+		f.onGit(`case "$*" in *" bundle "*) for a; do case "$a" in *.bundle) echo half > "$a";; esac; done; echo half; exit ` + code + ";; esac")
+		f.pass(`{"result":"main","rule":"bundle","project":"demo"}`, "")
+		if data, _ := os.ReadFile(f.dir + "/main/demo.bundle"); string(data) != "old" {
+			t.Errorf("the old one is now %q", data)
+		}
+		if left, _ := filepath.Glob(f.p.ledger.dir + "/*.half"); len(left) != 0 {
+			t.Errorf("left: %q", left)
+		}
+	}
+}
+
+func TestMainIsSkipped(t *testing.T) {
+	f := newRun(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	f.ctx, f.r.limit = ctx, time.Hour
+	f.pass(`{"result":"main","rule":"skipped"}`, "work/0.one")
+}
+
 // The project that was looked at longest ago is the first.
 func TestMainsTakeTurns(t *testing.T) {
 	f := newRun(t)
