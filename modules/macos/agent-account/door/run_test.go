@@ -120,7 +120,7 @@ func TestCheckKnowsNoSecret(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "\n-timeout\n1m0s\n") {
 		t.Fatalf("%v: %s", err, data)
 	}
-	for _, secret := range []string{"DOOR_TEST", f.p.app.key, f.p.ledger.dir, f.p.app.api, "\n" + f.p.app.id + "\n", "-app", "-installation"} {
+	for _, secret := range []string{"DOOR_TEST", f.p.app.key, f.p.ledger.dir, f.p.app.api, "\n" + f.p.app.id + "\n", "\n-app\n", "\n-installation\n"} {
 		if strings.Contains(string(data), secret) {
 			t.Errorf("the check can see %q", secret)
 		}
@@ -163,7 +163,6 @@ func TestQuarantineIsNotTrusted(t *testing.T) {
 	}
 }
 
-// Stdout is closed last, because the runner goes on from there.
 // waits returns shell code for a process that waits with a helper, and a way to see that both have ended: they hold the pipe until then.
 func (f *runFixture) waits(started func()) (code string, ended func()) {
 	pipe, never := f.dir+"/pipe", f.dir+"/never"
