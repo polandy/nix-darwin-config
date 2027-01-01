@@ -80,7 +80,8 @@
   my.agentAccount = {
     enable = true;
     opencode.enable = true;
-    research.enable = true;
+    # Off: the agent only writes code (docs/user/ammi.md, "Web research").
+    research.enable = false;
     playwrightBrowsers = pkgs.callPackage ../../pkgs/playwright-browsers.nix { };
   };
 
