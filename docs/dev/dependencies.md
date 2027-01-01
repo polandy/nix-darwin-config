@@ -1,7 +1,6 @@
 # Dependency updates
 
 - **Flake inputs:** `update-flake-lock.yml` opens a weekly `chore(flake): update inputs` PR.
-- **Held-back nixpkgs for system-manager:** `nixpkgs-system-manager` is pinned to a fixed rev in its URL, so the weekly `nix flake update` leaves it alone, and `system-manager` follows it instead of `nixpkgs`. Since a nixpkgs change between 2026-12-17 and 2026-12-31, the `userborn` module reads `security.loginDefs`, which system-manager does not declare, and `systemConfigs.x1` / `systemConfigs.coolermaster` fail to evaluate. Once they evaluate with `nixpkgs` again, point the follows back at `nixpkgs` and drop the pin.
 - **GitHub Actions:** Dependabot (`.github/dependabot.yml`) opens one grouped weekly PR for minor and patch updates, with a 7-day cooldown. Every `uses:` is pinned to a commit hash with the tag as a trailing comment, which Dependabot keeps current.
 - **Go module of `agent-proxy`** (`modules/macos/agent-account/proxy`): updated by hand, together with `vendorHash` in `modules/macos/agent-account/default.nix`. Dependabot does not change that hash, and auto-merge would land its PR with a build that fails, because the check `ammi` is not required.
 - **Auto-merge:** `dependabot-automerge.yml` enables auto-merge (squash) on Dependabot PRs unless the update is a major one. It merges once the required checks are green.

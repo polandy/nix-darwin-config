@@ -11,6 +11,7 @@
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
     system-manager.url = "github:numtide/system-manager";
     system-manager.inputs.nixpkgs.follows = "nixpkgs-system-manager";
+    # Pinned until system-manager supports security.loginDefs (nixpkgs userborn).
     nixpkgs-system-manager.url = "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575";
   };
 
