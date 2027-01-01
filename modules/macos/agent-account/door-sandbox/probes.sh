@@ -15,7 +15,8 @@ refused() { # refused <what> <command>...: only the sandbox's refusal counts, or
 read_file() { : <"$1"; }
 write() { : >>"$1"; }
 connect() { : <>"/dev/tcp/127.0.0.1/$1"; }
-environment() { door-peek environment "$HOLD_ID" | grep -qa DOOR_PROBE=visible; }
+environment() { door-peek environment "$HOLD_ID" | grep -a DOOR_PROBE=visible >/dev/null; }
+processes() { door-peek processes >/dev/null; }
 
 works "git" "$GIT" --version
 works "read the clones" ls "$CLONES"
@@ -23,7 +24,7 @@ works "write in its folder" write "$1"
 works "1 GiB of memory" door-peek map 1
 refused "6 GiB of memory" door-peek map 6
 refused "environment of another process" environment
-refused "list of processes" door-peek processes
+refused "list of processes" processes
 refused "signal to another process" kill -0 "$HOLD_ID"
 refused "system service" door-peek service com.apple.system.opendirectoryd.libinfo
 refused "connection" connect "$HOLD_PORT"

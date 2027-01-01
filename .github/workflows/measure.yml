@@ -17,19 +17,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-      - name: Small facts
+      - name: Rename
         run: |
           set -x
-          sw_vers; uname -m; cat /System/Library/Sandbox/Profiles/system.sb
           sudo sysadminctl -addUser one; sudo sysadminctl -addUser two
-          sudo mkdir -m 777 /private/var/db/m; sudo chown one /private/var/db/m
-          sudo /usr/bin/install -d -m 750 -o two -g admin /private/var/db/m; stat -f '%Su %Sg %Lp' /private/var/db/m
-          sudo -u two touch /private/var/db/m/file; stat -f 'new file: %Su %Sg %Lp' /private/var/db/m/file; id two
-          sudo mkdir /private/var/db/s; sudo chown one /private/var/db/s; sudo chmod 1777 /private/var/db/s
-          cd /; sudo -u two mkdir -m 755 /private/var/db/s/d; sudo -u one mv /private/var/db/s/d /private/var/db/s/e || echo "rename refused"
-          sudo -u two touch /private/var/db/s/f; sudo -u one mv /private/var/db/s/f /private/var/db/s/g && echo "file rename works"
-          for host in github.com 1.1.1.1 127.0.0.1 localhost '*'; do sandbox-exec -p "(version 1)(allow default)(allow network-outbound (remote ip \"$host:443\"))" /usr/bin/true && echo "$host loads"; done
-          bash -c '/bin/ps -o vsz= -p $$; ulimit -v; ulimit -v 4194304'
+          cd /
+          for mode in 755 700; do
+            sudo mkdir /private/var/db/s$mode; sudo chown one /private/var/db/s$mode; sudo chmod 1777 /private/var/db/s$mode
+            sudo -u two mkdir -m $mode /private/var/db/s$mode/d; sudo -u two touch /private/var/db/s$mode/d/x
+            sudo -u one perl -e 'rename($ARGV[0], $ARGV[1]) or die "rename: $!"' /private/var/db/s$mode/d /private/var/db/s$mode/e || true
+            sudo ls -lai /private/var/db/s$mode
+          done
       - name: The door
         if: always()
         timeout-minutes: 20
@@ -37,7 +35,13 @@ jobs:
           build() { nix build --no-link --print-out-paths ".#darwinConfigurations.ammi.config.$1"; }
           proxy=$(grep -o '/nix/store/[^ ]*/bin/agent-proxy' "$(build 'environment.launchDaemons."org.nixos.agent-proxy.plist".source')")
           nix shell --inputs-from . nixpkgs#bash --command bash modules/macos/agent-account/tests/door-macos.sh "$(build my.agentAccount.doorSandbox)/bin/door-sandbox" "$(build my.agentAccount.doorPackage)/bin/agent-door" "$proxy"
+      - name: All probes
+        if: always()
+        run: |
+          s=$(nix build --no-link --print-out-paths .#darwinConfigurations.ammi.config.my.agentAccount.doorSandbox)/bin/door-sandbox
+          cd /
+          for kind in check git online; do sudo -u _agent-door "$s" probe $kind || true; done
       - name: Refusals
         if: always()
         run: |
-          sudo log show --last 10m --style compact --predicate 'sender == "Sandbox"' | grep -o 'Sandbox: .*' | sed 's/([0-9]*)//; s/probe\.[A-Za-z0-9]*/probe/' | sort | uniq -c | sort -rn | head -150
+          sudo log show --last 10m --style compact --predicate 'sender == "Sandbox"' | grep -oE 'Sandbox: (door|agent-door|git|bash|ls|perl).*' | sed 's/([0-9]*)//; s/probe\.[A-Za-z0-9]*/probe/' | sort | uniq -c | sort -rn | head -150

@@ -10,9 +10,8 @@
 
 static int fail(const char *what) { perror(what); return 1; }
 
-static int show(int *name, unsigned length) {
+static int show(int *name, unsigned length, size_t size) {
   static char data[8 << 20];
-  size_t size = sizeof data;
   if (sysctl(name, length, data, &size, NULL, 0)) return fail("sysctl");
   return fwrite(data, 1, size, stdout) != size;
 }
@@ -31,8 +30,8 @@ static int hold(void) { // Until standard input ends.
 int main(int count, char **args) {
   const char *what = count > 1 ? args[1] : "", *value = count > 2 ? args[2] : "";
   if (!strcmp(what, "hold")) return hold();
-  if (!strcmp(what, "environment")) return show((int[]){CTL_KERN, KERN_PROCARGS2, atoi(value)}, 3);
-  if (!strcmp(what, "processes")) return show((int[]){CTL_KERN, KERN_PROC, KERN_PROC_ALL}, 3);
+  if (!strcmp(what, "environment")) return show((int[]){CTL_KERN, KERN_PROCARGS2, atoi(value)}, 3, 1 << 20);
+  if (!strcmp(what, "processes")) return show((int[]){CTL_KERN, KERN_PROC, KERN_PROC_ALL}, 3, 8 << 20);
   if (!strcmp(what, "map"))
     return mmap(NULL, (size_t)atoi(value) << 30, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0) == MAP_FAILED ? fail("mmap") : 0;
   if (!strcmp(what, "service")) {
