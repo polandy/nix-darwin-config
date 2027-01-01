@@ -23,6 +23,8 @@ let
     last = 47199;
     # Outside of the range, so closed to the agent; also in profile.sb and probes.sh.
     wayIn = 47200;
+    # To be the door's way to GitHub.
+    doorProxy = 47201;
   };
   proxyAccount = {
     name = "_agent-proxy";
@@ -109,6 +111,30 @@ let
     vendorHash = "sha256-9gTjOPk7+631t3IVuX8HRSDqFwhqoLskv7adxKBIL6Q=";
     nativeCheckInputs = [ pkgs.gitMinimal ];
     __darwinAllowLocalNetworking = true;
+  };
+
+  doorPeek = pkgs.runCommandCC "door-peek" { } ''
+    mkdir -p $out/bin
+    $CC -Wall -Werror -o $out/bin/door-peek ${./door-sandbox/peek.c}
+  '';
+
+  doorSandbox = pkgs.writeShellApplication {
+    name = "door-sandbox";
+    runtimeInputs = [ pkgs.coreutils pkgs.gnugrep doorPeek ];
+    runtimeEnv = {
+      SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+      PKILL = "/usr/bin/pkill";
+      PS = "/bin/ps";
+      GIT = lib.getExe pkgs.gitMinimal;
+      CA_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+      PROFILES = ./door-sandbox;
+      # The sandbox compares resolved paths: no /var, no /etc.
+      DOOR = "/private/var/db/agent-door";
+      SPOOL = "/private/var/spool/agent-door";
+      SETTINGS = "/private${hostDir}";
+      PROXY_PORT = toString ports.doorProxy;
+    };
+    text = builtins.readFile ./door-sandbox/door-sandbox.sh;
   };
 
   proxyDaemon = job: args: {
@@ -358,6 +384,14 @@ in
       defaultText = lib.literalMD "the program in `door/`";
       readOnly = true;
       description = "The door's checks (docs/dev/agent-tasks.md). Nothing runs it yet.";
+    };
+
+    doorSandbox = lib.mkOption {
+      type = lib.types.package;
+      default = doorSandbox;
+      defaultText = lib.literalMD "the script in `door-sandbox/`";
+      readOnly = true;
+      description = "macOS' sandbox for the door's check and git (docs/dev/agent-tasks.md). Nothing runs it yet.";
     };
 
     playwrightBrowsers = lib.mkOption {

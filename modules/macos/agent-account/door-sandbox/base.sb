@@ -1,0 +1,16 @@
+(version 1)
+(deny default)
+(import "system.sb")
+; It allows more than the door needs. A sysctl shows the environment of every process of the account, git's token included: only single names.
+(deny network* mach-lookup sysctl-read)
+(allow sysctl-read
+  (sysctl-name "hw.ncpu" "hw.pagesize" "hw.pagesize_compat" "hw.memsize" "kern.osrelease" "kern.osproductversion")
+  (sysctl-name-prefix "hw.optional."))
+(allow process-fork)
+(allow process-exec* (subpath "/nix/store"))
+(allow signal process-info* (target same-sandbox))
+(allow file-read* (subpath "/nix/store") (subpath (param "CLONES")))
+(allow file-read-metadata
+  (literal "/") (literal "/nix") (literal "/private") (literal "/private/var") (literal "/private/var/db")
+  (literal (param "DOOR")) (literal (param "WORK")) (literal (param "STATE")))
+(allow file-read* file-write* (subpath (param "DIR")))
