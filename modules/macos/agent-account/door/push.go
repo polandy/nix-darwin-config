@@ -2,58 +2,115 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 // publisher has the key and the network; it never sees the request file, only what the checks let through.
 type publisher struct {
-	ledger                                 ledger
-	app                                    app
-	projects, quarantine, git, gitURL, off string
-	now                                    func() time.Time
+	ledger                     ledger
+	app                        app
+	projects, git, gitURL, off string
+	now                        func() time.Time
 }
 
-// push publishes the commit as agent/<task>. After any refusal it can be run again.
-func (p publisher) push(ctx context.Context, req request) (err error) {
+// pushCommand has no flag for the request or the quarantine: both come from the result of the check, on standard input.
+func pushCommand(flags *flag.FlagSet, in io.Reader) action {
+	p := publisher{app: app{owner: os.Getuid()}, now: time.Now}
+	flags.Var((*pathFlag)(&p.projects), "projects", "JSON file, project to GitHub repository")
+	flags.Var((*pathFlag)(&p.git), "git", "git's path")
+	flags.Var((*pathFlag)(&p.off), "off", "file that switches the door off when it exists")
+	flags.Var((*pathFlag)(&p.app.key), "key", "the App's key, mode 600 or 400")
+	flags.Var((*idFlag)(&p.app.id), "app", "the App's client ID")
+	flags.Var((*idFlag)(&p.app.installation), "installation", "number of the App's installation")
+	flags.Var((*addressFlag)(&p.app.api), "api", "GitHub's address for its API")
+	flags.Var((*addressFlag)(&p.gitURL), "git-url", "GitHub's address for git")
+	flags.Var((*pathFlag)(&p.ledger.dir), "state", "folder that setup made")
+	flags.IntVar(&p.ledger.perTask, "per-task", 12, "attempts for one task in 24 hours")
+	flags.IntVar(&p.ledger.perDay, "per-day", 30, "attempts in 24 hours")
+	flags.IntVar(&p.ledger.open, "open", 4, "tasks with an open PR")
+	return func(ctx context.Context, _ string) (string, error) {
+		res, err := readResult(in)
+		if err != nil {
+			return "", err
+		}
+		number, err := p.push(ctx, res)
+		return fmt.Sprintf("PR %d\n", number), err
+	}
+}
+
+// push publishes the commit as agent/<task> with its PR, and returns the PR's number. After any refusal it can be run again.
+func (p publisher) push(ctx context.Context, res result) (number int, err error) {
 	if err := checkOff(p.off); err != nil {
-		return err
+		return 0, err
 	}
-	name, err := checkProject(p.projects, req.Project)
+	name, err := checkProject(p.projects, res.Project)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if err := checkTask(req.Task); err != nil {
-		return err
+	if err := checkTask(res.Task); err != nil {
+		return 0, err
 	}
 	// An empty one would delete the branch.
-	if !commitHash.MatchString(req.Commit) {
-		return refuse("branch", "the commit is not a hash")
+	if !commitHash.MatchString(res.Commit) {
+		return 0, refuse("branch", "the commit is not a hash")
+	}
+	git := repo{ctx: ctx, git: p.git, dir: res.Quarantine}
+	if _, err := git.run(nil, "cat-file", "-e", res.Commit+"^{commit}"); err != nil {
+		return 0, git.refuse("result", "its quarantine is gone or is that of another check")
 	}
 	// One push at a time, or the state could miss where the branch is. Every push has the key file, so that is the lock.
 	key, err := os.Open(p.app.key)
 	if err != nil {
-		return refuse("key", "it cannot be opened")
+		return 0, refuse("key", "it cannot be opened")
 	}
 	defer key.Close()
 	free, err := lock(key, "push", "another one is running")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer free(&err)
-	if err := p.ledger.attempt(req.Project, req.Task, p.now()); err != nil {
-		return err
+	if err := p.ledger.attempt(res.Project, res.Task, p.now()); err != nil {
+		return 0, err
 	}
 	gh, err := p.app.connect(ctx, name, p.now())
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return p.pushBranch(ctx, gh, req)
+	pulls, err := gh.pulls(ctx, res.Task)
+	if err != nil {
+		return 0, err
+	}
+	if slices.ContainsFunc(pulls, pull.closed) {
+		if err := p.ledger.closed(res.Project, res.Task); err != nil {
+			return 0, err
+		}
+		return 0, errClosed
+	}
+	if len(pulls) > 1 || len(pulls) == 1 && pulls[0].Base.Ref != "main" {
+		return 0, refuse("pr", "there is one into another branch than main")
+	}
+	if err := p.pushBranch(gh, git, res.request); err != nil {
+		return 0, err
+	}
+	if err := checkOff(p.off); err != nil {
+		return 0, err
+	}
+	text := map[string]string{"title": res.Title, "body": res.Body}
+	if len(pulls) == 1 {
+		return gh.writePull(ctx, "PATCH", fmt.Sprintf("/%d", pulls[0].Number), http.StatusOK, res.Task, text)
+	}
+	text["head"], text["base"] = "agent/"+res.Task, "main"
+	return gh.writePull(ctx, "POST", "", http.StatusCreated, res.Task, text)
 }
 
-func (p publisher) pushBranch(ctx context.Context, gh github, req request) error {
-	git := repo{ctx: ctx, git: p.git, dir: p.quarantine}
+func (p publisher) pushBranch(gh github, git repo, req request) error {
 	key, url, ref := req.Project+"/"+req.Task, p.gitURL+"/"+gh.repo+".git", "refs/heads/agent/"+req.Task
 	out, err := git.online(p.gitURL, gh.token, "ls-remote", url, ref)
 	there, _, _ := strings.Cut(string(out), "\t")

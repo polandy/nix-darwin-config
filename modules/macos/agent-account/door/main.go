@@ -32,9 +32,11 @@ type options struct {
 }
 
 // pathFlag and addressFlag are flags that must be given: an absolute path, and an address that the caller of run allows.
+// An idFlag must be given, too: one of the App's two names at GitHub.
 type (
 	pathFlag    string
 	addressFlag string
+	idFlag      string
 )
 
 func (p *pathFlag) String() string           { return string(*p) }
@@ -42,15 +44,21 @@ func (p *pathFlag) Set(text string) error    { *p = pathFlag(text); return nil }
 func (a *addressFlag) String() string        { return string(*a) }
 func (a *addressFlag) Set(text string) error { *a = addressFlag(text); return nil }
 
+func (i *idFlag) String() string        { return string(*i) }
+func (i *idFlag) Set(text string) error { *i = idFlag(text); return nil }
+
 // action is a command after its flags are read; it returns what to print.
 type action func(ctx context.Context, argument string) (string, error)
 
-var https = regexp.MustCompile(`^https://[a-z0-9.-]+(/[A-Za-z0-9._-]+)*$`)
+var (
+	https = regexp.MustCompile(`^https://[a-z0-9.-]+(/[A-Za-z0-9._-]+)*$`)
+	appID = regexp.MustCompile(`^[A-Za-z0-9.]+$`)
+)
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, https)) }
+func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, https)) }
 
 // run prints a refusal or the command's result, and returns the exit code.
-func run(args []string, out io.Writer, allowed *regexp.Regexp) int {
+func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int {
 	command := append(args[:len(args):len(args)], "")[0] // Capped: append must not write into the caller's array.
 	flags := flag.NewFlagSet("agent-door "+command, flag.ContinueOnError)
 	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command")
@@ -63,8 +71,10 @@ func run(args []string, out io.Writer, allowed *regexp.Regexp) int {
 		do, arguments = fetchCommand(flags), 1
 	case "check":
 		do, arguments = checkCommand(flags), 1
+	case "push":
+		do = pushCommand(flags, in)
 	default:
-		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project> or check <request file>")
+		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project>, check <request file> or push")
 		return 2
 	}
 	if flags.Parse(args[1:]) != nil {
@@ -77,6 +87,8 @@ func run(args []string, out io.Writer, allowed *regexp.Regexp) int {
 			valid = valid && filepath.IsAbs(string(*value))
 		case *addressFlag:
 			valid = valid && allowed.MatchString(string(*value))
+		case *idFlag:
+			valid = valid && appID.MatchString(string(*value))
 		}
 	})
 	if !valid {
@@ -121,7 +133,7 @@ func checkCommand(flags *flag.FlagSet) action {
 		if err != nil {
 			return "", err
 		}
-		line, _ := json.Marshal(req) // Cannot fail: strings.
+		line, _ := json.Marshal(result{req, o.quarantine}) // Cannot fail: strings.
 		return "passes\n" + string(line) + "\n", nil
 	}
 }

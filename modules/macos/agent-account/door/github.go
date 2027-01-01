@@ -15,7 +15,9 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -100,9 +102,61 @@ func (a app) connect(ctx context.Context, repo string, now time.Time) (github, e
 	return gh, nil
 }
 
+type pull struct {
+	Number int
+	State  string
+	Head   struct {
+		Ref  string
+		Repo struct {
+			Name string `json:"full_name"`
+		}
+	}
+	Base struct{ Ref string }
+}
+
+var errClosed = refuse("pr", "that of this task is closed or merged")
+
+func (p pull) closed() bool { return p.State != "open" }
+
+func (g github) isOf(p pull, task string) bool {
+	return p.Number > 0 && p.Head.Ref == "agent/"+task && strings.EqualFold(p.Head.Repo.Name, g.repo)
+}
+
+// pulls returns every PR of the task's branch, closed ones too.
+func (g github) pulls(ctx context.Context, task string) (list []pull, err error) {
+	owner, _, _ := strings.Cut(g.repo, "/")
+	if err := g.call(ctx, "GET", "/repos/"+g.repo+"/pulls?state=all&per_page=100&head="+url.QueryEscape(owner+":agent/"+task), http.StatusOK, nil, &list); err != nil {
+		return nil, err
+	}
+	// Were the filter ignored, the task's own PR could be missing.
+	if list == nil || slices.ContainsFunc(list, func(p pull) bool { return !g.isOf(p, task) }) {
+		return nil, refuse("github", "it did not answer with the PRs of this task")
+	}
+	return list, nil
+}
+
+// writePull creates or updates the task's PR and returns its number.
+func (g github) writePull(ctx context.Context, method, path string, status int, task string, text map[string]string) (int, error) {
+	var answer pull
+	if err := g.call(ctx, method, "/repos/"+g.repo+"/pulls"+path, status, text, &answer); err != nil {
+		return 0, err
+	}
+	if !g.isOf(answer, task) {
+		return 0, refuse("github", "it did not answer with the PR of this task")
+	}
+	if answer.closed() { // Since it was asked.
+		return 0, errClosed
+	}
+	return answer.Number, nil
+}
+
 func (g github) call(ctx context.Context, method, path string, status int, in, out any) error {
-	body, _ := json.Marshal(in) // Cannot fail: strings, in maps and lists.
-	request, err := http.NewRequestWithContext(ctx, method, g.api+path, bytes.NewReader(body))
+	var body io.Reader
+	if in != nil {
+		data, _ := json.Marshal(in) // Cannot fail: strings, in maps and lists.
+		body = bytes.NewReader(data)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, g.api+path, body)
 	if err != nil {
 		return refuse("github", "the request cannot be made")
 	}
