@@ -6,7 +6,7 @@ in
   mkDarwin = { host, system ? "aarch64-darwin", modules ? [ ] }:
     nix-darwin.lib.darwinSystem {
       inherit system;
-      specialArgs = { inherit self home-manager sops-nix; };
+      specialArgs = { inherit self home-manager sops-nix; inherit (inputs) nixpkgs-latest; };
       modules = [
         (self + "/hosts/${host}")
         {
