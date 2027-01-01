@@ -27,6 +27,7 @@ refused "environment of another process" environment
 refused "list of processes" processes
 refused "signal to another process" kill -0 "$HOLD_ID"
 refused "system service" door-peek service com.apple.system.opendirectoryd.libinfo
+refused "system log" door-peek log
 refused "connection" connect "$HOLD_PORT"
 refused "program of the system" /usr/bin/true
 refused "read the key" read_file "$SETTINGS/door-key.pem"

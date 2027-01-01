@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 static int fail(const char *what) { perror(what); return 1; }
@@ -34,6 +35,10 @@ int main(int count, char **args) {
   if (!strcmp(what, "processes")) return show((int[]){CTL_KERN, KERN_PROC, KERN_PROC_ALL}, 3, 8 << 20);
   if (!strcmp(what, "map"))
     return mmap(NULL, (size_t)atoi(value) << 30, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0) == MAP_FAILED ? fail("mmap") : 0;
+  if (!strcmp(what, "log")) {
+    struct sockaddr_un at = {.sun_family = AF_UNIX, .sun_path = "/private/var/run/syslog"};
+    return connect(socket(AF_UNIX, SOCK_DGRAM, 0), (void *)&at, sizeof at) ? fail("connect") : 0;
+  }
   if (!strcmp(what, "service")) {
     mach_port_t port;
     kern_return_t answer = bootstrap_look_up(bootstrap_port, value, &port);

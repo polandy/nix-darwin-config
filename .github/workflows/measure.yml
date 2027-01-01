@@ -60,18 +60,16 @@ jobs:
             done
           }
           v='(version 1)(deny default)' i='(import "system.sb")'
-          try "version 1, no import" "$v$base"
-          try "version 1, dyld-support" "$v(import \"dyld-support.sb\")$base"
-          try "version 3, no import" "(version 3)(deny default)$base"
-          try "import" "$v$i$base"
-          try "import, plain deny" "$v$i(deny mach-lookup)(deny sysctl-read)$base"
-          try "import, filtered deny" "$v$i(deny mach-lookup (global-name-regex #\"\"))(deny sysctl-read (sysctl-name-regex #\"\"))$base"
-          try "import, prefix deny" "$v$i(deny mach-lookup (global-name-prefix \"\"))(deny sysctl-read (sysctl-name-prefix \"\"))$base"
-          try "import, deny by name" "$v$i(deny sysctl-read (sysctl-name \"kern.procargs2\"))(deny mach-lookup (global-name \"com.apple.system.opendirectoryd.libinfo\"))$base"
-          try "import, deny by name prefix" "$v$i(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))$base"
-          try "import, deny process-info" "$v$i(deny process-info*)$base"
-          try "import, deny process-info others" "$v$i(deny process-info* (target others))$base"
-          try "import, sysctl and process-info" "$v$i(deny sysctl-read)(deny process-info*)(deny process-info-pidinfo)$base"
+          f='(allow file-map-executable)'; w="(version 3)(deny default)$i"
+          try "v1, deny sysctl" "$v$i(deny sysctl-read)$base"
+          try "v1, deny both" "$v$i(deny sysctl-read)(deny process-info*)$base"
+          try "v3" "$w$base"
+          try "v3, map" "$w$f$base"
+          try "v3, map, deny sysctl" "$w(deny sysctl-read)$f$base"
+          try "v3, map, deny both" "$w(deny sysctl-read)(deny process-info*)$f$base"
+          try "v3, closed, allow procargs by name" "$w(deny sysctl-read)(deny process-info*)$f$base(allow sysctl-read (sysctl-name \"kern.procargs2\"))"
+          try "v3, closed, allow procargs prefix" "$w(deny sysctl-read)(deny process-info*)$f$base(allow sysctl-read (sysctl-name-prefix \"kern.\"))"
+          try "v3, closed, same-sandbox" "$w(deny sysctl-read)(deny process-info*)$f$base(allow process-info* (target same-sandbox))"
       - name: What the sandbox said
         if: always()
         run: |

@@ -33,10 +33,11 @@ opened() {
   if said=$(as_door "$S/open" probe "$1" 2>&1); then exit 1; fi
   [ "$said" = "door-sandbox probe, $1, inside: OPEN: $2" ]
 }
-without check "environment of another process" '(allow sysctl-read (sysctl-name "kern.procargs2"))'
+without check "environment of another process" '(allow process-info*)'
 without check "list of processes" '(allow sysctl-read (sysctl-name "kern.proc.all"))'
 without check "signal to another process" '(allow signal)'
 without check "system service" '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))'
+without check "system log" '(allow network-outbound (literal "/private/var/run/syslog"))'
 without check "connection" '(allow network-outbound (remote ip "localhost:*"))'
 without online "connection" '(allow network-outbound (remote ip "localhost:*"))'
 without check "program of the system" '(allow process-exec* (literal "/usr/bin/true"))'
