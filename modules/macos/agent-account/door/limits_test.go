@@ -71,6 +71,19 @@ func TestLimitOfOpenTasks(t *testing.T) {
 	expectOpen(t, l, "demo/d", "demo/e")
 }
 
+// Only who has no place, and only while there is none.
+func TestFullStopsNoOthers(t *testing.T) {
+	const full = "refused: limits: 1 tasks have an open PR, or may have one"
+	l := newLedger(t)
+	l.open = 1
+	expect(t, l.take("demo/a", noon, nil), "")
+	expect(t, l.take("demo/b", noon, func(string) bool { return false }), full)
+	expect(t, l.attempt("demo", "b", noon), full)
+	expect(t, l.attempt("demo", "a", noon), "")
+	expect(t, l.closed("demo", "a"), "")
+	expect(t, l.attempt("demo", "b", noon), "")
+}
+
 // A PR may be there that GitHub does not show yet; and who gets no place has made no attempt.
 func TestPlaceIsKeptAtFirst(t *testing.T) {
 	l := newLedger(t)

@@ -164,8 +164,18 @@ func TestRunBringsMain(t *testing.T) {
 // Whatever lies in -main is replaced, neither followed nor waited for.
 func TestMainIsNotMisled(t *testing.T) {
 	for name, plant := range map[string]func(f *runFixture, path string) error{
-		"link":   func(f *runFixture, path string) error { return os.Symlink(f.p.app.key, path) },
-		"pipe":   func(_ *runFixture, path string) error { return syscall.Mkfifo(path, 0o600) },
+		"link": func(f *runFixture, path string) error { return os.Symlink(f.p.app.key, path) },
+		"link to a bundle": func(f *runFixture, path string) error {
+			f.write("bundle", "# v2 git bundle\n"+f.base+" refs/heads/main\n\n")
+			return os.Symlink(f.dir+"/bundle", path)
+		},
+		"pipe": func(_ *runFixture, path string) error { return syscall.Mkfifo(path, 0o600) },
+		"pipe with a writer": func(f *runFixture, path string) error {
+			err := syscall.Mkfifo(path, 0o600)
+			writer, openErr := os.OpenFile(path, os.O_RDWR, 0)
+			f.Cleanup(func() { writer.Close() })
+			return errors.Join(err, openErr)
+		},
 		"folder": func(_ *runFixture, path string) error { return os.Mkdir(path, 0o755) },
 	} {
 		t.Run(name, func(t *testing.T) {
