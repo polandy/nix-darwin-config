@@ -266,7 +266,7 @@ sudo rm -r /etc/worker-host
 |------|------|
 | 47100 | [Proxy](#proxy-and-model-server) to the package hosts on its list |
 | 47101 | [Forward](#proxy-and-model-server) to the model server |
-| 47102 | [Web search and pages as text](#web-research) |
+| 47102 | [Web search and pages as text](#web-research), off |
 | 47110 | [OpenCode server](#opencode) |
 | 47120–47159 | [Tasks in worktrees](#tasks-in-parallel), ten each |
 | 47103–47199, except those above | Free, for test servers that the agent starts itself (TCP only) |
@@ -338,6 +338,8 @@ Whatever the agent sends to a listed host leaves this Mac, so add only what it n
 **Logs**: `proxy.log` and `model.log` ([the web's](#web-research) is a third) in `/var/log/agent-proxy`, readable for administrators. Refusals are logged with host and port, or with the path at the forward, never with content. Each log is kept twice at most, 5 MB each.
 
 ### Web research
+
+**Off on ammi** since 2027-01-01: the agent writes code and does not need the web, and nothing of a project can leave in a query or an address. CI still tests the service (`modules/macos/agent-account/tests/ammi-research.nix`).
 
 `my.agentAccount.research.enable`: the job `org.nixos.agent-research`, `http://127.0.0.1:47102/mcp`, also as `_agent-proxy`. OpenCode and Vibe know it as the MCP server `web`, with two tools. The sandbox and pf stay as they are; the agent still reaches only loopback.
 
@@ -512,7 +514,7 @@ pf knows the user only of TCP and UDP packets (`pf.conf(5)`, `user`), and only o
 - **ICMP** and every other protocol: `ping` works.
 - **Names**: programs ask macOS' resolver, a process of another user, which sends the query. A name can carry data out, although connecting to the result is refused.
 - **Services of other accounts** that act on request without TCP or UDP: the Nix daemon until step 4 is done, and macOS services. A service of another account that listens on a port from 47100 to 47199 is reachable too; none here does.
-- **Queries and addresses** of [web research](#web-research) go out, with what the agent writes into them.
+- **Queries and addresses** of [web research](#web-research), when it is on, go out, with what the agent writes into them.
 - **The listed hosts and the model server** get whatever the agent sends them, and what they do with it is up to them. npm lets anyone with a token of their own publish. The proxy sees the TLS name but not the `Host` header inside the tunnel, so sister sites on the same front end can answer too. Known for npm: through `registry.npmjs.org`, `www.npmjs.org` and `api.npmjs.org` answer as well; sites outside `npmjs.org` were refused (tried 2026-12-31).
 - **Setuid programs** such as `traceroute`: their sockets belong to root.
 - **A UDP port shared by two accounts** (`SO_REUSEPORT`, for example mDNS on 5353): pf may take the other account's socket for the sender.

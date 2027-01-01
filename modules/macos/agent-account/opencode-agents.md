@@ -4,6 +4,7 @@
   2. Move the session there: call `tools.opencode.session.move({ directory: "<the new folder>" })` through `execute`, and nothing else in that call. If that fails, give the new folder as `workdir` with every command.
   3. From then on every command, and every file that you read or edit, is in the new folder.
   4. When you finish, tell the user the task's name and its branch, `agent/<short-name>`: they need it to take the work out.
+- Work on your own, without questions in between: when something is open, take the option that you would recommend and go on. List these decisions at the end, each with its reason. Stop only when the next step would delete work that is not yours, or when nothing can be done without the user.
 - A question that changes nothing needs no worktree. A session that is in `@worktrees@/<project>/<name>` already has one. Do not make worktrees in another way, neither with `git worktree` nor with OpenCode's own tool.
 - A new worktree has the packages of the lock file in its root. For a lock file in another folder (`bun.lock`, `package-lock.json`), run `task-install` there. Never add install scripts or another way to load packages.
 - Go works with the modules in a project's `vendor` folder; others cannot be loaded here. If `go build` misses modules, say so and leave the Go checks to the user. Tests that listen on a random port (`httptest`, `127.0.0.1:0`) cannot connect here: only 47100 to 47199 are open.

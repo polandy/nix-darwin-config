@@ -197,12 +197,21 @@ jobs:
             [ ! -e "/etc/$name" ] || sudo cp -p "/etc/$name" "$RUNNER_TEMP/etc/"
             sudo install -m 644 "$file" "/etc/$name"
           done
+      - name: Test that ammi's agent has no web
+        if: matrix.name == 'ammi'
+        run: |
+          run=$(nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)')
+          config=$(nix-store --query --requisites "$run" | grep -- '-agent-opencode-config$')
+          jq -e '.websearch == false and (has("mcp") | not) and any(.permissions[]; .action == "webfetch" and .effect == "deny")' "$config/opencode.json"
+          grep -F 'There is no internet' "$config/AGENTS.md"
+          nix eval .#darwinConfigurations.ammi.config.environment.launchDaemons --apply 'jobs: assert jobs ? "org.nixos.agent-opencode.plist"; assert !(jobs ? "org.nixos.agent-research.plist"); true'
+          nix eval --json .#darwinConfigurations.ammi.config.my.agentAccount.allowedHosts | jq -e '. == ["registry.npmjs.org:443"]'
       - name: Run the OpenCode server under launchd
         if: matrix.name == 'ammi'
         timeout-minutes: 10
         run: |
-          plist() { nix build --no-link --print-out-paths ".#darwinConfigurations.ammi.config.environment.launchDaemons.\"org.nixos.$1.plist\".source"; }
-          run=$(nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (builtins.getFlake (toString ./.)).darwinConfigurations.ammi.config.environment.systemPackages)')/bin/agent-run
+          plist() { nix build --no-link --print-out-paths --impure --file modules/macos/agent-account/tests/ammi-research.nix "environment.launchDaemons.\"org.nixos.$1.plist\".source"; }
+          run=$(nix build --no-link --print-out-paths --impure --expr 'builtins.head (builtins.filter (p: (p.name or "") == "agent-run") (import ./modules/macos/agent-account/tests/ammi-research.nix).environment.systemPackages)')/bin/agent-run
           server=$(plist agent-opencode)
           way_in=$(plist agent-opencode-in)
           research=$(plist agent-research)
