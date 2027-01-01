@@ -56,7 +56,7 @@ func (l ledger) create() error {
 	return l.save(state{Attempts: []attempt{}, Open: []string{}, Branches: map[string]branch{}})
 }
 
-// attempt counts one push of the task, before it is made. Attempts of the last 24 hours count, and those of a clock that was ahead.
+// attempt counts one push of the task, before GitHub is asked for anything. Attempts of the last 24 hours count, and those of a clock that was ahead.
 func (l ledger) attempt(project, task string, now time.Time) error {
 	key := project + "/" + task
 	return l.update(func(s *state) error {
@@ -67,18 +67,30 @@ func (l ledger) attempt(project, task string, now time.Time) error {
 				same++
 			}
 		}
-		isOpen := slices.Contains(s.Open, key)
 		switch {
 		case same >= l.perTask:
 			return refuse("limits", "%d attempts for this task in 24 hours", same)
 		case len(s.Attempts) >= l.perDay:
 			return refuse("limits", "%d attempts in 24 hours", len(s.Attempts))
-		case !isOpen && len(s.Open) >= l.open:
-			return refuse("limits", "%d tasks have an open PR", len(s.Open))
-		case !isOpen:
-			s.Open = append(s.Open, key)
 		}
 		s.Attempts = append(s.Attempts, attempt{key, now.Unix()})
+		return nil
+	})
+}
+
+// take gives the task one of the places for open PRs. When there is none left, those of the tasks that are done are free again.
+func (l ledger) take(key string, done func(key string) bool) error {
+	return l.update(func(s *state) error {
+		if slices.Contains(s.Open, key) {
+			return nil
+		}
+		if len(s.Open) >= l.open {
+			s.Open = slices.DeleteFunc(s.Open, done)
+		}
+		if len(s.Open) >= l.open {
+			return refuse("limits", "%d tasks have an open PR, or may have one", len(s.Open))
+		}
+		s.Open = append(s.Open, key)
 		return nil
 	})
 }

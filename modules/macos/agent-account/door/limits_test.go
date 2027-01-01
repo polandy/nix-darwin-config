@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -56,14 +57,23 @@ func TestLimitPerDay(t *testing.T) {
 func TestLimitOfOpenTasks(t *testing.T) {
 	l := newLedger(t)
 	for _, task := range []string{"a", "b", "c", "d"} {
-		expect(t, l.attempt("demo", task, noon), "")
+		expect(t, l.take("demo/"+task, nil), "")
 	}
-	// A day later they are still open.
-	later := noon.Add(48 * time.Hour)
-	expect(t, l.attempt("demo", "e", later), "refused: limits: 4 tasks have an open PR")
-	expect(t, l.attempt("demo", "a", later), "")
+	expect(t, l.take("demo/e", func(string) bool { return false }), "refused: limits: 4 tasks have an open PR, or may have one")
+	expect(t, l.take("demo/a", nil), "")
 	expect(t, l.closed("demo", "b"), "")
-	expect(t, l.attempt("demo", "e", later), "")
+	expect(t, l.take("demo/e", nil), "")
+	expectOpen(t, l, "demo/a", "demo/c", "demo/d", "demo/e")
+}
+
+func expectOpen(t *testing.T, l ledger, want ...string) {
+	t.Helper()
+	expect(t, l.update(func(s *state) error {
+		if !slices.Equal(s.Open, want) {
+			t.Errorf("places: got %q, want %q", s.Open, want)
+		}
+		return nil
+	}), "")
 }
 
 func TestStateIsStrict(t *testing.T) {

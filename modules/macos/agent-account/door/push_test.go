@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -183,15 +184,24 @@ func TestPullIsRefused(t *testing.T) {
 		pushed bool
 		change func(f *pushFixture)
 	}{
-		"closed":           {errClosed.Error(), false, has(pullJSON(5, "kind-panda", "closed", "main"))},
-		"closed and open":  {errClosed.Error(), false, has(open + "," + pullJSON(4, "kind-panda", "closed", "main"))},
-		"other base":       {"refused: pr: there is one into another branch than main", false, has(pullJSON(5, "kind-panda", "open", "next"))},
-		"filter ignored":   {wrong + "s of this task", false, has(pullJSON(5, "other", "open", "main"))},
-		"other repository": {wrong + "s of this task", false, has(strings.Replace(open, "owner/demo", "else/demo", 1))},
-		"no list":          {wrong + "s of this task", false, reply("GET", 200, "null")},
-		"list 502":         {"refused: github: it answered 502, not 200", false, reply("GET", 502, "[]")},
-		"create 502":       {"refused: github: it answered 502, not 201", true, reply("POST", 502, open)},
-		"create, other PR": {wrong + " of this task", true, reply("POST", 201, pullJSON(5, "other", "open", "main"))},
+		"closed":             {errClosed.Error(), false, has(pullJSON(5, "kind-panda", "closed", "main"))},
+		"closed and open":    {errClosed.Error(), false, has(open + "," + pullJSON(4, "kind-panda", "closed", "main"))},
+		"other base":         {"refused: pr: there is one into another branch than main", false, has(pullJSON(5, "kind-panda", "open", "next"))},
+		"two open":           {"refused: pr: there is one into another branch than main", false, has(open + "," + pullJSON(6, "kind-panda", "open", "next"))},
+		"no state":           {wrong + "s of this task", false, has(strings.Replace(open, "state", "more", 1))},
+		"full page":          {"refused: github: this task may have more PRs than it lists at once", false, has(strings.Repeat(open+",", 99) + open)},
+		"filter ignored":     {wrong + "s of this task", false, has(pullJSON(5, "other", "open", "main"))},
+		"other repository":   {wrong + "s of this task", false, has(strings.Replace(open, "owner/demo", "else/demo", 1))},
+		"no list":            {wrong + "s of this task", false, reply("GET", 200, "null")},
+		"list 502":           {"refused: github: it answered 502, not 200", false, reply("GET", 502, "[]")},
+		"create 502":         {"refused: github: it answered 502, not 201", true, reply("POST", 502, open)},
+		"create, other PR":   {wrong + " of this task", true, reply("POST", 201, pullJSON(5, "other", "open", "main"))},
+		"create, no state":   {wrong + " of this task", true, reply("POST", 201, strings.Replace(open, "state", "more", 1))},
+		"create, other base": {wrong + " of this task", true, reply("POST", 201, pullJSON(5, "kind-panda", "open", "next"))},
+		"update, other number": {wrong + " of this task", true, func(f *pushFixture) {
+			has(open)(f)
+			reply("PATCH", 200, pullJSON(6, "kind-panda", "open", "main"))(f)
+		}},
 		"closed since": {errClosed.Error(), true, func(f *pushFixture) {
 			has(open)(f)
 			reply("PATCH", 200, pullJSON(5, "kind-panda", "closed", "main"))(f)
@@ -202,12 +212,81 @@ func TestPullIsRefused(t *testing.T) {
 			t.Parallel()
 			f := newPush(t)
 			test.change(f)
+			expect(t, f.p.ledger.take("demo/kind-panda", nil), "")
 			expect(t, f.push(), test.want)
 			f.expectBranch(map[bool]string{true: f.tip}[test.pushed])
 			f.expectLog()
-			if data, err := os.ReadFile(f.p.ledger.file()); err != nil || bytes.Contains(data, []byte(`"open":[]`)) != (test.want == errClosed.Error() && !test.pushed) {
-				t.Errorf("the place: %s, %v", data, err)
+			if name == "closed" {
+				expectOpen(t, f.p.ledger)
+			} else {
+				expectOpen(t, f.p.ledger, "demo/kind-panda")
 			}
+		})
+	}
+}
+
+// All places are taken. GitHub is asked about each task that has one, and only a clear answer frees it.
+func TestPlaceIsFreed(t *testing.T) {
+	const full = "refused: limits: 4 tasks have an open PR, or may have one"
+	for name, test := range map[string]struct {
+		key, pulls, want string
+		status           int // Of the answer about the PRs.
+		token            string
+	}{
+		"closed":          {"demo/a", pullJSON(1, "a", "closed", "main"), "", 200, grant},
+		"none":            {"demo/a", "", "", 200, grant},
+		"other project":   {"second/a", "", "", 200, strings.Replace(grant, "owner/demo", "owner/second", 1)},
+		"open":            {"demo/a", pullJSON(1, "a", "open", "main"), full, 200, grant},
+		"one of two open": {"demo/a", pullJSON(1, "a", "closed", "main") + "," + pullJSON(2, "a", "open", "next"), full, 200, grant},
+		"no state":        {"demo/a", strings.Replace(pullJSON(1, "a", "closed", "main"), "state", "more", 1), full, 200, grant},
+		"error":           {"demo/a", "", full, 502, grant},
+		"no token":        {"demo/a", "", full, 200, "{}"},
+		"unknown project": {"gone/a", "", full, 200, grant},
+		"time":            {"demo/a", "", "refused: time: it took too long or was stopped", 0, grant},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPush(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.ctx = ctx
+			f.write("projects.json", `{"demo": "owner/demo", "second": "owner/second"}`)
+			held := []string{test.key, "demo/b", "demo/c", "demo/d"}
+			for _, key := range held {
+				expect(t, f.p.ledger.take(key, nil), "")
+			}
+			for _, task := range []string{"b", "c", "d"} {
+				f.pulls["owner:agent/"+task] = pullJSON(2, task, "open", "main")
+			}
+			tokens := 0
+			f.answer = func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(201)
+				if tokens++; tokens == 2 { // The first is for the push, the second for the first place.
+					io.WriteString(w, test.token)
+				} else {
+					io.WriteString(w, grant)
+				}
+			}
+			f.fault = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Query().Get("head") != "owner:agent/a" {
+					return false
+				}
+				if test.status == 0 {
+					cancel()
+					return true
+				}
+				w.WriteHeader(test.status)
+				fmt.Fprintf(w, "[%s]", test.pulls)
+				return true
+			}
+			expect(t, f.push(), test.want)
+			if test.want == "" {
+				held = append(held[1:], "demo/kind-panda")
+				f.expectLog(created)
+			} else {
+				f.expectBranch("")
+			}
+			expectOpen(t, f.p.ledger, held...)
 		})
 	}
 }
@@ -239,22 +318,25 @@ func TestPullAfterCrash(t *testing.T) {
 	}
 }
 
+// command runs the push as its command, and returns the exit code and the output.
+func (f *pushFixture) command(in io.Reader, more ...string) string {
+	var out bytes.Buffer
+	code := run(append([]string{"push", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off, "-key", f.p.app.key, "-state", f.p.ledger.dir,
+		"-api", f.p.app.api, "-git-url", f.p.gitURL, "-app", "client", "-installation", "7"}, more...), in, &out, regexp.MustCompile("^(file|http)://"))
+	return fmt.Sprintf("%d %s", code, &out)
+}
+
 // The push knows only what the check has printed: a request changed since counts for nothing, and a quarantine without the commit is refused.
 func TestPushCommand(t *testing.T) {
 	f := newPush(t)
-	push := func(result string) string {
-		var out bytes.Buffer
-		run([]string{"push", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off, "-key", f.p.app.key, "-state", f.p.ledger.dir,
-			"-api", f.p.app.api, "-git-url", f.p.gitURL, "-app", "client", "-installation", "7"}, strings.NewReader(result), &out, regexp.MustCompile("^(file|http)://"))
-		return out.String()
-	}
+	push := func(result string) string { return f.command(strings.NewReader(result)) }
 	passed := strings.NewReplacer("TIP", f.tip, "DIR", f.dir).Replace(f.door())
 	first := f.tip
 	f.offer(f.commit("fix: other text", f.base))
 	f.req["title"], f.file = "fix: changed since", nil
 	os.Remove(f.dir + "/request")
 	f.write("request", "changed")
-	if got := push(passed); got != "PR 5\n" {
+	if got := push(passed); got != "0 PR 5\n" {
 		t.Error(got)
 	}
 	f.expectBranch(first)
@@ -265,14 +347,31 @@ func TestPushCommand(t *testing.T) {
 	if got := f.door(); !strings.HasPrefix(got, "passes\n") {
 		t.Fatal(got)
 	}
-	if got := push(passed); got != "refused: result: its quarantine is gone or does not have the commit\n" {
+	if got := push(passed); got != "1 refused: result: its quarantine is gone or does not have the commit\n" {
 		t.Error(got)
 	}
 	_, line, _ := strings.Cut(passed, "\n")
 	for _, bad := range []string{"", line, "refused: off: x\n" + line, passed + "{}", strings.Replace(passed, `"quarantine"`, `"more"`, 1), strings.Replace(passed, f.dir, "relative", 1), passed + strings.Repeat(" ", maxResult)} {
-		if got := push(bad); got != "refused: result: it is not that of a check that passed\n" {
+		if got := push(bad); got != "1 refused: result: it is not that of a check that passed\n" {
 			t.Errorf("%.60q: %s", bad, got)
 		}
+	}
+}
+
+func TestPushCommandEnds(t *testing.T) {
+	const want = "1 refused: time: it took too long or was stopped\n"
+	f := newPush(t)
+	silent, _ := io.Pipe()
+	if got := f.command(silent, "-timeout", "1ms"); got != want {
+		t.Errorf("without input: %s", got)
+	}
+	// SIGTERM to the door alone ends git, which waits for a writer that never comes.
+	if err := syscall.Mkfifo(f.dir+"/never", 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.onGit("kill -TERM $PPID; read x < " + f.dir + "/never")
+	if got := f.command(strings.NewReader(strings.NewReplacer("TIP", f.tip, "DIR", f.dir).Replace(good))); got != want {
+		t.Errorf("stopped: %s", got)
 	}
 }
 
@@ -328,21 +427,40 @@ func TestTokenGoesToOneHost(t *testing.T) {
 	}
 }
 
-// The limit is hit while the API or git is at work: git waits for a reader of the pipe, then for a writer that never comes.
+// The limit is hit while the API or git is at work: git and a helper wait for a writer that never comes, and the helper holds the pipe until it ends.
 func TestTimeIsNamed(t *testing.T) {
-	const want = "refused: time: it took too long"
-	for _, call := range []string{"ls-remote", " push "} {
+	const want = "refused: time: it took too long or was stopped"
+	for _, call := range []string{"cat-file", "ls-remote", "push"} {
 		t.Run(call, func(t *testing.T) {
 			f := newPush(t)
-			pipe := f.dir + "/pipe"
-			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+			pipe, never := f.dir+"/pipe", f.dir+"/never"
+			if err := errors.Join(syscall.Mkfifo(pipe, 0o600), syscall.Mkfifo(never, 0o600)); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			f.ctx = ctx
-			go func() { os.ReadFile(pipe); cancel() }()
-			f.onGit(`case "$*" in *"` + call + `"*) echo > ` + pipe + "; read x < " + pipe + ";; esac")
+			ended := make(chan struct{})
+			go func() {
+				file, _ := os.Open(pipe)
+				file.Read(make([]byte, 1))
+				cancel()
+				io.ReadAll(file)
+				close(ended)
+			}()
+			f.onGit(`case "$*" in *" ` + call + ` "*) (exec 3> ` + pipe + "; echo >&3; read x < " + never + ") & read x < " + never + ";; esac")
 			expect(t, f.push(), want)
+			data, _ := os.ReadFile(f.dir + "/arguments")
+			if last := data[max(0, bytes.LastIndex(data, []byte("--git-dir="))):]; !bytes.Contains(last, []byte("\n"+call+"\n")) {
+				t.Errorf("it stopped at %s", last)
+			}
+			select {
+			case <-ended:
+			case <-time.After(10 * time.Second): // Only when the test fails.
+				t.Error("git's helper goes on")
+				if file, err := os.OpenFile(never, os.O_RDWR, 0); err == nil {
+					file.Close()
+				}
+			}
 		})
 	}
 	t.Run("API", func(t *testing.T) {
@@ -422,6 +540,9 @@ func TestPushIsRefused(t *testing.T) {
 			expect(t, f.push(), test.want)
 			if f.run(f.remote, "", "for-each-ref", "--format=%(objectname)", ref) == f.tip {
 				t.Error("it was pushed all the same")
+			}
+			if rule, _, _ := strings.Cut(strings.TrimPrefix(test.want, "refused: "), ":"); rule == "token" || strings.HasPrefix(test.want, "refused: github: it answered") {
+				expectOpen(t, f.p.ledger)
 			}
 		})
 	}

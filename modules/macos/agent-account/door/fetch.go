@@ -3,10 +3,15 @@ package main
 import (
 	"context"
 	"flag"
+	"os"
 	"path/filepath"
+	"syscall"
 )
 
-type fetcher struct{ projects, clones, git, gitURL, off string }
+type fetcher struct {
+	projects, clones, git, gitURL, off string
+	most                               uint64
+}
 
 func fetchCommand(flags *flag.FlagSet) action {
 	var f fetcher
@@ -15,6 +20,7 @@ func fetchCommand(flags *flag.FlagSet) action {
 	flags.Var((*pathFlag)(&f.git), "git", "git's path")
 	flags.Var((*addressFlag)(&f.gitURL), "git-url", "GitHub's address for git")
 	flags.Var((*pathFlag)(&f.off), "off", "file that switches the door off when it exists")
+	flags.Uint64Var(&f.most, "max-bytes", 1<<30, "size of what one fetch may bring")
 	return func(ctx context.Context, project string) (string, error) { return "fetched\n", f.fetch(ctx, project) }
 }
 
@@ -31,9 +37,31 @@ func (f fetcher) fetch(ctx context.Context, project string) error {
 	if _, err := clone.run(nil, "init", "--quiet", "--bare", "--object-format=sha1", "--template="); err != nil {
 		return clone.refuse("fetch", "the clone cannot be made")
 	}
+	// What an interrupted fetch left.
+	left, _ := filepath.Glob(filepath.Join(clone.dir, "objects", "pack", "tmp_*"))
+	for _, file := range left {
+		if os.Remove(file) != nil {
+			return refuse("fetch", "the rest of an earlier one cannot be removed")
+		}
+	}
+	free, err := limitFiles(f.most)
+	if err != nil {
+		return refuse("fetch", "its size cannot be limited")
+	}
+	defer free()
 	// No "+": a main that was rewritten is refused.
-	if _, err := clone.online(f.gitURL, "", "fetch", "--quiet", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", f.gitURL+"/"+name+".git", "refs/heads/main:refs/heads/main"); err != nil {
-		return clone.refuse("fetch", "main cannot be fetched, or was rewritten")
+	if _, err := clone.online(f.gitURL, "", "-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-auto-maintenance", "--no-write-fetch-head", f.gitURL+"/"+name+".git", "refs/heads/main:refs/heads/main"); err != nil {
+		return clone.refuse("fetch", "main cannot be fetched, is too big, or was rewritten")
 	}
 	return nil
+}
+
+// limitFiles limits the size of a file for this process and those it starts; git has no such option for a fetch. Unpack limit 1 makes git write one file.
+func limitFiles(most uint64) (free func(), err error) {
+	var before syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &before); err != nil {
+		return nil, err
+	}
+	limit := syscall.Rlimit{Cur: min(most, before.Cur), Max: before.Max}
+	return func() { syscall.Setrlimit(syscall.RLIMIT_FSIZE, &before) }, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit)
 }
