@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -36,7 +35,7 @@ func pushCommand(flags *flag.FlagSet, in io.Reader) action {
 	flags.IntVar(&p.ledger.perDay, "per-day", 30, "attempts in 24 hours")
 	flags.IntVar(&p.ledger.open, "open", 4, "tasks with an open PR")
 	return func(ctx context.Context, _ string) (string, error) {
-		res, err := readResult(in)
+		res, err := readResult(ctx, in)
 		if err != nil {
 			return "", err
 		}
@@ -88,13 +87,21 @@ func (p publisher) push(ctx context.Context, res result) (number int, err error)
 		return 0, err
 	}
 	if slices.ContainsFunc(pulls, pull.closed) {
-		if err := p.ledger.closed(res.Project, res.Task); err != nil {
-			return 0, err
+		if !slices.ContainsFunc(pulls, pull.open) {
+			if err := p.ledger.closed(res.Project, res.Task); err != nil {
+				return 0, err
+			}
 		}
 		return 0, errClosed
 	}
 	if len(pulls) > 1 || len(pulls) == 1 && pulls[0].Base.Ref != "main" {
 		return 0, refuse("pr", "there is one into another branch than main")
+	}
+	if err := p.ledger.take(res.Project+"/"+res.Task, func(key string) bool { return p.hasNoOpenPull(ctx, key) }); err != nil {
+		if ctx.Err() != nil {
+			return 0, refuse("time", tooLong)
+		}
+		return 0, err
 	}
 	if err := p.pushBranch(gh, git, res.request); err != nil {
 		return 0, err
@@ -104,10 +111,25 @@ func (p publisher) push(ctx context.Context, res result) (number int, err error)
 	}
 	text := map[string]string{"title": res.Title, "body": res.Body}
 	if len(pulls) == 1 {
-		return gh.writePull(ctx, "PATCH", fmt.Sprintf("/%d", pulls[0].Number), http.StatusOK, res.Task, text)
+		return gh.writePull(ctx, pulls[0].Number, res.Task, text)
 	}
 	text["head"], text["base"] = "agent/"+res.Task, "main"
-	return gh.writePull(ctx, "POST", "", http.StatusCreated, res.Task, text)
+	return gh.writePull(ctx, 0, res.Task, text)
+}
+
+// hasNoOpenPull asks GitHub about another task, with a token for that one's repository. Without a clear answer it is false.
+func (p publisher) hasNoOpenPull(ctx context.Context, key string) bool {
+	project, task, _ := strings.Cut(key, "/")
+	name, err := checkProject(p.projects, project)
+	if err != nil {
+		return false
+	}
+	gh, err := p.app.connect(ctx, name, p.now())
+	if err != nil {
+		return false
+	}
+	pulls, err := gh.pulls(ctx, task)
+	return err == nil && !slices.ContainsFunc(pulls, pull.open)
 }
 
 func (p publisher) pushBranch(gh github, git repo, req request) error {

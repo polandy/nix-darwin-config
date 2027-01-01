@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"flag"
+	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -12,6 +16,25 @@ func command(allowed *regexp.Regexp, args ...string) (int, string) {
 	var out bytes.Buffer
 	code := run(args, strings.NewReader(""), &out, allowed)
 	return code, out.String()
+}
+
+func TestDefaultLimits(t *testing.T) {
+	flags := flag.NewFlagSet("", flag.ContinueOnError)
+	pushCommand(flags, nil)
+	for name, want := range map[string]string{"per-task": "12", "per-day": "30", "open": "4"} {
+		if got := flags.Lookup(name).DefValue; got != want {
+			t.Errorf("%s: %s, not %s", name, got, want)
+		}
+	}
+}
+
+// A result that nobody got is no success.
+func TestResultIsNotWritten(t *testing.T) {
+	_, closed := io.Pipe()
+	closed.Close()
+	if code := run([]string{"setup", "-state", t.TempDir() + "/state"}, nil, closed, https); code != 1 {
+		t.Errorf("exit code %d", code)
+	}
 }
 
 func TestSetupOnce(t *testing.T) {
@@ -55,11 +78,12 @@ func TestWrongUse(t *testing.T) {
 func TestFetch(t *testing.T) {
 	f := newPush(t)
 	os.RemoveAll(f.clone)
+	most := "1000000"
 	fetch := func(want string) {
 		t.Helper()
-		_, out := command(regexp.MustCompile("^file://"), "fetch", "-projects", f.p.projects, "-clones", f.dir+"/clones", "-git", f.p.git, "-git-url", f.p.gitURL, "-off", f.p.off, "demo")
-		if out != want+"\n" {
-			t.Errorf("got  %swant %s", out, want)
+		code, out := command(regexp.MustCompile("^file://"), "fetch", "-projects", f.p.projects, "-clones", f.dir+"/clones", "-git", f.p.git, "-git-url", f.p.gitURL, "-off", f.p.off, "-max-bytes", most, "demo")
+		if out != want+"\n" || (code == 0) != (want == "fetched") || code > 1 {
+			t.Errorf("got  %d %swant %s", code, out, want)
 		}
 	}
 	main := func(repo, want string) {
@@ -81,12 +105,33 @@ func TestFetch(t *testing.T) {
 	fetch("fetched")
 	main(f.clone, f.tip)
 
-	const refused = "refused: fetch: main cannot be fetched, or was rewritten"
+	const refused = "refused: fetch: main cannot be fetched, is too big, or was rewritten"
+	content := make([]byte, 2000000)
+	rand.Read(content)
+	f.tree = f.treeWith(f.agent, "big", string(content))
+	big := f.commit("fix: a big file", f.tip)
+	f.run(f.remote, "", "fetch", "-q", f.agent, big+":refs/heads/main")
+	left := func(want int) {
+		t.Helper()
+		if files, _ := filepath.Glob(f.clone + "/objects/pack/tmp_*"); len(files) != want {
+			t.Errorf("left: %q, not %d", files, want)
+		}
+	}
+	// What is left of one is gone before the next, or the disk would fill up.
+	fetch(refused)
+	fetch(refused)
+	left(1)
+	main(f.clone, f.tip)
+	most = "1000000000"
+	fetch("fetched")
+	left(0)
+	main(f.clone, big)
+
 	f.run(f.remote, "", "update-ref", "refs/heads/main", f.base)
 	fetch(refused)
 	os.RemoveAll(f.remote)
 	fetch(refused)
-	main(f.clone, f.tip)
+	main(f.clone, big)
 
 	f.write("projects.json", "{}")
 	fetch("refused: project: it is not on the list")

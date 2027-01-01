@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -96,12 +98,18 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	// Git is in another process group, so a signal to the door's does not reach it.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	result, err := do(ctx, flags.Arg(0))
 	if err != nil {
 		fmt.Fprintln(out, err)
 		return 1
 	}
-	fmt.Fprint(out, result)
+	if _, err := fmt.Fprint(out, result); err != nil {
+		fmt.Fprintf(os.Stderr, "agent-door %s: the result cannot be written\n", command)
+		return 1
+	}
 	return 0
 }
 

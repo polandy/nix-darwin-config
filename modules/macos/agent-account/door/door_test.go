@@ -318,7 +318,7 @@ func TestRules(t *testing.T) {
 				f.Fatal(err)
 			}
 		}},
-		{"time", "refused: time: it took too long", func(f *fixture) { f.flags = []string{"-timeout", "1ns"} }},
+		{"time", "refused: time: it took too long or was stopped", func(f *fixture) { f.flags = []string{"-timeout", "1ns"} }},
 
 		{"31 commits", "refused: commits: there are more than 30, or they do not start at the bundle's prerequisite", func(f *fixture) { f.offer(f.chain(31)) }},
 		{"no commits", "refused: commits: there are none", func(f *fixture) {
@@ -613,10 +613,18 @@ func TestGitOutputIsLimited(t *testing.T) {
 }
 
 func TestArguments(t *testing.T) {
-	for _, args := range [][]string{{}, {"-git", "git", "-clones", "/c", "-quarantine", "/q", "-off", "/o", "request"}, {"-git", "/g", "-clones", "/c", "-quarantine", "/q", "request"}, {"-unknown", "request"}} {
-		var out bytes.Buffer
-		if code := run(append([]string{"check"}, args...), nil, &out, https); code != 2 || out.Len() != 0 {
-			t.Errorf("%q: exit code %d, output %q", args, code, &out)
+	const valid = "check -projects /p -clones /c -quarantine /q -words /w -git /g -off /none/o /request"
+	if code, out := command(https, strings.Fields(valid)...); code != 1 || !strings.HasPrefix(out, "refused: off: ") {
+		t.Fatalf("the valid ones: exit code %d, output %q", code, out)
+	}
+	// One fault each.
+	for from, to := range map[string]string{
+		"-projects /p": "", "-clones /c": "", "-quarantine /q": "", "-git /g": "", "-off /none/o": "", " /request": "",
+		"/p": "p", "/c": "c", "/q": "q", "/w": "w", "/g": "g", "/none/o": "o", "/request": "request", "-words": "-unknown", "check": "check -owner -1",
+	} {
+		args := strings.Fields(strings.Replace(valid, from, to, 1))
+		if code, out := command(https, args...); code != 2 || out != "" {
+			t.Errorf("%q: exit code %d, output %q", args, code, out)
 		}
 	}
 }

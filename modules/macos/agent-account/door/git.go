@@ -11,11 +11,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
-	tooLong   = "it took too long"
+	tooLong   = "it took too long or was stopped"
 	maxOutput = 32 << 20
 	maxCommit = 8 << 10
 	maxList   = 2 << 20 // Room for maxFiles paths of maxPath with all their folders.
@@ -57,6 +58,9 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
 		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "LC_ALL=C",
 	}, r.env...)
+	// A group of its own: git's helpers, which have the token too, end with it.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = bytes.NewReader(stdin)
 	out := capped{most: cmp.Or(r.most, maxOutput)}
