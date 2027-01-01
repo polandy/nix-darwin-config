@@ -103,6 +103,22 @@
     },
     "nixpkgs": {
       "locked": {
+        "lastModified": 1798699736,
+        "narHash": "sha256-xQAWkXG5n1Reh5VymMyQsbUHhemRqeKTVYo7jw7jr1o=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "2996381a2e5e795cb45c4fa0d24255d4684a71f1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs-system-manager": {
+      "locked": {
         "lastModified": 1797493581,
         "narHash": "sha256-HMxPvn+E8xe2pPmMSAfY5wTMsLiTMo8adcwFCTZ0T9A=",
         "owner": "NixOS",
@@ -112,8 +128,8 @@
       },
       "original": {
         "owner": "NixOS",
-        "ref": "nixpkgs-unstable",
         "repo": "nixpkgs",
+        "rev": "1e69be93f90631933f1b6cb823bc985c152d2575",
         "type": "github"
       }
     },
@@ -150,6 +166,7 @@
         "home-manager": "home-manager",
         "nix-darwin": "nix-darwin",
         "nixpkgs": "nixpkgs",
+        "nixpkgs-system-manager": "nixpkgs-system-manager",
         "sops-nix": "sops-nix",
         "system-manager": "system-manager"
       }
@@ -178,16 +195,16 @@
       "inputs": {
         "flake-compat": "flake-compat",
         "nixpkgs": [
-          "nixpkgs"
+          "nixpkgs-system-manager"
         ],
         "userborn": "userborn"
       },
       "locked": {
-        "lastModified": 1797859169,
-        "narHash": "sha256-7HRrW9k7F53YZBODgzJp3ZeZv19B5grfRSrP3bP+lRE=",
+        "lastModified": 1798705658,
+        "narHash": "sha256-tEB2qQj334yp8coWJuGTA8qvKxcUqz0zBpIpkDQmW8A=",
         "owner": "numtide",
         "repo": "system-manager",
-        "rev": "3e5abde510a953185d463cfeb18b60c4577c2dbf",
+        "rev": "ed257dba6df0ef7ba90e31106c69526e7102168c",
         "type": "github"
       },
       "original": {

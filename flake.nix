@@ -10,7 +10,11 @@
     sops-nix.url = "github:Mic92/sops-nix";
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
     system-manager.url = "github:numtide/system-manager";
-    system-manager.inputs.nixpkgs.follows = "nixpkgs";
+    system-manager.inputs.nixpkgs.follows = "nixpkgs-system-manager";
+    # Held back for system-manager: since nixpkgs 2026-12-17..31, the userborn module
+    # reads security.loginDefs, which system-manager does not declare yet. Drop this
+    # pin (and the follows above) once system-manager evaluates with nixpkgs again.
+    nixpkgs-system-manager.url = "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575";
   };
 
   outputs = inputs@{ self, nix-darwin, nixpkgs, home-manager, sops-nix, ... }:

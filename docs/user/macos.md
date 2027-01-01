@@ -34,3 +34,15 @@ On `ammi` it is declared ([ammi.md](./ammi.md#docker)), currently off; do not st
 
 * `colima start --vm-type=vz --vz-rosetta --cpu 2 --memory 2 --disk 20`
   (`vz` and Rosetta run x86 images natively on Apple Silicon instead of through QEMU)
+
+## Coding CLIs on amba: Mistral Vibe and opencode
+
+`vibe` (Mistral Vibe) and `opencode` come from nixpkgs (`mistral-vibe` and
+`opencode` in `modules/home-manager/generic/personal-cli-tools.nix`); newer
+releases arrive with `nix flake update nixpkgs`, not through their own
+installers, `uv` or `npm`.
+
+Both keep their credentials outside this repo: on the first run `vibe` asks for
+a Mistral API key and stores it in `~/.vibe/.env`; `opencode auth login` stores
+provider keys in `~/.local/share/opencode/auth.json`. Never commit either file.
+This opencode is not the local-Ollama one on ammi (`docs/user/ammi.md`).
