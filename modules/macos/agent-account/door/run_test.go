@@ -45,12 +45,12 @@ type runFixture struct {
 func newRun(t *testing.T) *runFixture {
 	f := &runFixture{pushFixture: newPush(t)}
 	dir := f.dir + "/spool"
-	if err := errors.Join(os.MkdirAll(dir+"/in", 0o755), os.Mkdir(dir+"/out", 0o755), os.Mkdir(dir+"/work", 0o755)); err != nil {
+	if err := errors.Join(os.MkdirAll(dir+"/in", 0o755), os.Mkdir(dir+"/out", 0o755), os.Mkdir(dir+"/work", 0o755), os.Mkdir(f.dir+"/main", 0o755)); err != nil {
 		t.Fatal(err)
 	}
 	f.r = runner{
 		publisher: &f.p, fetcher: fetcher{f.p.projects, f.dir + "/clones", f.p.git, f.p.gitURL, f.p.off, maxFetch},
-		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, in: dir + "/in", out: dir + "/out", work: dir + "/work",
+		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, in: dir + "/in", out: dir + "/out", work: dir + "/work", bundles: f.dir + "/main", packs: maxPacks,
 		limit: time.Minute, grace: time.Minute, log: &f.out,
 	}
 	f.onCheck("")
@@ -93,6 +93,16 @@ func TestRunIsRefused(t *testing.T) {
 	line := func(text string) func(*runFixture) {
 		return func(f *runFixture) { f.onCheck("printf '" + text + "'; exit 1") }
 	}
+	forged := func(field string) func(*runFixture) {
+		return func(f *runFixture) {
+			f.req[field] = "Free words"
+			f.drop("in/one.req")
+			f.req["quarantine"] = "DIR"
+			line, _ := json.Marshal(f.req)
+			f.write("forged", "passes\n"+string(line)+"\n")
+			f.onCheck(`while [ "$1" != -quarantine ]; do shift; done; sed "s,DIR,$2," ` + f.dir + "/forged; exit")
+		}
+	}
 	for name, test := range map[string]struct {
 		want   string
 		change func(f *runFixture)
@@ -104,16 +114,10 @@ func TestRunIsRefused(t *testing.T) {
 			tree := f.treeOf(f.remote, f.base, entry{"100644", ".github/workflows/ci.yml", "new\n"})
 			f.run(f.remote, "", "update-ref", "refs/heads/main", f.object(f.remote, "commit", "tree "+tree+"\nparent "+f.base+"\nauthor "+who+"\ncommitter "+who+"\n\nx\n"))
 		}},
-		"rule": {"refused: words: the body contains a private word", func(f *runFixture) { f.req["body"] = "At home.example"; f.drop("in/one.req") }},
-		"off":  {"refused: off: the door is switched off", func(f *runFixture) { f.onCheck(": > " + f.p.off) }},
-		"bad task": {notAsExpected, func(f *runFixture) {
-			f.req["task"] = "Free words"
-			f.drop("in/one.req")
-			f.req["quarantine"] = "DIR"
-			line, _ := json.Marshal(f.req)
-			f.write("forged", "passes\n"+string(line)+"\n")
-			f.onCheck(`while [ "$1" != -quarantine ]; do shift; done; sed "s,DIR,$2," ` + f.dir + "/forged; exit")
-		}},
+		"rule":              {"refused: words: the body contains a private word", func(f *runFixture) { f.req["body"] = "At home.example"; f.drop("in/one.req") }},
+		"off":               {"refused: off: the door is switched off", func(f *runFixture) { f.onCheck(": > " + f.p.off) }},
+		"bad task":          {notAsExpected, forged("task")},
+		"bad commit":        {notAsExpected, forged("commit")},
 		"not its rule":      {notAsExpected, line(`refused: github: x\n`)},
 		"no child":          {notAsExpected, func(f *runFixture) { f.r.child = []string{"/none"} }},
 		"silent":            {notAsExpected, line("")},

@@ -215,7 +215,7 @@ func TestPullIsRefused(t *testing.T) {
 			t.Parallel()
 			f := newPush(t)
 			test.change(f)
-			expect(t, f.p.ledger.take("demo/kind-panda", nil), "")
+			expect(t, f.p.ledger.take("demo/kind-panda", noon, nil), "")
 			expect(t, f.push(), test.want)
 			f.expectBranch(map[bool]string{true: f.tip}[test.pushed])
 			f.expectLog()
@@ -256,7 +256,7 @@ func TestPlaceIsFreed(t *testing.T) {
 			f.write("projects.json", `{"demo": "owner/demo", "second": "owner/second"}`)
 			held := []string{test.key, "demo/b", "demo/c", "demo/d"}
 			for _, key := range held {
-				expect(t, f.p.ledger.take(key, nil), "")
+				expect(t, f.p.ledger.take(key, noon, nil), "")
 			}
 			for _, task := range []string{"b", "c", "d"} {
 				f.pulls["owner:agent/"+task] = pullJSON(2, task, "open", "main")
@@ -368,14 +368,16 @@ func TestPushCommandEnds(t *testing.T) {
 	if got := f.command(silent, "-timeout", "1ms", "-grace", "1ms"); got != want {
 		t.Errorf("without input: %s", got)
 	}
-	// SIGTERM to the door alone ends git, which waits for a writer that never comes.
+	// A signal to the door alone ends git, which waits for a writer that never comes.
 	if err := syscall.Mkfifo(f.dir+"/never", 0o600); err != nil {
 		t.Fatal(err)
 	}
 	passed := strings.NewReplacer("TIP", f.tip, "DIR", f.dir).Replace(f.door())
-	f.onGit("kill -TERM $PPID; read x < " + f.dir + "/never")
-	if got := f.command(strings.NewReader(passed)); got != want {
-		t.Errorf("stopped: %s", got)
+	for _, signal := range []string{"TERM", "INT", "HUP", "QUIT"} {
+		f.onGit("kill -" + signal + " $PPID; read x < " + f.dir + "/never")
+		if got := f.command(strings.NewReader(passed)); got != want {
+			t.Errorf("%s: %s", signal, got)
+		}
 	}
 }
 

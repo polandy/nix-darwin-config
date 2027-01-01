@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -85,9 +86,9 @@ func TestRunEmptiesTheFolder(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(in+"/held", 0o755) })
-	f.pass(badFile+published+stuck, "in/.young.req in/held out/one.json out/zero.json")
-	f.pass(stuck, "in/.young.req in/held out/one.json out/zero.json")
+	t.Cleanup(func() { os.Chmod(in+"/.junk-"+first+".0", 0o755) })
+	f.pass(badFile+published+stuck, "in/.junk-6 in/.young.req out/one.json out/zero.json")
+	f.pass(stuck, "in/.junk-0 in/.young.req out/one.json out/zero.json")
 	if _, err := os.Stat(f.dir + "/words"); err != nil {
 		t.Error("the link was followed")
 	}
@@ -96,11 +97,78 @@ func TestRunEmptiesTheFolder(t *testing.T) {
 // A good request that comes while others are at work, under the name of an entry that is to be removed.
 func TestRunKeepsNewRequest(t *testing.T) {
 	f := newRun(t)
-	if err := os.Symlink("/none", f.r.in+"/two.req"); err != nil {
+	// The folder is not to be moved out of -in, like one of another account.
+	if err := errors.Join(os.Symlink("/none", f.r.in+"/two.req"), os.Mkdir(f.r.in+"/three.req", 0o555)); err != nil {
 		t.Fatal(err)
 	}
-	f.onGit(`case "$*" in *ls-remote*) echo x > ` + f.r.in + "/two.req;; esac")
-	f.pass(published, "in/two.req out/one.json")
+	f.onGit(`case "$*" in *ls-remote*) echo x > ` + f.r.in + "/two.req; echo x > " + f.r.in + "/three.req;; esac")
+	f.pass(published, "in/three.req in/two.req out/one.json")
+}
+
+// The good request comes between the look at the entry and its removal.
+func TestRunTakesReplacement(t *testing.T) {
+	for _, make := range []func(string) error{func(path string) error { return os.Symlink("/none", path) }, func(path string) error { return os.Mkdir(path, 0o755) }} {
+		f := newRun(t)
+		path := f.r.in + "/two.req"
+		if err := errors.Join(make(path), os.Chtimes(f.r.in+"/one.req", noon, noon)); err != nil {
+			t.Fatal(err)
+		}
+		f.r.now = sync.OnceValue(func() time.Time {
+			os.Remove(path)
+			f.write("spool/in/two.req", "x")
+			return noon
+		})
+		f.pass(published+badFile, "out/one.json out/two.json")
+	}
+}
+
+func TestAnswerAppearsAsAWhole(t *testing.T) {
+	f := newRun(t)
+	// The same file before and after: a name that readers do not look at.
+	f.onGit(`case "$*" in *ls-remote*) : > ` + f.r.out + "/.one.json; ln " + f.r.out + "/.one.json " + f.dir + "/half;; esac")
+	f.pass(published, "out/one.json")
+	half, _ := os.Stat(f.dir + "/half")
+	if answer, err := os.Stat(f.r.out + "/one.json"); err != nil || !os.SameFile(half, answer) {
+		t.Errorf("it was not written under a dot name: %v", err)
+	}
+}
+
+// The judge gets every new main without a request; the clone's packs are joined when there are too many.
+func TestRunBringsMain(t *testing.T) {
+	f := newRun(t)
+	os.Remove(f.r.in + "/one.req")
+	f.r.packs = 2
+	f.write("main/.demo.bundle.lock", "left by a killed run")
+	tip := f.base
+	for i, packs := range []int{1, 2, 1, 1} {
+		if i < 3 {
+			tip = f.object(f.remote, "commit", fmt.Sprintf("tree %s\nparent %s\nauthor %s\ncommitter %s\n\n%d\n", f.treeWith(f.remote, "file", fmt.Sprint(i)), tip, who, who, i))
+			f.run(f.remote, "", "update-ref", "refs/heads/main", tip)
+		}
+		before, _ := os.Stat(f.dir + "/main/demo.bundle")
+		f.pass("", "")
+		after, err := os.Stat(f.dir + "/main/demo.bundle")
+		if err != nil || after.Mode().Perm() != 0o640 || os.SameFile(before, after) != (i == 3) {
+			t.Errorf("%d: the bundle: %v, %v", i, after, err)
+		}
+		if got := f.run(f.clone, "", "bundle", "list-heads", f.dir+"/main/demo.bundle"); got != tip+" refs/heads/main" {
+			t.Errorf("%d: it has %s, not %s", i, got, tip)
+		}
+		if list, _ := filepath.Glob(f.clone + "/objects/pack/*.pack"); len(list) != packs {
+			t.Errorf("%d: %d packs, not %d", i, len(list), packs)
+		}
+	}
+	if list, _ := os.ReadDir(f.dir + "/main"); len(list) != 1 {
+		t.Errorf("left: %v", list)
+	}
+}
+
+// What goes wrong with the packs is logged and costs nothing else.
+func TestRunCannotRepack(t *testing.T) {
+	f := newRun(t)
+	f.r.packs = -1
+	f.onGit(`case "$*" in *" repack "*) exit 1;; esac`)
+	f.pass(published+`{"result":"main","rule":"repack","project":"demo"}`, "out/one.json")
 }
 
 // An earlier run can leave any number of entries: they wait for the requests, and are not removed all at once.
@@ -117,6 +185,9 @@ func TestRunManyLeftovers(t *testing.T) {
 	f.r.remove(slices.Repeat([]string{f.dir + "/none"}, 50000)...)
 	if n := runtime.NumGoroutine() - before; n > removers {
 		t.Errorf("%d at once", n)
+	}
+	if f.r.stuck == 0 {
+		t.Error("what is left over is not counted")
 	}
 }
 
@@ -170,10 +241,14 @@ func TestRunTriesAgain(t *testing.T) {
 			t.Parallel()
 			f := newRun(t)
 			test.change(f)
-			for try := 1; try < test.tries; try++ {
-				f.pass(`{"result":"waits","rule":"`+test.rule+`"`+test.known+"}", "work/"+strconv.Itoa(try)+".one")
+			main := "" // It fails for the same reason.
+			if name == "fetch" || name == "time" {
+				main = `{"result":"main","rule":"` + name + `","project":"demo"}`
 			}
-			f.pass(`{"result":"refused","rule":"`+test.rule+`"`+test.known+"}", "out/one.json")
+			for try := 1; try < test.tries; try++ {
+				f.pass(`{"result":"waits","rule":"`+test.rule+`"`+test.known+"}"+main, "work/"+strconv.Itoa(try)+".one")
+			}
+			f.pass(`{"result":"refused","rule":"`+test.rule+`"`+test.known+"}"+main, "out/one.json")
 			if data, _ := os.ReadFile(f.r.out + "/one.json"); !strings.HasPrefix(string(data), `{"refused":"refused: `+test.rule+": ") {
 				t.Errorf("answer: %s", data)
 			}
@@ -190,6 +265,10 @@ func TestRunWhileOff(t *testing.T) {
 	f.pass(`{"result":"waits","rule":"off","project":"demo","task":"kind-panda","commit":"TIP"}`, "work/0.one")
 	os.Remove(f.p.off)
 	f.onGit("")
+	off := f.p.off
+	f.p.off = f.dir + "/none/off"
+	expect(t, f.r.run(f.ctx), "refused: off: it cannot be seen whether the door is switched off")
+	f.p.off = off
 	f.pass(published, "out/one.json")
 }
 
@@ -197,6 +276,7 @@ func TestRunWhileOff(t *testing.T) {
 func TestRunAfterCrash(t *testing.T) {
 	half := func(f *runFixture) {
 		f.write("spool/out/.one.json", `{"p`)
+		f.write("spool/out/.gone.json", `{"p`)
 		os.MkdirAll(f.r.work+"/check-1/quarantine", 0o755)
 	}
 	for name, test := range map[string]struct {
@@ -243,12 +323,21 @@ func TestRunAfterCrash(t *testing.T) {
 
 func TestRunOneAtATime(t *testing.T) {
 	f := newRun(t)
-	work, err := os.Open(f.r.work)
+	flock := func(path string) *os.File {
+		file, err := os.OpenFile(path, os.O_CREATE, 0o600)
+		if err != nil || syscall.Flock(int(file.Fd()), syscall.LOCK_EX) != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	other := flock(f.p.ledger.dir + "/run.lock")
+	f.pass(`{"result":"busy"}`, "in/one.req")
+	other.Close()
+	work, err := os.Open(f.r.work) // What the check could lock.
 	if err != nil || syscall.Flock(int(work.Fd()), syscall.LOCK_EX) != nil {
 		t.Fatal(err)
 	}
-	f.pass("", "in/one.req")
-	work.Close()
+	defer work.Close()
 	f.pass(published, "out/one.json")
 }
 
@@ -305,6 +394,9 @@ func TestRunStopsWhenHung(t *testing.T) {
 	}
 	f.r.grace = 20 * time.Millisecond
 	expect(t, f.r.run(ctx), "refused: run: a request hangs, and may still have the locks")
+	if got := f.out.String(); got != `{"time":"2026-01-02T12:00:00Z","result":"waits","rule":"time"}`+"\n" {
+		t.Errorf("log: %s", got) // Without what the request could still write to.
+	}
 	close(release)
 	// The push frees this lock when it has written its last file.
 	key, err := os.Open(f.p.app.key)
@@ -396,7 +488,7 @@ func TestNobodyReads(t *testing.T) {
 func (f *runFixture) args(more ...string) []string {
 	return append([]string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off, "-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api,
 		"-git-url", f.p.gitURL, "-app", "client", "-installation", "7", "-owner", fmt.Sprint(os.Getuid()), "-clones", f.p.clones, "-words", f.dir + "/words",
-		"-in", f.r.in, "-out", f.r.out, "-work", f.r.work}, more...)
+		"-in", f.r.in, "-out", f.r.out, "-work", f.r.work, "-main", f.r.bundles}, more...)
 }
 
 func TestSpoolCommand(t *testing.T) {

@@ -70,6 +70,19 @@ var (
 	appID = regexp.MustCompile(`^[A-Za-z0-9.]+$`)
 )
 
+const defaultGrace = 10 * time.Second
+
+// wholeLimit is that of the command; run has several requests, each with its own.
+func wholeLimit(command string, each time.Duration) time.Duration {
+	if command == "run" {
+		return 5 * each
+	}
+	return each
+}
+
+// shares splits the grace: for the command to end, and for each of two outputs that nobody may read.
+func shares(grace time.Duration) (command, output time.Duration) { return grace * 3 / 4, grace / 8 }
+
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, https)) }
 
 // run prints a refusal or the command's result, and returns the exit code.
@@ -77,7 +90,7 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 	command := append(args[:len(args):len(args)], "")[0] // Capped: append must not write into the caller's array.
 	flags := flag.NewFlagSet("agent-door "+command, flag.ContinueOnError)
 	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command; for run, for each request")
-	grace := flags.Duration("grace", 10*time.Second, "how long after its limit or a signal the command may take to end")
+	grace := flags.Duration("grace", defaultGrace, "how long after its limit or a signal the command may take to end")
 	var do action
 	arguments := 0
 	switch command {
@@ -115,24 +128,20 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 		fmt.Fprintf(os.Stderr, "agent-door %s: needs %d arguments, absolute paths and https addresses\n", command, arguments)
 		return 2
 	}
-	whole := *timeout
-	if command == "run" {
-		whole *= 5
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), whole)
+	ctx, cancel := context.WithTimeout(context.Background(), wholeLimit(command, *timeout))
 	defer cancel()
 	// Git, or the child of run, is in another process group, so a signal to the door's does not reach it.
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer stop()
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) // A closed output is an error then, not the end.
-	result, err := finish(ctx, *grace*3/4, func() (string, error) { return do(ctx, flags.Arg(0)) })
+	ending, output := shares(*grace)
+	result, err := finish(ctx, ending, func() (string, error) { return do(ctx, flags.Arg(0)) })
 	code := 0
 	if err != nil {
 		result, code = err.Error()+"\n", 1
 	}
-	// The rest of the grace, for outputs that nobody reads.
-	if put(*grace/8, out, result) != nil {
-		put(*grace/8, os.Stderr, "agent-door "+command+": the result cannot be written\n")
+	if put(output, out, result) != nil {
+		put(output, os.Stderr, "agent-door "+command+": the result cannot be written\n")
 		return 1
 	}
 	return code

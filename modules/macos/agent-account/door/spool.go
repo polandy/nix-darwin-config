@@ -65,15 +65,26 @@ func readFolder(path string) ([]fs.DirEntry, error) {
 	return list, nil
 }
 
+// ready says whether there is time for one more step of its own limit, and nobody has stopped the run or switched the door off.
+func (r *runner) ready(ctx context.Context) bool {
+	end, limited := ctx.Deadline()
+	return ctx.Err() == nil && !(limited && time.Until(end) < r.limit) && checkOff(r.off) == nil
+}
+
 // run does nothing while another one is at work.
 func (r *runner) run(ctx context.Context) (err error) {
-	work, err := openFolder(r.work)
-	if err != nil {
-		return refuse("run", "the work folder cannot be opened")
+	if err := checkOff(r.off); err != nil && err != errOff { // Else no run would ever do anything, and nobody would know.
+		return err
 	}
-	defer work.Close()
-	free, err := lock(work, "run", "another one is running")
+	// In the state folder, which the check cannot open: what is left of it could hold the lock.
+	file, err := os.OpenFile(filepath.Join(r.ledger.dir, "run.lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
+		return refuse("run", "its lock cannot be opened")
+	}
+	defer file.Close()
+	free, err := lock(file, "run", "another one is running")
+	if err != nil {
+		r.write(logLine{Result: "busy"})
 		return nil
 	}
 	defer free(&err)
@@ -84,9 +95,7 @@ func (r *runner) run(ctx context.Context) (err error) {
 	}
 	list, junk, err := r.collect()
 	for _, w := range list {
-		// The rest waits, and no try is counted: no time for a whole one, stopped, or switched off.
-		end, limited := ctx.Deadline()
-		if err != nil || ctx.Err() != nil || limited && time.Until(end) < r.limit || checkOff(r.off) != nil {
+		if err != nil || !r.ready(ctx) { // The rest waits, and no try is counted.
 			break
 		}
 		err = r.handle(ctx, w)
@@ -96,6 +105,9 @@ func (r *runner) run(ctx context.Context) (err error) {
 		if err == nil && ctx.Err() == nil {
 			r.remove(path)
 		}
+	}
+	if err == nil {
+		r.mains(ctx)
 	}
 	if r.stuck > 0 {
 		r.write(logLine{Result: "stuck", Count: r.stuck})
@@ -109,6 +121,10 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	bundles, err := readFolder(r.bundles)
+	if err != nil {
+		return nil, nil, err
+	}
 	old, err := readFolder(r.work)
 	if err != nil {
 		return nil, nil, err
@@ -119,6 +135,11 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 	}
 	var left []string
 	known := map[string]bool{}
+	for _, file := range bundles {
+		if strings.HasPrefix(file.Name(), ".") {
+			left = append(left, filepath.Join(r.bundles, file.Name()))
+		}
+	}
 	for _, file := range answers {
 		if strings.HasPrefix(file.Name(), ".") {
 			left = append(left, filepath.Join(r.out, file.Name()))
@@ -146,11 +167,14 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 	}
 	var fresh []arrival
 	// Out of the way at once: until it is removed, a good request could come under the same name.
-	discard := func(path string) {
-		if to := filepath.Join(r.work, "junk-"+strconv.Itoa(len(junk))); os.Rename(path, to) == nil {
-			path = to
+	discard := func(path, prefix string) string {
+		to := prefix + "junk-" + r.stamp() + "." + strconv.Itoa(len(junk))
+		if os.Rename(path, to) != nil {
+			r.stuck++
+			return ""
 		}
-		junk = append(junk, path)
+		junk = append(junk, to)
+		return to
 	}
 	for _, file := range arrived {
 		path := filepath.Join(r.in, file.Name())
@@ -158,13 +182,19 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 		if errors.Is(err, fs.ErrNotExist) || err == nil && strings.HasPrefix(file.Name(), ".") && r.now().Sub(info.ModTime()).Abs() < writing {
 			continue
 		}
+		if err != nil {
+			r.stuck++
+			continue
+		}
 		name := dropped.FindStringSubmatch(file.Name())
-		if err != nil || name == nil || !info.Mode().IsRegular() {
-			if err == nil && info.IsDir() { // Moving one that is not the door's own is not allowed.
-				junk = append(junk, path)
-			} else {
-				discard(path)
+		if info.IsDir() { // One that is not the door's own can only get another name.
+			path = discard(path, r.in+"/.")
+			if info, err = os.Lstat(path); name == nil || err != nil || info.IsDir() {
+				continue
 			}
+			junk = junk[:len(junk)-1] // A request has taken its place.
+		} else if name == nil {
+			discard(path, r.work+"/")
 			continue
 		}
 		fresh = append(fresh, arrival{path, name[1], info.ModTime()})
@@ -173,12 +203,17 @@ func (r *runner) collect() (list []waiting, junk []string, err error) {
 	for _, file := range fresh {
 		if known[file.id] { // The answer under this name belongs to the first.
 			r.write(logLine{Result: "refused", Rule: "id"})
-			discard(file.path)
+			discard(file.path, r.work+"/")
 			continue
 		}
 		w := waiting{r.stamp(), 0, file.id}
 		if os.Rename(file.path, r.file(w)) != nil {
 			r.stuck++
+			continue
+		}
+		// Only now, when nobody can replace it. A run killed before this leaves it in the queue.
+		if info, err := os.Lstat(r.file(w)); err == nil && !info.Mode().IsRegular() {
+			discard(r.file(w), r.work+"/")
 			continue
 		}
 		list = append(list, w)
@@ -269,7 +304,7 @@ func (r *runner) handle(ctx context.Context, w waiting) error {
 	return err
 }
 
-// answer writes the file before the log line, because the log may be stuck. The file appears as a whole, readable for the folder's group.
+// answer writes the file before the log line, because the log may be stuck. The file appears as a whole.
 func (r *runner) answer(w waiting, line logLine, refused error) error {
 	content := map[string]any{"pr": line.PR}
 	line.Result = "published"
@@ -279,17 +314,7 @@ func (r *runner) answer(w waiting, line logLine, refused error) error {
 	}
 	data, _ := json.Marshal(content) // Cannot fail: a number or a string.
 	half := filepath.Join(r.out, "."+w.id+".json")
-	err := writeSynced(half, data)
-	if err == nil {
-		err = os.Chmod(half, 0o640)
-	}
-	if err == nil {
-		err = os.Rename(half, filepath.Join(r.out, w.id+".json"))
-	}
-	if err == nil {
-		err = syncFolder(r.out)
-	}
-	if err != nil {
+	if writeSynced(half, data) != nil || show(half, filepath.Join(r.out, w.id+".json")) != nil {
 		return refuse("run", "the answer cannot be written")
 	}
 	r.write(line)

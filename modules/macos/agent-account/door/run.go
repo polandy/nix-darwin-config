@@ -24,6 +24,8 @@ type runner struct {
 	owner         uint
 	words, child  []string // child starts the door's program, in a sandbox.
 	in, out, work string
+	bundles       string        // Main of each project, for the judge.
+	packs         int           // So many in a clone are not joined yet.
 	limit         time.Duration // For each request.
 	grace         time.Duration
 	log           io.Writer
@@ -32,7 +34,7 @@ type runner struct {
 }
 
 func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
-	r := runner{publisher: publisherFlags(flags), log: os.Stderr}
+	r := runner{publisher: publisherFlags(flags), log: os.Stderr, packs: maxPacks}
 	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request files")
 	flags.Uint64Var(&r.fetcher.most, "max-bytes", maxFetch, "size of what one fetch may bring")
 	flags.Var((*pathsFlag)(&r.words), "words", "file with private words, one per line; may be given more than once")
@@ -40,6 +42,7 @@ func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
 	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, on the same volume as -in")
 	flags.Var((*pathFlag)(&r.in), "in", "folder where requests arrive")
 	flags.Var((*pathFlag)(&r.out), "out", "folder for the answers")
+	flags.Var((*pathFlag)(&r.bundles), "main", "folder for a bundle of each project's main")
 	return func(ctx context.Context, _ string) (string, error) {
 		self, err := os.Executable()
 		if err != nil {
