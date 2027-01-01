@@ -152,6 +152,9 @@ func (f *fixture) offer(tip string, revs ...string) {
 
 func (f *fixture) write(name string, data string) {
 	f.Helper()
+	// No fork while the file is open, or a parallel test's child holds it and a script is "text file busy".
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	if err := os.WriteFile(filepath.Join(f.dir, name), []byte(data), 0o644); err != nil {
 		f.Fatal(err)
 	}

@@ -120,7 +120,7 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 		ctx, cancel = context.WithTimeout(ctx, *timeout)
 		defer cancel()
 	}
-	// Git is in another process group, so a signal to the door's does not reach it.
+	// Git, or the child of run, is in another process group, so a signal to the door's does not reach it.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	result, err := do(ctx, flags.Arg(0))
@@ -195,7 +195,7 @@ func check(ctx context.Context, o options, file string) (request, error) {
 		return request{}, clone.refuse("bundle", "its prerequisite is not a commit of main")
 	}
 	quarantine := repo{ctx: ctx, git: o.git, dir: o.quarantine, shared: true}
-	if err := quarantine.unpack(clone, pack); err != nil {
+	if err := quarantine.unpack(clone, pack, maxRequest); err != nil {
 		return request{}, err
 	}
 	if problem := checkSubject(req.Title); problem != "" {

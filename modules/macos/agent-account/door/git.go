@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,7 +21,8 @@ const (
 	tooLong   = "it took too long or was stopped"
 	maxOutput = 32 << 20
 	maxCommit = 8 << 10
-	maxList   = 2 << 20 // Room for maxFiles paths of maxPath with all their folders.
+	maxPack   = 64 << 20 // Above maxRequest: index-pack adds the files of main that a thin pack builds on.
+	maxList   = 2 << 20  // Room for maxFiles paths of maxPath with all their folders.
 )
 
 // repo is a bare repository that the door made.
@@ -100,7 +103,7 @@ func (r repo) refuse(rule, format string, args ...any) error {
 }
 
 // unpack makes the repository, with the objects of main at hand. Not `git fetch`: from a bundle it skips fsck.
-func (r repo) unpack(main repo, pack []byte) error {
+func (r repo) unpack(main repo, pack []byte, most int) error {
 	if os.Mkdir(r.dir, 0o700) != nil {
 		return refuse("pack", "the quarantine exists or cannot be made")
 	}
@@ -111,8 +114,41 @@ func (r repo) unpack(main repo, pack []byte) error {
 	if os.WriteFile(alternates, []byte(filepath.Join(main.dir, "objects")+"\n"), 0o600) != nil {
 		return refuse("pack", "the quarantine cannot be made")
 	}
-	if _, err := r.run(pack, "index-pack", "--strict=badFilemode=error", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(maxRequest)); err != nil {
+	if _, err := r.run(pack, "index-pack", "--strict=badFilemode=error", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(most)); err != nil {
 		return r.refuse("pack", "git index-pack --strict does not accept it")
 	}
 	return nil
+}
+
+// readPack takes the one pack of a quarantine as mere bytes. All else there is the word of the check, and could make git run or send more.
+func readPack(quarantine string) ([]byte, error) {
+	root, err := os.OpenRoot(quarantine)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	folder, err := root.Open("objects/pack")
+	if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	names, _ := folder.Readdirnames(10) // The pack and its index files.
+	names = slices.DeleteFunc(names, func(name string) bool { return !strings.HasSuffix(name, ".pack") })
+	if len(names) != 1 {
+		return nil, errors.New("not one pack")
+	}
+	// Root keeps a link inside the quarantine, but follows it.
+	if info, err := root.Lstat("objects/pack/" + names[0]); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	file, err := root.OpenFile("objects/pack/"+names[0], os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxPack+1))
+	if err == nil && len(data) > maxPack {
+		err = errors.New("too big")
+	}
+	return data, err
 }

@@ -11,10 +11,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
-var refusedLine = regexp.MustCompile(`^refused: ([a-z]+): ([ -~]+)\n$`)
+var refusedLine = regexp.MustCompile(`^refused: ([a-z]{1,20}): ([ -~]{1,1000})\n$`)
 
 // runner works through the spool folder once. In its work folder a request is called <id>.<tries so far>.
 type runner struct {
@@ -31,7 +32,6 @@ type runner struct {
 func runCommand(flags *flag.FlagSet, limit *time.Duration) action {
 	r := runner{publisher: publisherFlags(flags), log: os.Stderr}
 	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request files")
-	flags.Var((*pathFlag)(&r.fetcher.clones), "clones", "directory with the door's bare clone of each project, <project>.git")
 	flags.Uint64Var(&r.fetcher.most, "max-bytes", maxFetch, "size of what one fetch may bring")
 	flags.Var((*pathsFlag)(&r.words), "words", "file with private words, one per line; may be given more than once")
 	flags.Var((*commandFlag)(&r.child), "child", "command that starts the check in its sandbox, one word each time")
@@ -44,7 +44,7 @@ func runCommand(flags *flag.FlagSet, limit *time.Duration) action {
 			return "", refuse("run", "the door's program cannot be found")
 		}
 		r.child, r.limit = append(r.child, self), *limit
-		r.fetcher.projects, r.fetcher.git, r.fetcher.gitURL, r.fetcher.off = r.projects, r.git, r.gitURL, r.off
+		r.fetcher.projects, r.fetcher.clones, r.fetcher.git, r.fetcher.gitURL, r.fetcher.off = r.projects, r.clones, r.git, r.gitURL, r.off
 		return "", r.run(ctx)
 	}
 }
@@ -81,7 +81,7 @@ func (r *runner) try(ctx context.Context, file string, line *logLine) (int, erro
 // check runs the checks in a process that hears nothing of key, App and state.
 func (r *runner) check(ctx context.Context, file string, req request, quarantine string) (result, error) {
 	args := append(slices.Clone(r.child), "check", "-owner", strconv.FormatUint(uint64(r.owner), 10), "-timeout", r.limit.String(),
-		"-projects", r.projects, "-clones", r.fetcher.clones, "-quarantine", quarantine, "-git", r.git, "-off", r.off)
+		"-projects", r.projects, "-clones", r.clones, "-quarantine", quarantine, "-git", r.git, "-off", r.off)
 	for _, words := range r.words {
 		args = append(args, "-words", words)
 	}
@@ -91,6 +91,9 @@ func (r *runner) check(ctx context.Context, file string, req request, quarantine
 	out := capped{most: maxResult}
 	cmd.Stdout = &out
 	err := cmd.Run()
+	if cmd.Process != nil {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // What it left running.
+	}
 	if ctx.Err() != nil {
 		return result{}, refuse("time", tooLong)
 	}

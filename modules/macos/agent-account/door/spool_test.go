@@ -39,7 +39,7 @@ func newSpool(t *testing.T) *spoolFixture {
 
 // onCheck runs the shell code around the check, which is "$@".
 func (f *spoolFixture) onCheck(code string) {
-	f.write("sandbox", "#!/bin/sh\n"+code+"\nexec \"$@\"\n")
+	f.write("sandbox", scriptHead+code+"\nexec \"$@\"\n")
 	if err := os.Chmod(f.dir+"/sandbox", 0o755); err != nil {
 		f.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestRunOneAtATime(t *testing.T) {
 func TestSpoolCommand(t *testing.T) {
 	f := newSpool(t)
 	args := []string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off, "-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api,
-		"-git-url", f.p.gitURL, "-app", "client", "-installation", "7", "-owner", fmt.Sprint(os.Getuid()), "-clones", f.r.fetcher.clones, "-words", f.dir + "/words",
+		"-git-url", f.p.gitURL, "-app", "client", "-installation", "7", "-owner", fmt.Sprint(os.Getuid()), "-clones", f.p.clones, "-words", f.dir + "/words",
 		"-in", f.r.in, "-out", f.r.out, "-work", f.r.work}
 	allowed := regexp.MustCompile("^(file|http)://")
 	for _, child := range [][]string{nil, {"-child", "relative"}} {
