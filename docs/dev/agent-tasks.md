@@ -113,7 +113,7 @@ A request is one line of JSON (`project`, `task`, `commit`, `title`, `body`), th
 
 The owner's uid, the lists, the clones, git, the off file and the new repository are arguments. The repository stays for `push`; the caller removes it afterwards. Git runs with an environment made from nothing, without hooks, system or global configuration, and with every protocol off.
 
-**Checks and push stay apart.** The checks get the request, the lists, the clone of main and the off file; their command has no flag for a key and no code path to one or to a connection. The push gets the checks' result, the quarantine repository, the key and the state, never the request file. Its command has no flag for a request or a quarantine: it takes both from the output of a check that passed, anything else is `refused: result`, and so is a quarantine without the commit, such as that of a later check.
+**Checks and push stay apart.** The checks get the request, the lists, the clone of main and the off file; their command has no flag for a key and no code path to one or to a connection. The push gets the checks' result, the quarantine repository, the key and the state, never the request file. Its command has no flag for a request or a quarantine: it takes both from the output of a check that passed, anything else is `refused: result`, and so is a quarantine without the commit. A commit that an earlier check let through stays allowed as long as the quarantine has it, so the caller must use each result once and at once.
 
 **Push** (`door/push.go`, `door/github.go`). In this order, one push at a time (the lock is on the key file); after a refusal it can be run again:
 

@@ -63,7 +63,7 @@ func (p publisher) push(ctx context.Context, res result) (number int, err error)
 	}
 	git := repo{ctx: ctx, git: p.git, dir: res.Quarantine}
 	if _, err := git.run(nil, "cat-file", "-e", res.Commit+"^{commit}"); err != nil {
-		return 0, git.refuse("result", "its quarantine is gone or is that of another check")
+		return 0, git.refuse("result", "its quarantine is gone or does not have the commit")
 	}
 	// One push at a time, or the state could miss where the branch is. Every push has the key file, so that is the lock.
 	key, err := os.Open(p.app.key)

@@ -239,7 +239,7 @@ func TestPullAfterCrash(t *testing.T) {
 	}
 }
 
-// The push knows only what the check has printed: a request changed since counts for nothing, and so does a later check.
+// The push knows only what the check has printed: a request changed since counts for nothing, and a quarantine without the commit is refused.
 func TestPushCommand(t *testing.T) {
 	f := newPush(t)
 	push := func(result string) string {
@@ -265,7 +265,7 @@ func TestPushCommand(t *testing.T) {
 	if got := f.door(); !strings.HasPrefix(got, "passes\n") {
 		t.Fatal(got)
 	}
-	if got := push(passed); got != "refused: result: its quarantine is gone or is that of another check\n" {
+	if got := push(passed); got != "refused: result: its quarantine is gone or does not have the commit\n" {
 		t.Error(got)
 	}
 	_, line, _ := strings.Cut(passed, "\n")

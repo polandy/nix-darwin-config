@@ -13,7 +13,7 @@ import (
 const (
 	maxRequest = 5 << 20
 	maxLine    = 32 << 10
-	maxResult  = 4 * maxLine // The text can grow sixfold as JSON, and has the footer.
+	maxResult  = 8 * maxLine // The text can grow sixfold as JSON, and has the footer.
 )
 
 var taskName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)

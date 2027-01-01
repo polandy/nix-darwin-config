@@ -31,8 +31,7 @@ type options struct {
 	git, off                     string
 }
 
-// pathFlag and addressFlag are flags that must be given: an absolute path, and an address that the caller of run allows.
-// An idFlag must be given, too: one of the App's two names at GitHub.
+// These flags must be given: an absolute path, an address that the caller of run allows, an ID that GitHub gave the App.
 type (
 	pathFlag    string
 	addressFlag string
