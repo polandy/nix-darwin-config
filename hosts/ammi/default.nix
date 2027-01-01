@@ -1,6 +1,6 @@
 { config, home-manager, lib, pkgs, ... }:
 
-# Mac mini (M2 Pro, 32 GB), run headless as the local LLM server (Ollama), with one coding worker beside it.
+# Mac mini (M2 Pro, 32 GB), run headless as a worker host; the local models run on amst.
 {
   imports = [
     ../../modules/macos
@@ -29,10 +29,9 @@
     ssh.authorizedKeys = import ../../modules/macos/headless/authorized-keys.nix;
   };
 
-  # Paperless and Open WebUI run on the nuc and call the API over the LAN.
   my.ollama = {
-    # On again since 2026-12-29, for a while; back to workers: docs/user/ammi.md.
-    enable = true;
+    # Off since 2027-01-01, amst serves the models; the settings stay for a way back (docs/user/ammi.md).
+    enable = false;
     host = "0.0.0.0";
     # The nuc's address, host-local since this repo is public (docs/user/ammi.md).
     allowedClientsFile = "/etc/ollama/allowed-clients";
@@ -64,7 +63,7 @@
     maxWorkers = 1;
     # Stays on when the workers are off: the cache stays behind.
     goCacheLimit.enable = true;
-    # No room for the Docker VM beside the models.
+    # Not on yet; comes with more workers (docs/user/ammi.md, "Back to workers").
     containers.enable = false;
     # More than the module's 6: ammi has 12 cores (8 performance, 4 efficiency).
     containers.cpus = 10;

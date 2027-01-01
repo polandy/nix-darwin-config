@@ -1,8 +1,8 @@
 # ammi: headless Mac mini
 
-Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs Ollama for the nuc (Paperless, Open WebUI), and one coding worker (Claude Code) beside it.
+Mac mini M2 Pro, 32 GB, reached over SSH on the LAN (from outside through WireGuard). Runs coding workers and the coding agent's account.
 
-**The local LLM is on again since 2026-12-29**, for a while, so ammi is not a full worker host for now and the Docker VM is off. The [Worker host](#worker-host) and [Docker](#docker) sections stay valid for when that changes: [Back to workers](#back-to-workers).
+**Ollama is off since 2027-01-01**: [`amst`](../dev/ai-server.md) serves the models. The [Ollama](#ollama) sections describe it for a way back. The limit is still one worker and the Docker VM is off; the rest of the way to a full worker host: [Back to workers](#back-to-workers).
 
 | Module | What it does |
 |--------|--------------|
@@ -120,7 +120,7 @@ hc machine ls                               # ammi: "state":"connected", same ve
 
 ## Worker host
 
-`my.workerHost` (`modules/macos/worker-host`) lets ammi run coding workers, each a Claude Code session: beside Ollama **1 working at a time, without Docker**. As a worker host ([Back to workers](#back-to-workers)) up to 5, at most 2 of them with image builds or browser suites. Idle sessions beside them are normal.
+`my.workerHost` (`modules/macos/worker-host`) lets ammi run coding workers, each a Claude Code session: for now **1 working at a time, without Docker**. As a full worker host ([Back to workers](#back-to-workers)) up to 5, at most 2 of them with image builds or browser suites. Idle sessions beside them are normal.
 
 What it sets up for `andy`:
 
@@ -143,7 +143,7 @@ What it sets up for `andy`:
 | `VITEST_MAX_WORKERS` | 4 | Parallel vitest workers |
 | `nice` | 10 | Claude Code and everything it starts give way to the rest of the Mac; not what runs in the Docker VM |
 
-Memory plan now: at the [watcher's limit](#memory-watcher) the models take 24.7 GB of the 32 GB, which leaves about 7 GB for macOS and one worker.
+Memory plan with Ollama on: at the [watcher's limit](#memory-watcher) the models take 24.7 GB of the 32 GB, which leaves about 7 GB for macOS and one worker.
 
 Memory plan as a worker host: Docker VM 8 GB, macOS about 4 GB, and 20 GB for 5 working sessions at about **4 GB** each. This is **calculated, not measured** with 5 workers under load. The CPUs are overcommitted (12 in all, 8 performance and 4 efficiency; 4 per worker, 10 for the VM), which makes the work slower, not wrong. `nice` does not reach into the VM, so while it is busy the workers' own processes give way to it. What the figures come from:
 
@@ -653,7 +653,7 @@ Logs: `/var/lib/prometheus-node-exporter/prometheus-node-exporter.log` and `/var
 
 ### Back to workers
 
-The models and the worker host's memory plan ([Limits](#limits)) do not fit together, so Ollama goes off again. Paperless and Open WebUI on the nuc then get no answer from ammi.
+The models and the worker host's memory plan ([Limits](#limits)) do not fit together, so Ollama has to be off. It is since 2027-01-01; what is left of step 1 are `maxWorkers` and `containers.enable`.
 
 1. In `hosts/ammi/default.nix`: `my.ollama.enable = false`, `my.workerHost.maxWorkers = 5`, `my.workerHost.containers.enable = true` (`containers.cpus` is still set). opencode follows Ollama.
 2. End what uses Ollama (opencode, a chat), then `just switch`. It removes the Ollama jobs and the Homebrew formula (the models in `~/.ollama/models` stay) and starts the Docker VM with its old disk.
