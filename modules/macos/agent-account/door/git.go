@@ -122,12 +122,14 @@ func (r repo) unpack(main repo, pack []byte, most int) error {
 
 // readPack takes the one pack of a quarantine as mere bytes. All else there is the word of the check, and could make git run or send more.
 func readPack(quarantine string) ([]byte, error) {
-	root, err := os.OpenRoot(quarantine)
+	// From the folder above, which the check cannot replace: a FIFO in place of a folder must not hold up the door.
+	root, err := os.OpenRoot(filepath.Dir(quarantine))
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	folder, err := root.Open("objects/pack")
+	pack := filepath.Join(filepath.Base(quarantine), "objects", "pack")
+	folder, err := root.OpenFile(pack, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -137,11 +139,12 @@ func readPack(quarantine string) ([]byte, error) {
 	if len(names) != 1 {
 		return nil, errors.New("not one pack")
 	}
-	// Root keeps a link inside the quarantine, but follows it.
-	if info, err := root.Lstat("objects/pack/" + names[0]); err != nil || !info.Mode().IsRegular() {
+	pack = filepath.Join(pack, names[0])
+	// Root follows a link, though not to the outside.
+	if info, err := root.Lstat(pack); err != nil || !info.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	file, err := root.OpenFile("objects/pack/"+names[0], os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := root.OpenFile(pack, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
