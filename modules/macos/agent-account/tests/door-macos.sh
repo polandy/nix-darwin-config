@@ -18,7 +18,8 @@ sudo chown _agent-door "$E"/door-*
 sudo chmod 400 "$E"/door-*
 
 "$3" -log "$S/proxy.log" -port 47201 github.com:443 &
-trap 'kill $!' EXIT
+proxy=$!
+trap 'kill $proxy' EXIT
 curl -sS -o /dev/null --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:47201/
 
 for kind in check git online; do [ "$(as_door "$sandbox" probe "$kind")" = "probes passed" ]; done
@@ -87,6 +88,7 @@ as_door git bundle list-heads "$D/state/half" | grep refs/heads/main
 # What a check left running ends with the next git.
 peek=$(grep -o '/nix/store/[^:"]*-door-peek/bin' "$sandbox")/door-peek
 coproc LEFT { as_door "$peek" hold; }
+left=$! # LEFT_PID goes with the process.
 read -r _ <&"${LEFT[0]}"
 as_door "$sandbox" git --git-dir="$D/clones/own.git" rev-parse main
-if wait "$LEFT_PID"; then exit 1; fi
+if wait "$left"; then exit 1; fi

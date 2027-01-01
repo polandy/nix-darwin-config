@@ -157,7 +157,7 @@ Git gets the token through its environment, never as an argument, for the one ad
 | Network | None | None; for fetch and push only port 47201 on loopback, where a proxy for `github.com:443` is to listen |
 | Git | The real one, in place of the one behind `-git`: there is no sandbox within a sandbox | |
 
-- Both (`base.sb`): programs only from the Nix store, no system service, no signal to processes outside, and single `sysctl` names only. With all of them, a process that a check left behind could read git's token from the environment of `git push`.
+- Both (`base.sb`): programs only from the Nix store, no system service, no signal to processes outside, single `sysctl` names only, and `process-info*` only within the sandbox. Either of the last two alone would let a process that a check left behind read git's token from the environment of `git push`.
 - Arguments that do not look as the runner makes them end the script with exit code 70, before anything starts.
 - Before each git, the script ends every other process of the account but its own ancestors. So nobody may run a door command by hand while the job runs.
 - Limits for each process: 4 GiB more address space than the script has, 300 seconds of CPU time, no core file.
