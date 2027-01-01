@@ -17,12 +17,16 @@ import (
 type ledger struct {
 	dir                   string
 	perTask, perDay, open int
+	settle                time.Duration // So long after its last attempt a task keeps its place.
 }
+
+var errOff = refuse("off", "the door is switched off")
 
 type state struct {
 	Attempts []attempt         `json:"attempts"`
 	Open     []string          `json:"open"`
 	Branches map[string]branch `json:"branches"`
+	Full     int64             `json:"full"` // When all places were last found taken.
 }
 
 // branch is where the door left a task's branch, and the commit that it is about to push; empty means none.
@@ -39,7 +43,7 @@ type attempt struct {
 // checkOff refuses when the off file is there, and when that cannot be seen.
 func checkOff(file string) error {
 	if _, err := os.Lstat(file); err == nil {
-		return refuse("off", "the door is switched off")
+		return errOff
 	} else if folder, folderErr := os.Stat(filepath.Dir(file)); !errors.Is(err, fs.ErrNotExist) || folderErr != nil || !folder.IsDir() {
 		return refuse("off", "it cannot be seen whether the door is switched off")
 	}
@@ -73,26 +77,55 @@ func (l ledger) attempt(project, task string, now time.Time) error {
 		case len(s.Attempts) >= l.perDay:
 			return refuse("limits", "%d attempts in 24 hours", len(s.Attempts))
 		}
+		// Else GitHub would be asked about all of them for each request.
+		if len(s.Open) >= l.open && !slices.Contains(s.Open, key) && l.recent(s.Full, now) {
+			return errFull(s)
+		}
 		s.Attempts = append(s.Attempts, attempt{key, now.Unix()})
 		return nil
 	})
 }
 
-// take gives the task one of the places for open PRs. When there is none left, those of the tasks that are done are free again.
-func (l ledger) take(key string, done func(key string) bool) error {
-	return l.update(func(s *state) error {
+// take gives the task one of the places for open PRs. When there is none left, those of the tasks that are done are free again. Without a place nothing is pushed, so the attempt does not count.
+func (l ledger) take(key string, now time.Time, done func(key string) bool) error {
+	var full error // Not an error of the change: what was freed is saved.
+	err := l.update(func(s *state) error {
 		if slices.Contains(s.Open, key) {
 			return nil
 		}
 		if len(s.Open) >= l.open {
-			s.Open = slices.DeleteFunc(s.Open, done)
+			s.Open = slices.DeleteFunc(s.Open, func(key string) bool {
+				// GitHub may not show yet what a push has made whose answer was lost.
+				return !slices.ContainsFunc(s.Attempts, func(a attempt) bool { return a.Task == key && l.recent(a.Time, now) }) && done(key)
+			})
 		}
 		if len(s.Open) >= l.open {
-			return refuse("limits", "%d tasks have an open PR, or may have one", len(s.Open))
+			full, s.Full = errFull(s), now.Unix()
+			for i, a := range slices.Backward(s.Attempts) {
+				if a.Task == key {
+					s.Attempts = slices.Delete(s.Attempts, i, i+1)
+					break
+				}
+			}
+			return nil
 		}
 		s.Open = append(s.Open, key)
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return full
+}
+
+func errFull(s *state) error {
+	return refuse("limits", "%d tasks have an open PR, or may have one", len(s.Open))
+}
+
+// recent is false for a time in the future: a clock that was ahead must not keep a place.
+func (l ledger) recent(then int64, now time.Time) bool {
+	age := now.Sub(time.Unix(then, 0))
+	return age >= 0 && age < l.settle
 }
 
 // closed frees the place of a task whose PR is closed or merged.

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"flag"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func command(allowed *regexp.Regexp, args ...string) (int, string) {
@@ -20,11 +22,24 @@ func command(allowed *regexp.Regexp, args ...string) (int, string) {
 
 func TestDefaultLimits(t *testing.T) {
 	flags := flag.NewFlagSet("", flag.ContinueOnError)
-	pushCommand(flags, nil)
-	for name, want := range map[string]string{"per-task": "12", "per-day": "30", "open": "4"} {
+	runCommand(flags, nil, nil)
+	for name, want := range map[string]string{"per-task": "12", "per-day": "30", "open": "4", "settle": "10m0s", "packs": "20", "max-bytes": "1073741824"} {
 		if got := flags.Lookup(name).DefValue; got != want {
 			t.Errorf("%s: %s, not %s", name, got, want)
 		}
+	}
+}
+
+func TestTimesFitTogether(t *testing.T) {
+	ending, output := shares(defaultGrace)
+	if ending <= defaultGrace/2 || ending+2*output > defaultGrace { // A request that hangs takes half, see runner.handle.
+		t.Errorf("%s and twice %s of %s", ending, output, defaultGrace)
+	}
+	if 2*waitDelay >= defaultGrace/2 {
+		t.Errorf("git is waited for %s", waitDelay)
+	}
+	if one, all := wholeLimit("push", time.Minute), wholeLimit("run", time.Minute); one != time.Minute || all != 5*time.Minute {
+		t.Errorf("limits: %s, %s", one, all)
 	}
 }
 
@@ -126,6 +141,21 @@ func TestFetch(t *testing.T) {
 	fetch("fetched")
 	left(0)
 	main(f.clone, big)
+
+	f.write("clones/demo.git/objects/pack/.tmp-1-pack-x.pack", "")
+	fetch("fetched")
+	if files, _ := filepath.Glob(f.clone + "/objects/pack/.tmp-*"); len(files) != 0 {
+		t.Errorf("left: %q", files)
+	}
+	for _, path := range []string{f.clone, f.clone + "/objects", f.clone + "/objects/pack"} {
+		if err := errors.Join(os.Rename(path, f.dir+"/real"), os.Symlink(f.dir+"/real", path)); err != nil {
+			t.Fatal(err)
+		}
+		fetch("refused: fetch: the clone has something else in place of a folder")
+		if err := errors.Join(os.Remove(path), os.Rename(f.dir+"/real", path)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	f.run(f.remote, "", "update-ref", "refs/heads/main", f.base)
 	fetch(refused)

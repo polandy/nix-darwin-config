@@ -24,6 +24,8 @@ type runner struct {
 	owner         uint
 	words, child  []string // child starts the door's program, in a sandbox.
 	in, out, work string
+	bundles       string        // Main of each project, for the judge.
+	packs         int           // So many in a clone are not joined yet.
 	limit         time.Duration // For each request.
 	grace         time.Duration
 	log           io.Writer
@@ -40,6 +42,8 @@ func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
 	flags.Var((*pathFlag)(&r.work), "work", "the door's own folder, on the same volume as -in")
 	flags.Var((*pathFlag)(&r.in), "in", "folder where requests arrive")
 	flags.Var((*pathFlag)(&r.out), "out", "folder for the answers")
+	flags.Var((*pathFlag)(&r.bundles), "main", "folder for a bundle of each project's main, on the same volume as -state")
+	flags.IntVar(&r.packs, "packs", maxPacks, "so many packs in a clone are not joined yet")
 	return func(ctx context.Context, _ string) (string, error) {
 		self, err := os.Executable()
 		if err != nil {

@@ -32,7 +32,8 @@ type repo struct {
 	git, dir string
 	most     int // Bytes of output; 0 means maxOutput.
 	env      []string
-	shared   bool // Git stays in the door's own process group, for a caller that ends all of it.
+	to       *os.File // Git writes its output there instead.
+	shared   bool     // Git stays in the door's own process group, for a caller that ends all of it.
 }
 
 func (r repo) upTo(most int) repo {
@@ -70,6 +71,9 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 	cmd.Stdin = bytes.NewReader(stdin)
 	out := capped{most: cmp.Or(r.most, maxOutput)}
 	cmd.Stdout = &out
+	if r.to != nil {
+		cmd.Stdout = r.to
+	}
 	err := cmd.Run()
 	return out.data.Bytes(), err
 }

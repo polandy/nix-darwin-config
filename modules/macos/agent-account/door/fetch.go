@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -36,13 +39,22 @@ func (f fetcher) fetch(ctx context.Context, project string) error {
 		return err
 	}
 	clone := repo{ctx: ctx, git: f.git, dir: filepath.Join(f.clones, project+".git")}
+	pack := filepath.Join(clone.dir, "objects", "pack")
+	for _, dir := range []string{clone.dir, filepath.Dir(pack), pack} {
+		if info, err := os.Lstat(dir); err == nil && !info.IsDir() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return refuse("fetch", "the clone has something else in place of a folder")
+		}
+	}
 	if _, err := clone.run(nil, "init", "--quiet", "--bare", "--object-format=sha1", "--template="); err != nil {
 		return clone.refuse("fetch", "the clone cannot be made")
 	}
-	// What an interrupted fetch left.
-	left, _ := filepath.Glob(filepath.Join(clone.dir, "objects", "pack", "tmp_*"))
-	for _, file := range left {
-		if os.Remove(file) != nil {
+	files, err := os.ReadDir(pack)
+	if err != nil {
+		return refuse("fetch", "the clone cannot be read")
+	}
+	for _, file := range files {
+		// What an interrupted fetch or repack left.
+		if name := file.Name(); (strings.HasPrefix(name, "tmp_") || strings.HasPrefix(name, ".tmp-")) && os.Remove(filepath.Join(pack, name)) != nil {
 			return refuse("fetch", "the rest of an earlier one cannot be removed")
 		}
 	}

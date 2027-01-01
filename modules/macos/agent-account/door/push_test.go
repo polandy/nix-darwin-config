@@ -215,7 +215,7 @@ func TestPullIsRefused(t *testing.T) {
 			t.Parallel()
 			f := newPush(t)
 			test.change(f)
-			expect(t, f.p.ledger.take("demo/kind-panda", nil), "")
+			expect(t, f.p.ledger.take("demo/kind-panda", noon, nil), "")
 			expect(t, f.push(), test.want)
 			f.expectBranch(map[bool]string{true: f.tip}[test.pushed])
 			f.expectLog()
@@ -256,7 +256,7 @@ func TestPlaceIsFreed(t *testing.T) {
 			f.write("projects.json", `{"demo": "owner/demo", "second": "owner/second"}`)
 			held := []string{test.key, "demo/b", "demo/c", "demo/d"}
 			for _, key := range held {
-				expect(t, f.p.ledger.take(key, nil), "")
+				expect(t, f.p.ledger.take(key, noon, nil), "")
 			}
 			for _, task := range []string{"b", "c", "d"} {
 				f.pulls["owner:agent/"+task] = pullJSON(2, task, "open", "main")
@@ -292,6 +292,38 @@ func TestPlaceIsFreed(t *testing.T) {
 			expectOpen(t, f.p.ledger, held...)
 		})
 	}
+}
+
+// While all places are taken, GitHub is asked once in ten minutes, not for every request.
+func TestFullIsRemembered(t *testing.T) {
+	f := newPush(t)
+	for _, task := range []string{"a", "b", "c", "d"} {
+		expect(t, f.p.ledger.take("demo/"+task, noon, nil), "")
+		f.pulls["owner:agent/"+task] = pullJSON(2, task, "open", "main")
+	}
+	calls, answer, now := 0, f.answer, noon
+	f.answer = func(w http.ResponseWriter, r *http.Request) { calls++; answer(w, r) }
+	f.fault = func(http.ResponseWriter, *http.Request) bool { calls++; return false }
+	f.p.now = func() time.Time { return now }
+	for i, want := range []int{10, 10, 20, 30} {
+		now = noon.Add([]time.Duration{0, 10*time.Minute - time.Second, 10 * time.Minute, 0}[i]) // Back at last: a time in the future counts for nothing.
+		expect(t, f.push(), "refused: limits: 4 tasks have an open PR, or may have one")
+		if calls != want {
+			t.Errorf("%d: %d calls, not %d", i, calls, want)
+		}
+	}
+	f.pulls["owner:agent/a"] = ""
+	ctx, cancel := context.WithCancel(t.Context())
+	now, f.ctx = noon.Add(time.Hour), ctx
+	f.fault = func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Query().Get("head") != ours { // The question about the places.
+			cancel()
+		}
+		return false
+	}
+	expect(t, f.push(), "refused: time: it took too long or was stopped")
+	f.ctx, f.fault = t.Context(), nil
+	expect(t, f.push(), "")
 }
 
 // The PR is not made, or made without the door hearing of it: the next run does only what is missing.
@@ -368,14 +400,16 @@ func TestPushCommandEnds(t *testing.T) {
 	if got := f.command(silent, "-timeout", "1ms", "-grace", "1ms"); got != want {
 		t.Errorf("without input: %s", got)
 	}
-	// SIGTERM to the door alone ends git, which waits for a writer that never comes.
+	// A signal to the door alone ends git, which waits for a writer that never comes.
 	if err := syscall.Mkfifo(f.dir+"/never", 0o600); err != nil {
 		t.Fatal(err)
 	}
 	passed := strings.NewReplacer("TIP", f.tip, "DIR", f.dir).Replace(f.door())
-	f.onGit("kill -TERM $PPID; read x < " + f.dir + "/never")
-	if got := f.command(strings.NewReader(passed)); got != want {
-		t.Errorf("stopped: %s", got)
+	for _, signal := range []string{"TERM", "INT", "HUP", "QUIT"} {
+		f.onGit("kill -" + signal + " $PPID; read x < " + f.dir + "/never")
+		if got := f.command(strings.NewReader(passed)); got != want {
+			t.Errorf("%s: %s", signal, got)
+		}
 	}
 }
 

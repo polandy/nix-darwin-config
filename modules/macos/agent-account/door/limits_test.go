@@ -13,7 +13,7 @@ var noon = time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 
 func newLedger(t *testing.T) ledger {
 	t.Helper()
-	l := ledger{dir: t.TempDir() + "/state", perTask: 12, perDay: 30, open: 4}
+	l := ledger{dir: t.TempDir() + "/state", perTask: 12, perDay: 30, open: 4, settle: 10 * time.Minute}
 	if err := l.create(); err != nil {
 		t.Fatal(err)
 	}
@@ -57,13 +57,51 @@ func TestLimitPerDay(t *testing.T) {
 func TestLimitOfOpenTasks(t *testing.T) {
 	l := newLedger(t)
 	for _, task := range []string{"a", "b", "c", "d"} {
-		expect(t, l.take("demo/"+task, nil), "")
+		expect(t, l.take("demo/"+task, noon, nil), "")
 	}
-	expect(t, l.take("demo/e", func(string) bool { return false }), "refused: limits: 4 tasks have an open PR, or may have one")
-	expect(t, l.take("demo/a", nil), "")
+	const full = "refused: limits: 4 tasks have an open PR, or may have one"
+	expect(t, l.take("demo/e", noon, func(string) bool { return false }), full)
+	expect(t, l.take("demo/a", noon, nil), "")
 	expect(t, l.closed("demo", "b"), "")
-	expect(t, l.take("demo/e", nil), "")
+	expect(t, l.take("demo/e", noon, nil), "")
 	expectOpen(t, l, "demo/a", "demo/c", "demo/d", "demo/e")
+	// What is freed stays free, even when that is not enough.
+	l.open = 2
+	expect(t, l.take("demo/f", noon, func(key string) bool { return key < "demo/d" }), "refused: limits: 2 tasks have an open PR, or may have one")
+	expectOpen(t, l, "demo/d", "demo/e")
+}
+
+// Only who has no place, and only while there is none.
+func TestFullStopsNoOthers(t *testing.T) {
+	const full = "refused: limits: 1 tasks have an open PR, or may have one"
+	l := newLedger(t)
+	l.open = 1
+	expect(t, l.take("demo/a", noon, nil), "")
+	expect(t, l.take("demo/b", noon, func(string) bool { return false }), full)
+	expect(t, l.attempt("demo", "b", noon), full)
+	expect(t, l.attempt("demo", "a", noon), "")
+	expect(t, l.closed("demo", "a"), "")
+	expect(t, l.attempt("demo", "b", noon), "")
+}
+
+// A PR may be there that GitHub does not show yet; and who gets no place has made no attempt.
+func TestPlaceIsKeptAtFirst(t *testing.T) {
+	l := newLedger(t)
+	l.open, l.perTask = 1, 1
+	done := func(string) bool { return true }
+	expect(t, l.attempt("demo", "a", noon), "")
+	expect(t, l.take("demo/a", noon, nil), "")
+	for range 2 {
+		expect(t, l.attempt("demo", "b", noon), "")
+		expect(t, l.take("demo/b", noon.Add(10*time.Minute-time.Second), done), "refused: limits: 1 tasks have an open PR, or may have one")
+	}
+	expect(t, l.attempt("demo", "a", noon), "refused: limits: 1 attempts for this task in 24 hours")
+	expect(t, l.take("demo/b", noon.Add(10*time.Minute), done), "")
+	expectOpen(t, l, "demo/b")
+	// An attempt of a clock that was ahead keeps nothing.
+	expect(t, l.attempt("demo", "b", noon.Add(time.Hour)), "")
+	expect(t, l.take("demo/c", noon, done), "")
+	expectOpen(t, l, "demo/c")
 }
 
 func expectOpen(t *testing.T, l ledger, want ...string) {

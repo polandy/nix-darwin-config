@@ -48,6 +48,7 @@ func publisherFlags(flags *flag.FlagSet) *publisher {
 	flags.IntVar(&p.ledger.perTask, "per-task", 12, "attempts for one task in 24 hours")
 	flags.IntVar(&p.ledger.perDay, "per-day", 30, "attempts in 24 hours")
 	flags.IntVar(&p.ledger.open, "open", 4, "tasks with an open PR")
+	flags.DurationVar(&p.ledger.settle, "settle", 10*time.Minute, "how long after its last attempt a task keeps its place in any case")
 	return p
 }
 
@@ -119,8 +120,9 @@ func (p publisher) push(ctx context.Context, res result) (number int, err error)
 	if len(pulls) > 1 || len(pulls) == 1 && pulls[0].Base.Ref != "main" {
 		return 0, refuse("pr", "there is one into another branch than main")
 	}
-	if err := p.ledger.take(res.Project+"/"+res.Task, func(key string) bool { return p.hasNoOpenPull(ctx, key) }); err != nil {
-		if ctx.Err() != nil {
+	if err := p.ledger.take(res.Project+"/"+res.Task, p.now(), func(key string) bool { return p.hasNoOpenPull(ctx, key) }); err != nil {
+		if ctx.Err() != nil { // GitHub was not asked about all of them, so the next try asks again.
+			p.ledger.update(func(s *state) error { s.Full = 0; return nil })
 			return 0, refuse("time", tooLong)
 		}
 		return 0, err
