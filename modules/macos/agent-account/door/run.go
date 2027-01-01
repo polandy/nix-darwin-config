@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -84,6 +85,9 @@ func (r *runner) check(ctx context.Context, file string, req request, quarantine
 	out := capped{most: maxResult}
 	cmd.Stdout = &out
 	err := cmd.Run()
+	if cmd.Process != nil {
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // What it left running.
+	}
 	if ctx.Err() != nil {
 		return result{}, refuse("time", tooLong)
 	}

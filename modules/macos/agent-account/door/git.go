@@ -99,17 +99,21 @@ func (r repo) refuse(rule, format string, args ...any) error {
 	return refuse(rule, format, args...)
 }
 
-// unpack makes the repository, with the objects of main at hand. Not `git fetch`: from a bundle it skips fsck.
-func (r repo) unpack(main repo, pack []byte) error {
-	if os.Mkdir(r.dir, 0o700) != nil {
-		return refuse("pack", "the quarantine exists or cannot be made")
+// create makes the repository, which reads the objects of another one, but not its configuration.
+func (r repo) create(other string) error {
+	if err := os.Mkdir(r.dir, 0o700); err != nil {
+		return err
 	}
 	if _, err := r.run(nil, "init", "--quiet", "--bare", "--object-format=sha1", "--template="); err != nil {
-		return r.refuse("pack", "the quarantine cannot be made")
+		return err
 	}
-	alternates := filepath.Join(r.dir, "objects", "info", "alternates")
-	if os.WriteFile(alternates, []byte(filepath.Join(main.dir, "objects")+"\n"), 0o600) != nil {
-		return refuse("pack", "the quarantine cannot be made")
+	return os.WriteFile(filepath.Join(r.dir, "objects", "info", "alternates"), []byte(filepath.Join(other, "objects")+"\n"), 0o600)
+}
+
+// unpack makes the repository, with the objects of main at hand. Not `git fetch`: from a bundle it skips fsck.
+func (r repo) unpack(main repo, pack []byte) error {
+	if r.create(main.dir) != nil {
+		return r.refuse("pack", "the quarantine exists or cannot be made")
 	}
 	if _, err := r.run(pack, "index-pack", "--strict=badFilemode=error", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(maxRequest)); err != nil {
 		return r.refuse("pack", "git index-pack --strict does not accept it")

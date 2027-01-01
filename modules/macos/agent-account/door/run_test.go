@@ -145,37 +145,71 @@ func TestRequestIsChanged(t *testing.T) {
 	}
 }
 
-// A stopped run ends the check together with its git and git's helpers; the helper holds the pipe until it ends.
+// The check wrote the quarantine; nothing in it may make the push start a program.
+func TestQuarantineIsNotTrusted(t *testing.T) {
+	f := newRun(t)
+	f.write("ext", "#!/bin/sh\n: > "+f.dir+"/started\n")
+	if err := os.Chmod(f.dir+"/ext", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.onCheck(`"$@"; printf '[protocol "ext"]\nallow = always\n[url "ext::` + f.dir + `/ext "]\ninsteadOf = file://\n' | tee -a ` + f.r.work + "/check-*/quarantine/config > " + f.dir + "/planted; exit")
+	f.try("")
+	if data, err := os.ReadFile(f.dir + "/planted"); err != nil || len(data) == 0 {
+		t.Fatalf("nothing was planted: %v", err)
+	}
+	if _, err := os.Stat(f.dir + "/started"); err == nil {
+		t.Error("the push started a program of the check")
+	}
+}
+
+// waits returns shell code for a process that waits with a helper, and a way to see that both have ended: they hold the pipe until then.
+func (f *runFixture) waits(started func()) (code string, ended func()) {
+	pipe, never := f.dir+"/pipe", f.dir+"/never"
+	if err := errors.Join(syscall.Mkfifo(pipe, 0o600), syscall.Mkfifo(never, 0o600)); err != nil {
+		f.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		file, _ := os.Open(pipe)
+		file.Read(make([]byte, 1))
+		started()
+		io.ReadAll(file)
+		close(done)
+	}()
+	return "(exec > /dev/null 3> " + pipe + "; echo >&3; read x < " + never + ") &", func() {
+		f.Helper()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second): // Only when the test fails.
+			f.Error("git or a helper goes on")
+			if file, err := os.OpenFile(never, os.O_RDWR, 0); err == nil {
+				file.Close()
+			}
+		}
+	}
+}
+
 func TestCheckEnds(t *testing.T) {
 	for _, call := range []string{"merge-base", "index-pack"} { // In the clone, in the quarantine.
 		t.Run(call, func(t *testing.T) {
 			f := newRun(t)
-			pipe, never := f.dir+"/pipe", f.dir+"/never"
-			if err := errors.Join(syscall.Mkfifo(pipe, 0o600), syscall.Mkfifo(never, 0o600)); err != nil {
-				t.Fatal(err)
-			}
 			ctx, cancel := context.WithCancel(t.Context())
 			f.ctx = ctx
-			ended := make(chan struct{})
-			go func() {
-				file, _ := os.Open(pipe)
-				file.Read(make([]byte, 1))
-				cancel()
-				io.ReadAll(file)
-				close(ended)
-			}()
-			f.onGit(`case "$*" in *" ` + call + ` "*) (exec 3> ` + pipe + "; echo >&3; read x < " + never + ") & read x < " + never + ";; esac")
+			code, ended := f.waits(cancel)
+			f.onGit(`case "$*" in *" ` + call + ` "*) ` + code + " read x < " + f.dir + "/never;; esac")
 			f.try("refused: time: it took too long or was stopped")
-			select {
-			case <-ended:
-			case <-time.After(10 * time.Second): // Only when the test fails.
-				t.Error("git or its helper goes on")
-				if file, err := os.OpenFile(never, os.O_RDWR, 0); err == nil {
-					file.Close()
-				}
-			}
+			ended()
 		})
 	}
+	t.Run("leftover", func(t *testing.T) {
+		f := newRun(t)
+		started := make(chan struct{})
+		code, ended := f.waits(func() { close(started) })
+		f.onCheck(code)
+		f.try("")
+		<-started
+		ended()
+	})
 }
 
 func TestRunCommand(t *testing.T) {

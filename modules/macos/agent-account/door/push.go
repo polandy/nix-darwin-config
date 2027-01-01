@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -65,10 +66,6 @@ func (p publisher) push(ctx context.Context, res result) (number int, err error)
 	if !commitHash.MatchString(res.Commit) {
 		return 0, refuse("branch", "the commit is not a hash")
 	}
-	git := repo{ctx: ctx, git: p.git, dir: res.Quarantine}
-	if _, err := git.run(nil, "cat-file", "-e", res.Commit+"^{commit}"); err != nil {
-		return 0, git.refuse("result", "its quarantine is gone or does not have the commit")
-	}
 	// One push at a time, or the state could miss where the branch is. Every push has the key file, so that is the lock.
 	key, err := os.Open(p.app.key)
 	if err != nil {
@@ -80,6 +77,15 @@ func (p publisher) push(ctx context.Context, res result) (number int, err error)
 		return 0, err
 	}
 	defer free(&err)
+	// The check wrote the quarantine: its configuration could start a program, which would get the token.
+	git := repo{ctx: ctx, git: p.git, dir: filepath.Join(p.ledger.dir, "push")}
+	defer os.RemoveAll(git.dir)
+	if os.RemoveAll(git.dir) != nil || git.create(res.Quarantine) != nil {
+		return 0, git.refuse("state", "the repository for the push cannot be made")
+	}
+	if _, err := git.run(nil, "cat-file", "-e", res.Commit+"^{commit}"); err != nil {
+		return 0, git.refuse("result", "its quarantine is gone or does not have the commit")
+	}
 	if err := p.ledger.attempt(res.Project, res.Task, p.now()); err != nil {
 		return 0, err
 	}

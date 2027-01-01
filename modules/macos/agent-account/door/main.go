@@ -116,7 +116,7 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	// Git is in another process group, so a signal to the door's does not reach it.
+	// Git, or the child of run, is in another process group, so a signal to the door's does not reach it.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	result, err := do(ctx, flags.Arg(0))
