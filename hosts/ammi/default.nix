@@ -54,7 +54,7 @@
   # Scraped by the Prometheus on the nuc (docs/user/ammi.md).
   my.nodeExporter.enable = true;
 
-  # Trying out Switch games as native Mac apps; Ollama is stopped while playing (docs/user/nxnative.md).
+  # Trying out Switch games as native Mac apps; if Ollama is on, stop it while playing (docs/user/nxnative.md).
   my.nxnative.enable = true;
 
   # Limits, memory plan and measurements in docs/user/ammi.md.

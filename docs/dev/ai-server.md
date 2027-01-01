@@ -1,10 +1,10 @@
 # AI server (Mac Studio, host `amst`)
 
-A headless Mac Studio with 256 GB unified memory. First step: it serves the same chat model as `ammi`, with the same modules, so that a client moves over by changing one address. It has not run on the hardware yet.
+A headless Mac Studio with 256 GB unified memory. It serves every local model on the LAN: the coding model, the chat model and embeddinggemma. The Mac mini `ammi` did that before, with the same modules.
 
 | Step | State |
 |------|-------|
-| Ollama with ammi's chat model, reached over the LAN | This configuration |
+| Ollama with the coding model, the chat model and embeddinggemma, reached over the LAN | This configuration |
 | ComfyUI for images, used by other programs through its API | This configuration |
 | A second engine for a local coding model (oMLX is the candidate) | Later; memory and disk are kept free for it |
 | `my.aiServer`: MLX behind LiteLLM, exposed through Tailscale | [Parked](#parked-myaiserver) |

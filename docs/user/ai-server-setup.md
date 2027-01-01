@@ -1,6 +1,6 @@
 # AI server setup (Mac Studio, host `amst`)
 
-Sets up `amst` as a headless Ollama server on the LAN, with the same chat model as [ammi](./ammi.md), and with [ComfyUI](./comfyui.md) for images. Background, memory plan and what is parked: [docs/dev/ai-server.md](../dev/ai-server.md).
+Sets up `amst` as a headless Ollama server on the LAN, with the chat model [ammi](./ammi.md) served before, and with [ComfyUI](./comfyui.md) for images. Background, memory plan and what is parked: [docs/dev/ai-server.md](../dev/ai-server.md).
 
 ## 1. macOS setup assistant (screen + keyboard)
 
@@ -58,7 +58,7 @@ ComfyUI still needs its models: [first start](./comfyui.md#first-start).
 
 ## 4. Move the clients
 
-In each client, replace ammi's address with `http://<amst-ip>:11434`; the model name stays the same. A client that also uses embeddings needs that model first: `ollama pull embeddinggemma` on `amst`. To go back, enter the old address again.
+In each client, replace ammi's address with `http://<amst-ip>:11434`; the model name stays the same. A client that also uses embeddings needs that model first: `ollama pull embeddinggemma` on `amst`. To go back, turn ammi's Ollama on again ([how](./ammi.md#back-to-workers)) and enter the old address.
 
 ## Operation
 
