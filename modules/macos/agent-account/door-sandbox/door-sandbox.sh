@@ -9,7 +9,7 @@ confine() { # confine <profile> <folder> <name>=<value>... -- <command>...: beco
   while [ "$1" != -- ]; do params+=(-D "$1"); shift; done
   shift
   text=$(cat "$PROFILES/base.sb" "$PROFILES/$profile.sb") || die "a profile is missing"
-  # The address space starts at hundreds of GiB on macOS, so the limit is what this process has and 4 GiB more.
+  # The address space starts at hundreds of GiB on macOS, so the limit is what a shell has and 4 GiB more.
   { size=$("$PS" -o vsz= -p "$BASHPID") && ulimit -v $((size + 4 * 1024 * 1024)) && ulimit -c 0 && ulimit -t 300; } || die "the limits cannot be set"
   exec "$SANDBOX_EXEC" "${params[@]}" -p "$text" "$@"
 }
@@ -47,6 +47,7 @@ case $command in
     dir=${1-}
     dir=${dir#--git-dir=}
     [[ ${1-} = --git-dir=* && ($dir = "$STATE/push" || $dir =~ ^"$CLONES"/[a-z0-9-]+\.git$) ]] || die "not a repository of the door"
+    [ -O "$STATE" ] || die "only for the door's account: it ends all else that the account runs"
     # What a check left running outside of its process group. Not the door itself: pkill spares its ancestors.
     rc=0
     "$PKILL" -KILL -U "$EUID" || rc=$?

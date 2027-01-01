@@ -88,7 +88,8 @@ as_door git bundle list-heads "$D/state/half" | grep refs/heads/main
 # What a check left running ends with the next git.
 peek=$(grep -o '/nix/store/[^:"]*-door-peek/bin' "$sandbox")/door-peek
 coproc LEFT { as_door "$peek" hold; }
-left=$! # LEFT_PID goes with the process.
+left=$! input=${LEFT[1]} # LEFT goes with the process.
 read -r _ <&"${LEFT[0]}"
 as_door "$sandbox" git --git-dir="$D/clones/own.git" rev-parse main
+exec {input}>&- # If it is still there, it ends by itself now, with 0.
 if wait "$left"; then exit 1; fi

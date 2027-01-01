@@ -1,9 +1,9 @@
 (version 1)
 (deny default)
 (import "system.sb")
-; This allows more than the door needs. What it allows by name only a rule with a name takes back.
-; Each of the first two alone shows the environment of every process of the account, git's token included; version 1 allows process-info* by default.
+; Each of the first two alone would show git's token in the environment of its process; version 1 allows process-info* by default.
 (deny sysctl-read process-info* network*)
+; What system.sb allows by name only a rule with a name takes back.
 (deny mach-lookup (global-name-prefix "") (local-name-prefix "") (xpc-service-name-prefix ""))
 (deny network-outbound (literal "/private/var/run/syslog"))
 (allow sysctl-read
