@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,7 +67,7 @@ func startsWith(path, text string) bool {
 	defer file.Close()
 	start := make([]byte, len(text))
 	_, err = io.ReadFull(file, start)
-	return err == nil && bytes.Equal(start, []byte(text))
+	return err == nil && string(start) == text
 }
 
 // show gives a complete file its name, readable for the folder's group.

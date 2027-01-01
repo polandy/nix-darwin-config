@@ -34,7 +34,7 @@ type runner struct {
 }
 
 func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
-	r := runner{publisher: publisherFlags(flags), log: os.Stderr, packs: maxPacks}
+	r := runner{publisher: publisherFlags(flags), log: os.Stderr}
 	flags.UintVar(&r.owner, "owner", 0, "uid that must own the request files")
 	flags.Uint64Var(&r.fetcher.most, "max-bytes", maxFetch, "size of what one fetch may bring")
 	flags.Var((*pathsFlag)(&r.words), "words", "file with private words, one per line; may be given more than once")
@@ -43,6 +43,7 @@ func runCommand(flags *flag.FlagSet, limit, grace *time.Duration) action {
 	flags.Var((*pathFlag)(&r.in), "in", "folder where requests arrive")
 	flags.Var((*pathFlag)(&r.out), "out", "folder for the answers")
 	flags.Var((*pathFlag)(&r.bundles), "main", "folder for a bundle of each project's main")
+	flags.IntVar(&r.packs, "packs", maxPacks, "so many packs in a clone are not joined yet")
 	return func(ctx context.Context, _ string) (string, error) {
 		self, err := os.Executable()
 		if err != nil {

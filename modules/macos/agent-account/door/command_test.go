@@ -22,8 +22,8 @@ func command(allowed *regexp.Regexp, args ...string) (int, string) {
 
 func TestDefaultLimits(t *testing.T) {
 	flags := flag.NewFlagSet("", flag.ContinueOnError)
-	pushCommand(flags, nil)
-	for name, want := range map[string]string{"per-task": "12", "per-day": "30", "open": "4"} {
+	runCommand(flags, nil, nil)
+	for name, want := range map[string]string{"per-task": "12", "per-day": "30", "open": "4", "settle": "10m0s", "packs": "20", "max-bytes": "1073741824"} {
 		if got := flags.Lookup(name).DefValue; got != want {
 			t.Errorf("%s: %s, not %s", name, got, want)
 		}

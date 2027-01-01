@@ -97,7 +97,6 @@ func TestRunEmptiesTheFolder(t *testing.T) {
 // A good request that comes while others are at work, under the name of an entry that is to be removed.
 func TestRunKeepsNewRequest(t *testing.T) {
 	f := newRun(t)
-	// The folder is not to be moved out of -in, like one of another account.
 	if err := errors.Join(os.Symlink("/none", f.r.in+"/two.req"), os.Mkdir(f.r.in+"/three.req", 0o555)); err != nil {
 		t.Fatal(err)
 	}
