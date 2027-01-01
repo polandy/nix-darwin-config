@@ -21,7 +21,19 @@ type publisher struct {
 
 // pushCommand has no flag for the request or the quarantine: both come from the result of the check, on standard input.
 func pushCommand(flags *flag.FlagSet, in io.Reader) action {
-	p := publisher{app: app{owner: os.Getuid()}, now: time.Now}
+	p := publisherFlags(flags)
+	return func(ctx context.Context, _ string) (string, error) {
+		res, err := readResult(ctx, in)
+		if err != nil {
+			return "", err
+		}
+		number, err := p.push(ctx, res)
+		return fmt.Sprintf("PR %d\n", number), err
+	}
+}
+
+func publisherFlags(flags *flag.FlagSet) *publisher {
+	p := &publisher{app: app{owner: os.Getuid()}, now: time.Now}
 	flags.Var((*pathFlag)(&p.projects), "projects", "JSON file, project to GitHub repository")
 	flags.Var((*pathFlag)(&p.git), "git", "git's path")
 	flags.Var((*pathFlag)(&p.off), "off", "file that switches the door off when it exists")
@@ -34,14 +46,7 @@ func pushCommand(flags *flag.FlagSet, in io.Reader) action {
 	flags.IntVar(&p.ledger.perTask, "per-task", 12, "attempts for one task in 24 hours")
 	flags.IntVar(&p.ledger.perDay, "per-day", 30, "attempts in 24 hours")
 	flags.IntVar(&p.ledger.open, "open", 4, "tasks with an open PR")
-	return func(ctx context.Context, _ string) (string, error) {
-		res, err := readResult(ctx, in)
-		if err != nil {
-			return "", err
-		}
-		number, err := p.push(ctx, res)
-		return fmt.Sprintf("PR %d\n", number), err
-	}
+	return p
 }
 
 // push publishes the commit as agent/<task> with its PR, and returns the PR's number. After any refusal it can be run again.

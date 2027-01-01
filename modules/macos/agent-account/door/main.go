@@ -38,6 +38,8 @@ type (
 	pathFlag    string
 	addressFlag string
 	idFlag      string
+	pathsFlag   []string // May be given more than once, or not at all.
+	commandFlag []string // One word each time; the first is a path.
 )
 
 func (p *pathFlag) String() string           { return string(*p) }
@@ -47,6 +49,18 @@ func (a *addressFlag) Set(text string) error { *a = addressFlag(text); return ni
 
 func (i *idFlag) String() string        { return string(*i) }
 func (i *idFlag) Set(text string) error { *i = idFlag(text); return nil }
+
+func (p *pathsFlag) String() string { return "" }
+func (p *pathsFlag) Set(text string) error {
+	if !filepath.IsAbs(text) {
+		return errors.New("not an absolute path")
+	}
+	*p = append(*p, text)
+	return nil
+}
+
+func (c *commandFlag) String() string        { return "" }
+func (c *commandFlag) Set(text string) error { *c = append(*c, text); return nil }
 
 // action is a command after its flags are read; it returns what to print.
 type action func(ctx context.Context, argument string) (string, error)
@@ -74,14 +88,16 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 		do, arguments = checkCommand(flags), 1
 	case "push":
 		do = pushCommand(flags, in)
+	case "run":
+		do, arguments = runCommand(flags, timeout), 1
 	default:
-		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project>, check <request file> or push")
+		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project>, check <request file>, push or run <request file>")
 		return 2
 	}
 	if flags.Parse(args[1:]) != nil {
 		return 2
 	}
-	valid := flags.NArg() == arguments && (command != "check" || filepath.IsAbs(flags.Arg(0)))
+	valid := flags.NArg() == arguments && (command != "check" && command != "run" || filepath.IsAbs(flags.Arg(0)))
 	flags.VisitAll(func(f *flag.Flag) {
 		switch value := f.Value.(type) {
 		case *pathFlag:
@@ -90,6 +106,8 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 			valid = valid && allowed.MatchString(string(*value))
 		case *idFlag:
 			valid = valid && appID.MatchString(string(*value))
+		case *commandFlag:
+			valid = valid && len(*value) > 0 && filepath.IsAbs((*value)[0])
 		}
 	})
 	if !valid {
@@ -126,13 +144,7 @@ func checkCommand(flags *flag.FlagSet) action {
 	flags.Var((*pathFlag)(&o.projects), "projects", "JSON file, project to GitHub repository")
 	flags.Var((*pathFlag)(&o.clones), "clones", "directory with the door's bare clone of each project, <project>.git")
 	flags.Var((*pathFlag)(&o.quarantine), "quarantine", "bare repository to make for the request; must not exist, stays for the caller")
-	flags.Func("words", "file with private words, one per line; may be given more than once", func(file string) error {
-		if !filepath.IsAbs(file) {
-			return errors.New("not an absolute path")
-		}
-		o.words = append(o.words, file)
-		return nil
-	})
+	flags.Var((*pathsFlag)(&o.words), "words", "file with private words, one per line; may be given more than once")
 	flags.Var((*pathFlag)(&o.git), "git", "git's path")
 	flags.Var((*pathFlag)(&o.off), "off", "file that switches the door off when it exists")
 	return func(ctx context.Context, file string) (string, error) {
@@ -168,7 +180,7 @@ func check(ctx context.Context, o options, file string) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	clone := repo{ctx: ctx, git: o.git, dir: filepath.Join(o.clones, req.Project+".git")}
+	clone := repo{ctx: ctx, git: o.git, dir: filepath.Join(o.clones, req.Project+".git"), shared: true}
 	// Once, so that every rule sees the same main.
 	out, err := clone.run(nil, "rev-parse", "--verify", "refs/heads/main^{commit}")
 	if err != nil {
@@ -178,7 +190,7 @@ func check(ctx context.Context, o options, file string) (request, error) {
 	if _, err := clone.run(nil, "merge-base", "--is-ancestor", base, tip); err != nil {
 		return request{}, clone.refuse("bundle", "its prerequisite is not a commit of main")
 	}
-	quarantine := repo{ctx: ctx, git: o.git, dir: o.quarantine}
+	quarantine := repo{ctx: ctx, git: o.git, dir: o.quarantine, shared: true}
 	if err := quarantine.unpack(clone, pack); err != nil {
 		return request{}, err
 	}

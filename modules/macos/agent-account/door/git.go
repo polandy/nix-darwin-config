@@ -28,6 +28,7 @@ type repo struct {
 	git, dir string
 	most     int // Bytes of output; 0 means maxOutput.
 	env      []string
+	shared   bool // Git stays in the door's own process group, for a caller that ends all of it.
 }
 
 func (r repo) upTo(most int) repo {
@@ -58,15 +59,22 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
 		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "LC_ALL=C",
 	}, r.env...)
-	// A group of its own: git's helpers, which have the token too, end with it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
+	if !r.shared {
+		endTogether(cmd)
+	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	out := capped{most: cmp.Or(r.most, maxOutput)}
 	cmd.Stdout = &out
 	err := cmd.Run()
 	return out.data.Bytes(), err
+}
+
+// endTogether gives the command a process group of its own, so that its helpers, which can have the token too, end with it.
+func endTogether(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 }
 
 // online allows the one protocol of the URL. The token goes through the environment, because everyone can read arguments.

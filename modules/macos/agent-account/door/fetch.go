@@ -8,6 +8,8 @@ import (
 	"syscall"
 )
 
+const maxFetch = 1 << 30
+
 type fetcher struct {
 	projects, clones, git, gitURL, off string
 	most                               uint64
@@ -20,7 +22,7 @@ func fetchCommand(flags *flag.FlagSet) action {
 	flags.Var((*pathFlag)(&f.git), "git", "git's path")
 	flags.Var((*addressFlag)(&f.gitURL), "git-url", "GitHub's address for git")
 	flags.Var((*pathFlag)(&f.off), "off", "file that switches the door off when it exists")
-	flags.Uint64Var(&f.most, "max-bytes", 1<<30, "size of what one fetch may bring")
+	flags.Uint64Var(&f.most, "max-bytes", maxFetch, "size of what one fetch may bring")
 	return func(ctx context.Context, project string) (string, error) { return "fetched\n", f.fetch(ctx, project) }
 }
 
