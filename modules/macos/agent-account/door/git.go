@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,7 +21,8 @@ const (
 	tooLong   = "it took too long or was stopped"
 	maxOutput = 32 << 20
 	maxCommit = 8 << 10
-	maxList   = 2 << 20 // Room for maxFiles paths of maxPath with all their folders.
+	maxPack   = 64 << 20 // Above maxRequest: index-pack adds the files of main that a thin pack builds on.
+	maxList   = 2 << 20  // Room for maxFiles paths of maxPath with all their folders.
 )
 
 // repo is a bare repository that the door made.
@@ -28,6 +31,7 @@ type repo struct {
 	git, dir string
 	most     int // Bytes of output; 0 means maxOutput.
 	env      []string
+	shared   bool // Git stays in the door's own process group, for a caller that ends all of it.
 }
 
 func (r repo) upTo(most int) repo {
@@ -58,15 +62,22 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
 		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "LC_ALL=C",
 	}, r.env...)
-	// A group of its own: git's helpers, which have the token too, end with it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
+	if !r.shared {
+		endTogether(cmd)
+	}
 	cmd.Stdin = bytes.NewReader(stdin)
 	out := capped{most: cmp.Or(r.most, maxOutput)}
 	cmd.Stdout = &out
 	err := cmd.Run()
 	return out.data.Bytes(), err
+}
+
+// endTogether gives the command a process group of its own, so that its helpers, which can have the token too, end with it.
+func endTogether(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 }
 
 // online allows the one protocol of the URL. The token goes through the environment, because everyone can read arguments.
@@ -92,7 +103,7 @@ func (r repo) refuse(rule, format string, args ...any) error {
 }
 
 // unpack makes the repository, with the objects of main at hand. Not `git fetch`: from a bundle it skips fsck.
-func (r repo) unpack(main repo, pack []byte) error {
+func (r repo) unpack(main repo, pack []byte, most int) error {
 	if os.Mkdir(r.dir, 0o700) != nil {
 		return refuse("pack", "the quarantine exists or cannot be made")
 	}
@@ -103,8 +114,42 @@ func (r repo) unpack(main repo, pack []byte) error {
 	if os.WriteFile(alternates, []byte(filepath.Join(main.dir, "objects")+"\n"), 0o600) != nil {
 		return refuse("pack", "the quarantine cannot be made")
 	}
-	if _, err := r.run(pack, "index-pack", "--strict=badFilemode=error", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(maxRequest)); err != nil {
+	if _, err := r.run(pack, "index-pack", "--strict=badFilemode=error", "--stdin", "--fix-thin", "--max-input-size="+strconv.Itoa(most)); err != nil {
 		return r.refuse("pack", "git index-pack --strict does not accept it")
 	}
 	return nil
+}
+
+// readPack takes the one pack of a quarantine as mere bytes. All else there is the word of the check, and could make git run or send more.
+func readPack(quarantine string) ([]byte, error) {
+	// A FIFO in place of a folder must not hold up the door: with "/." at the end the kernel opens nothing but a folder.
+	root, err := os.OpenRoot(quarantine + "/.")
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	folder, err := root.OpenFile("objects/pack", os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer folder.Close()
+	names, _ := folder.Readdirnames(10) // The pack and its index files.
+	names = slices.DeleteFunc(names, func(name string) bool { return !strings.HasSuffix(name, ".pack") })
+	if len(names) != 1 {
+		return nil, errors.New("not one pack")
+	}
+	// Root follows a link, though not to the outside.
+	file, err := root.OpenFile("objects/pack/"+names[0], os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxPack+1))
+	if err == nil && len(data) > maxPack {
+		err = errors.New("too big")
+	}
+	return data, err
 }

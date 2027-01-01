@@ -98,16 +98,19 @@ func newPush(t *testing.T) *pushFixture {
 	}
 	f.p = publisher{
 		ledger: newLedger(t), app: app{server.URL, "client", "7", f.dir + "/key.pem", os.Getuid()}, now: func() time.Time { return noon },
-		projects: f.dir + "/projects.json", off: f.dir + "/door-off", gitURL: "file://" + f.dir + "/github",
+		projects: f.dir + "/projects.json", clones: f.dir + "/clones", off: f.dir + "/door-off", gitURL: "file://" + f.dir + "/github",
 	}
 	f.onGit("")
 	return f
 }
 
+// Git and the check get an environment without PATH.
+var scriptHead = "#!/bin/sh\nPATH='" + os.Getenv("PATH") + "'\n"
+
 // onGit logs git's arguments and environment, and runs the shell code before each call.
 func (f *pushFixture) onGit(code string) {
 	f.p.git = f.dir + "/git"
-	f.write("git", "#!/bin/sh\nprintf '%s\\n' \"$@\" >> "+f.dir+"/arguments\nset >> "+f.dir+"/environment\n"+code+"\nexec "+f.git+" \"$@\"\n")
+	f.write("git", scriptHead+"printf '%s\\n' \"$@\" >> "+f.dir+"/arguments\nset >> "+f.dir+"/environment\n"+code+"\nexec "+f.git+" \"$@\"\n")
 	if err := os.Chmod(f.p.git, 0o755); err != nil {
 		f.Fatal(err)
 	}
@@ -321,7 +324,7 @@ func TestPullAfterCrash(t *testing.T) {
 // command runs the push as its command, and returns the exit code and the output.
 func (f *pushFixture) command(in io.Reader, more ...string) string {
 	var out bytes.Buffer
-	code := run(append([]string{"push", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off, "-key", f.p.app.key, "-state", f.p.ledger.dir,
+	code := run(append([]string{"push", "-projects", f.p.projects, "-clones", f.p.clones, "-git", f.p.git, "-off", f.p.off, "-key", f.p.app.key, "-state", f.p.ledger.dir,
 		"-api", f.p.app.api, "-git-url", f.p.gitURL, "-app", "client", "-installation", "7"}, more...), in, &out, regexp.MustCompile("^(file|http)://"))
 	return fmt.Sprintf("%d %s", code, &out)
 }
@@ -362,15 +365,16 @@ func TestPushCommandEnds(t *testing.T) {
 	const want = "1 refused: time: it took too long or was stopped\n"
 	f := newPush(t)
 	silent, _ := io.Pipe()
-	if got := f.command(silent, "-timeout", "1ms"); got != want {
+	if got := f.command(silent, "-timeout", "1ms", "-grace", "1ms"); got != want {
 		t.Errorf("without input: %s", got)
 	}
 	// SIGTERM to the door alone ends git, which waits for a writer that never comes.
 	if err := syscall.Mkfifo(f.dir+"/never", 0o600); err != nil {
 		t.Fatal(err)
 	}
+	passed := strings.NewReplacer("TIP", f.tip, "DIR", f.dir).Replace(f.door())
 	f.onGit("kill -TERM $PPID; read x < " + f.dir + "/never")
-	if got := f.command(strings.NewReader(strings.NewReplacer("TIP", f.tip, "DIR", f.dir).Replace(good))); got != want {
+	if got := f.command(strings.NewReader(passed)); got != want {
 		t.Errorf("stopped: %s", got)
 	}
 }
@@ -397,9 +401,10 @@ func TestTokenRequest(t *testing.T) {
 
 func TestTokenStaysHidden(t *testing.T) {
 	f := newPush(t)
+	f.onGit("cat " + f.p.ledger.dir + "/push/config >> " + f.dir + "/config 2> /dev/null")
 	expect(t, f.push(), "")
 	header := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + secret))
-	for name, want := range map[string]bool{f.dir + "/environment": true, f.dir + "/arguments": false, f.p.ledger.file(): false, f.dir + "/quarantine/config": false} {
+	for name, want := range map[string]bool{f.dir + "/environment": true, f.dir + "/arguments": false, f.p.ledger.file(): false, f.dir + "/config": false} {
 		data, err := os.ReadFile(name)
 		if err != nil || bytes.Contains(data, []byte(header)) != want || bytes.Contains(data, []byte("http."+f.p.gitURL+".extraHeader")) != want || bytes.Contains(data, []byte(secret)) {
 			t.Errorf("%s: %v, or the token is there: not %v", name, err, want)
