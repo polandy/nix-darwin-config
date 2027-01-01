@@ -76,7 +76,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, https)) }
 func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int {
 	command := append(args[:len(args):len(args)], "")[0] // Capped: append must not write into the caller's array.
 	flags := flag.NewFlagSet("agent-door "+command, flag.ContinueOnError)
-	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command")
+	timeout := flags.Duration("timeout", 2*time.Minute, "limit for the whole command; for run, for each request")
 	grace := flags.Duration("grace", 10*time.Second, "how long after its limit or a signal the command may take to end")
 	var do action
 	arguments := 0
@@ -90,15 +90,15 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 	case "push":
 		do = pushCommand(flags, in)
 	case "run":
-		do, arguments = runCommand(flags, timeout, grace), 1
+		do = runCommand(flags, timeout, grace)
 	default:
-		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project>, check <request file>, push or run <request file>")
+		fmt.Fprintln(os.Stderr, "agent-door: needs a command: setup, fetch <project>, check <request file>, push or run")
 		return 2
 	}
 	if flags.Parse(args[1:]) != nil {
 		return 2
 	}
-	valid := flags.NArg() == arguments && (command != "check" && command != "run" || filepath.IsAbs(flags.Arg(0)))
+	valid := flags.NArg() == arguments && (command != "check" || filepath.IsAbs(flags.Arg(0)))
 	flags.VisitAll(func(f *flag.Flag) {
 		switch value := f.Value.(type) {
 		case *pathFlag:
@@ -115,21 +115,27 @@ func run(args []string, in io.Reader, out io.Writer, allowed *regexp.Regexp) int
 		fmt.Fprintf(os.Stderr, "agent-door %s: needs %d arguments, absolute paths and https addresses\n", command, arguments)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	whole := *timeout
+	if command == "run" {
+		whole *= 5
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), whole)
 	defer cancel()
 	// Git, or the child of run, is in another process group, so a signal to the door's does not reach it.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	result, err := finish(ctx, *grace, func() (string, error) { return do(ctx, flags.Arg(0)) })
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) // A closed output is an error then, not the end.
+	result, err := finish(ctx, *grace*3/4, func() (string, error) { return do(ctx, flags.Arg(0)) })
+	code := 0
 	if err != nil {
-		fmt.Fprintln(out, err)
+		result, code = err.Error()+"\n", 1
+	}
+	// The rest of the grace, for outputs that nobody reads.
+	if put(*grace/8, out, result) != nil {
+		put(*grace/8, os.Stderr, "agent-door "+command+": the result cannot be written\n")
 		return 1
 	}
-	if _, err := fmt.Fprint(out, result); err != nil {
-		fmt.Fprintf(os.Stderr, "agent-door %s: the result cannot be written\n", command)
-		return 1
-	}
-	return 0
+	return code
 }
 
 // finish waits for do, but after the end of ctx only for the grace. What hangs then, a file that the check has left for example, ends with the process, and so do its locks.
@@ -152,6 +158,14 @@ func finish(ctx context.Context, grace time.Duration, do func() (string, error))
 	case <-time.After(grace):
 		return "", refuse("time", tooLong)
 	}
+}
+
+// put waits only so long: what hangs elsewhere must not get more time because nobody reads this.
+func put(limit time.Duration, out io.Writer, text string) error {
+	over, stop := context.WithCancel(context.Background())
+	stop()
+	_, err := finish(over, limit, func() (string, error) { _, err := io.WriteString(out, text); return "", err })
+	return err
 }
 
 func setupCommand(flags *flag.FlagSet) action {

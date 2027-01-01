@@ -19,6 +19,7 @@ import (
 
 const (
 	tooLong   = "it took too long or was stopped"
+	waitDelay = 2 * time.Second // Clearly below half the default grace, see runner.handle.
 	maxOutput = 32 << 20
 	maxCommit = 8 << 10
 	maxPack   = 64 << 20 // Above maxRequest: index-pack adds the files of main that a thin pack builds on.
@@ -62,7 +63,7 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
 		"GIT_ATTR_NOSYSTEM=1", "GIT_NO_REPLACE_OBJECTS=1", "LC_ALL=C",
 	}, r.env...)
-	cmd.WaitDelay = 5 * time.Second
+	cmd.WaitDelay = waitDelay
 	if !r.shared {
 		endTogether(cmd)
 	}
@@ -77,7 +78,7 @@ func (r repo) run(stdin []byte, args ...string) ([]byte, error) {
 func endTogether(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 5 * time.Second
+	cmd.WaitDelay = waitDelay
 }
 
 // online allows the one protocol of the URL. The token goes through the environment, because everyone can read arguments.

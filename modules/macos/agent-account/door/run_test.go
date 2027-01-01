@@ -25,7 +25,7 @@ func TestMain(m *testing.M) {
 	switch append(os.Args, "")[1] {
 	case "check":
 		main()
-	case "run":
+	case "run", "setup":
 		os.Exit(run(os.Args[1:], nil, os.Stdout, local))
 	case "swap", "fill":
 		survive(os.Args[1], os.Args[2], os.Args[3])
@@ -38,21 +38,23 @@ var local = regexp.MustCompile("^(file|http)://")
 
 type runFixture struct {
 	*pushFixture
-	r      runner
-	stderr bytes.Buffer
+	r   runner
+	out bytes.Buffer // The log.
 }
 
 func newRun(t *testing.T) *runFixture {
 	f := &runFixture{pushFixture: newPush(t)}
-	if err := os.Mkdir(f.dir+"/work", 0o755); err != nil {
+	dir := f.dir + "/spool"
+	if err := errors.Join(os.MkdirAll(dir+"/in", 0o755), os.Mkdir(dir+"/out", 0o755), os.Mkdir(dir+"/work", 0o755)); err != nil {
 		t.Fatal(err)
 	}
 	f.r = runner{
 		publisher: &f.p, fetcher: fetcher{f.p.projects, f.dir + "/clones", f.p.git, f.p.gitURL, f.p.off, maxFetch},
-		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, work: f.dir + "/work", limit: time.Minute, grace: time.Minute, stderr: &f.stderr,
+		owner: uint(os.Getuid()), words: []string{f.dir + "/words"}, in: dir + "/in", out: dir + "/out", work: dir + "/work",
+		limit: time.Minute, grace: time.Minute, log: &f.out,
 	}
 	f.onCheck("")
-	f.drop()
+	f.drop("in/one.req")
 	return f
 }
 
@@ -65,25 +67,23 @@ func (f *runFixture) onCheck(code string) {
 	f.r.child = []string{f.dir + "/sandbox", os.Args[0]}
 }
 
-func (f *runFixture) drop() {
+func (f *runFixture) drop(name string) {
 	line, _ := json.Marshal(f.req)
-	f.write("request", string(line)+"\n"+string(f.bundle))
+	f.write("spool/"+name, string(line)+"\n"+string(f.bundle))
 }
 
-// try also looks at what is left of the quarantine, and whether the commit went out.
+// try also looks whether the commit went out.
 func (f *runFixture) try(want string) {
 	f.Helper()
-	number, err := f.r.try(f.ctx, f.dir+"/request")
+	dir, err := os.MkdirTemp(f.r.work, "check-")
+	if err != nil {
+		f.Fatal(err)
+	}
+	number, err := f.r.try(f.ctx, f.r.in+"/one.req", dir, &logLine{})
 	expect(f.T, err, want)
 	f.expectBranch(map[bool]string{true: f.tip}[want == ""])
 	if (number == 5) != (want == "") {
 		f.Errorf("PR %d", number)
-	}
-	if f.stderr.Len() != 0 {
-		f.Errorf("standard error: %s", &f.stderr)
-	}
-	if left, err := os.ReadDir(f.dir + "/work"); err != nil || len(left) != 0 {
-		f.Errorf("left: %v, %v", left, err)
 	}
 }
 
@@ -98,16 +98,23 @@ func TestRunIsRefused(t *testing.T) {
 		change func(f *runFixture)
 	}{
 		"owner":      {"refused: file: it has the wrong owner", func(f *runFixture) { f.r.owner++ }},
-		"first line": {"refused: file: its first line has more than 32768 bytes or no end", func(f *runFixture) { f.write("request", "x") }},
+		"first line": {"refused: file: its first line has more than 32768 bytes or no end", func(f *runFixture) { f.write("spool/in/one.req", "x") }},
 		"no main":    {"refused: fetch: main cannot be fetched, is too big, or was rewritten", func(f *runFixture) { f.r.fetcher.gitURL += "/none" }},
 		"old main": {"refused: base: protected files of main have changed since the branch started; it must start at a newer main", func(f *runFixture) {
 			tree := f.treeOf(f.remote, f.base, entry{"100644", ".github/workflows/ci.yml", "new\n"})
 			f.run(f.remote, "", "update-ref", "refs/heads/main", f.object(f.remote, "commit", "tree "+tree+"\nparent "+f.base+"\nauthor "+who+"\ncommitter "+who+"\n\nx\n"))
 		}},
-		"rule":              {"refused: words: the body contains a private word", func(f *runFixture) { f.req["body"] = "At home.example"; f.drop() }},
-		"off":               {"refused: off: the door is switched off", func(f *runFixture) { f.onCheck(": > " + f.p.off) }},
-		"no place":          {"refused: run: the quarantine has no place", func(f *runFixture) { f.r.work += "/none" }},
-		"long rule":         {notAsExpected, line("refused: " + strings.Repeat("a", 21) + `: x\n`)},
+		"rule": {"refused: words: the body contains a private word", func(f *runFixture) { f.req["body"] = "At home.example"; f.drop("in/one.req") }},
+		"off":  {"refused: off: the door is switched off", func(f *runFixture) { f.onCheck(": > " + f.p.off) }},
+		"bad task": {notAsExpected, func(f *runFixture) {
+			f.req["task"] = "Free words"
+			f.drop("in/one.req")
+			f.req["quarantine"] = "DIR"
+			line, _ := json.Marshal(f.req)
+			f.write("forged", "passes\n"+string(line)+"\n")
+			f.onCheck(`while [ "$1" != -quarantine ]; do shift; done; sed "s,DIR,$2," ` + f.dir + "/forged; exit")
+		}},
+		"not its rule":      {notAsExpected, line(`refused: github: x\n`)},
 		"no child":          {notAsExpected, func(f *runFixture) { f.r.child = []string{"/none"} }},
 		"silent":            {notAsExpected, line("")},
 		"more than a line":  {notAsExpected, line(`refused: words: a\nb\n`)},
@@ -256,10 +263,10 @@ func TestQuarantineStays(t *testing.T) {
 	f := newRun(t)
 	f.onCheck("chmod 555 " + f.r.work)
 	t.Cleanup(func() { os.Chmod(f.r.work, 0o755) })
-	number, err := f.r.try(f.ctx, f.dir+"/request")
-	expect(t, err, "")
-	if number != 5 || f.stderr.String() != "agent-door run: the quarantine cannot be removed\n" {
-		t.Errorf("PR %d, %s", number, &f.stderr)
+	expect(t, f.r.run(f.ctx), "")
+	f.answer(`{"pr":5}`)
+	if !strings.HasSuffix(f.out.String(), `"result":"stuck","count":2}`+"\n") { // The request's file too.
+		t.Error(&f.out)
 	}
 }
 
@@ -316,6 +323,7 @@ func TestCheckEnds(t *testing.T) {
 // survive is a process of the check that has left its group: it exchanges the pack for a pipe and back, or fills the quarantine, until the test ends.
 func survive(how, quarantine, dir string) {
 	syscall.Setsid()
+	time.AfterFunc(time.Minute, func() { os.Exit(1) })    // When nobody ends the test.
 	alive, _ := os.OpenFile(dir+"/alive", os.O_WRONLY, 0) // Until it ends.
 	defer alive.Close()
 	packs, _ := filepath.Glob(quarantine + "/objects/pack/*.pack")
@@ -345,7 +353,7 @@ func survive(how, quarantine, dir string) {
 }
 
 func TestSurvivors(t *testing.T) {
-	for how, want := range map[string]string{"fill": "^PR 5\n$", "swap": "^(PR 5|refused: result: .*)\n$"} {
+	for how, want := range map[string]string{"fill": `^{"pr":5}$`, "swap": `^{("pr":5|"refused":"refused: result: .*")}$`} {
 		t.Run(how, func(t *testing.T) {
 			f := newRun(t)
 			f.write("go", "")
@@ -362,34 +370,15 @@ func TestSurvivors(t *testing.T) {
 				alive.Close()
 			})
 			f.onCheck(`"$@" || exit; ` + os.Args[0] + " " + how + " " + f.r.work + "/check-*/quarantine " + f.dir + " > /dev/null & read x < " + f.dir + "/ready; exit 0")
-			out, _ := exec.Command(os.Args[0], f.args(f.dir+"/request", "-timeout", "30s", "-grace", "200ms", "-child", f.dir+"/sandbox")...).Output()
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second) // Only when the test fails; less than the helper lives.
+			defer cancel()
+			if out, err := exec.CommandContext(ctx, os.Args[0], f.args("-timeout", "20s", "-grace", "200ms", "-child", f.dir+"/sandbox")...).CombinedOutput(); err != nil {
+				t.Errorf("%v: %s", err, out)
+			}
+			out, _ := os.ReadFile(f.r.out + "/one.json")
 			if !regexp.MustCompile(want).Match(out) {
 				t.Errorf("%s", out)
 			}
 		})
 	}
-}
-
-func (f *runFixture) args(file string, more ...string) []string {
-	return append(append([]string{"run", "-projects", f.p.projects, "-git", f.p.git, "-off", f.p.off,
-		"-key", f.p.app.key, "-state", f.p.ledger.dir, "-api", f.p.app.api, "-git-url", f.p.gitURL, "-app", "client", "-installation", "7",
-		"-owner", fmt.Sprint(os.Getuid()), "-clones", f.p.clones, "-words", f.dir + "/words", "-work", f.r.work}, more...), file)
-}
-
-func TestRunCommand(t *testing.T) {
-	f := newRun(t)
-	call := func(file string, child ...string) string {
-		code, out := command(local, f.args(file, child...)...)
-		return fmt.Sprintf("%d %s", code, out)
-	}
-	// Never without a sandbox.
-	for _, got := range []string{call(f.dir + "/request"), call(f.dir+"/request", "-child", "sh"), call("request", "-child", "/bin/sh")} {
-		if got != "2 " {
-			t.Error(got)
-		}
-	}
-	if got := call(f.dir+"/request", "-child", "/bin/sh", "-child", f.dir+"/sandbox"); got != "0 PR 5\n" {
-		t.Error(got)
-	}
-	f.expectBranch(f.tip)
 }
