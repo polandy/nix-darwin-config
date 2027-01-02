@@ -27,6 +27,8 @@ Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
 
 The coding model's tag sets `num_ctx 262144`, which overrides `contextLength`, so the server window stays at 262144. Its clients in `my.agentAccount.models` are limited to 131072 tokens to keep prompts and with them the caches smaller; how much memory that saves is not measured yet.
 
+`keepAlive = "1h"` unloads a model that had no request for an hour, which also drops its prompt cache: the next request waits for the load and reads its whole prompt again. The budget above stays the worst case. While the chat model is unloaded, `ollama-memory-watch` logs "no runner" once and leaves it alone.
+
 The two parallel requests per model are for a background job beside a chat. Two long conversations need about 8 GB on top of the model (calculated from ammi's 4 GB for one 55k-token prompt), which the watcher's limit covers. These two figures are not measured on `amst`.
 
 Nothing enforces ComfyUI's share: it has no limit of its own on a Mac, and it keeps its models loaded when idle, see [below](#comfyui).

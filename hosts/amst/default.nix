@@ -34,7 +34,8 @@
     # Host-local since this repo is public; written by bootstrap.sh.
     allowedClientsFile = "/etc/ollama/allowed-clients";
     contextLength = 65536;
-    keepAlive = "-1";
+    # Frees the GPU memory of idle models; loading one again takes seconds, its prompt cache is lost.
+    keepAlive = "1h";
     # Coding model, chat model and embeddinggemma; with fewer, an embedding call evicts one.
     maxLoadedModels = 3;
     # A background job does not block a chat.
