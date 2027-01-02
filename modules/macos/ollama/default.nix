@@ -7,6 +7,7 @@ let
   inherit (config.users.users.${user}) home;
   logFile = "${home}/Library/Logs/ollama.log";
   memoryLogFile = "${home}/Library/Logs/ollama-memory-watch.log";
+  metricsLogFile = "${home}/Library/Logs/ollama-metrics.log";
   # Ollama starts only once the filter is loaded.
   pfLoadedFile = config.my.pfAllowlist.ollama.loadedFile;
   filtered = cfg.allowedClientsFile != null;
@@ -80,7 +81,7 @@ let
   };
 in
 {
-  imports = [ ../pf-allowlist ];
+  imports = [ ../pf-allowlist ./metrics.nix ];
 
   options.my.ollama = {
     enable = lib.mkEnableOption "Ollama server as a boot daemon";
@@ -186,7 +187,7 @@ in
       maxSizeMb = lib.mkOption {
         type = lib.types.ints.positive;
         default = 10;
-        description = "Rotate ollama.log and ollama-memory-watch.log in ~/Library/Logs once larger (checked hourly).";
+        description = "Rotate ollama.log, ollama-memory-watch.log and ollama-metrics.log in ~/Library/Logs once larger (checked hourly).";
       };
       keep = lib.mkOption {
         type = lib.types.ints.positive;
@@ -225,7 +226,7 @@ in
 
       # Not newsyslog: rename + signal would restart Ollama; the O_APPEND log allows truncation.
       launchd.daemons.ollama-log-rotate = {
-        command = "${logRotate}/bin/ollama-log-rotate ${lib.escapeShellArgs [ logFile memoryLogFile ]}";
+        command = "${logRotate}/bin/ollama-log-rotate ${lib.escapeShellArgs [ logFile memoryLogFile metricsLogFile ]}";
         serviceConfig = {
           UserName = user;
           StartInterval = 3600;
