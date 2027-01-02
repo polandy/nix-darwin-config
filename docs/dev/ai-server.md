@@ -41,6 +41,22 @@ Disk: the chat model takes about 17 GB in `~/.ollama/models`, ComfyUI's models a
 - **FileVault stays off.** Otherwise a Mac that reboots after a power cut stops at the unlock screen, with services and SSH down. The disk is therefore not encrypted: keep no SSH keys that unlock other machines and no cloud credentials on `amst`.
 - `hosts/amst/tests/bootstrap.sh` runs the script against fake commands, in CI also with macOS' bash 3.2.
 
+## Metrics
+
+`my.ollama.metrics` ([metrics.py](../../modules/macos/ollama/metrics.py)) writes a node_exporter textfile from `/api/ps`, the system and Ollama's log, read incrementally, so nothing sits in the request path and no port opens. Only known log lines are matched, and only counters, model names and client names are kept, no address or prompt. macmon comes from Homebrew: nixpkgs' 0.11.0 reports the chip's power as the system's on a Mac Studio with macOS 27 (fixed in 0.12.1). A dashboard in another repo reads these names; all carry `engine="ollama"`.
+
+| Metric | Labels |
+|--------|--------|
+| `llm_metrics_api_up`, `llm_metrics_macmon_up`, `llm_metrics_last_success_timestamp_seconds` | |
+| `llm_model_loaded`, `llm_model_memory_bytes`, `llm_model_context_tokens` | `model` |
+| `llm_host_memory_pressure` (0 normal, 1 warning, 2 critical) | |
+| `llm_host_gpu_usage_ratio`, `llm_host_gpu_power_watts`, `llm_host_system_power_watts`, `llm_host_gpu_temperature_celsius` | |
+| `llm_requests_total` | `client`, `status` (`2xx`, `4xx`, `5xx`) |
+| `llm_request_duration_seconds` (histogram) | |
+| `llm_embedding_requests_total` | `client` |
+| `llm_prompt_tokens_total` | `source` (`cached`, `computed`) |
+| `llm_model_starts_total`, `llm_model_last_load_seconds`, `llm_model_crash_restarts_total` | `model` |
+
 ## ComfyUI
 
 `modules/macos/comfyui` runs nixpkgs' `comfyui` as a launchd daemon.

@@ -18,6 +18,15 @@ in
       default = "/etc/node-exporter/allowed-clients";
       description = "Host-local file (root-owned, not in git) with the clients that may reach the port, see `my.pfAllowlist`.";
     };
+    textfileDirectory = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/var/lib/node-exporter-textfile";
+      description = ''
+        Directory of `*.prom` files the exporter delivers too. Jobs of
+        `system.primaryUser` write there, the exporter only reads. null: none.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -33,7 +42,12 @@ in
       inherit (cfg) port;
       # Reads Intel's CPU power status; on Apple silicon it fails and logs an error on every scrape.
       disabledCollectors = [ "thermal" ];
+      extraFlags = lib.optional (cfg.textfileDirectory != null) "--collector.textfile.directory=${cfg.textfileDirectory}";
     };
+    # Before any daemon starts: the writer owns it, the exporter's user only reads.
+    system.activationScripts.launchd.text = lib.mkIf (cfg.textfileDirectory != null) (lib.mkBefore ''
+      /usr/bin/install -d -m 755 -o ${config.system.primaryUser} -g wheel ${lib.escapeShellArg cfg.textfileDirectory}
+    '');
     # Listen only once the filter is loaded.
     launchd.daemons.prometheus-node-exporter.script = lib.mkBefore ''
       until [ -e ${config.my.pfAllowlist.node-exporter.loadedFile} ]; do /bin/sleep 2; done

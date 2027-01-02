@@ -69,6 +69,8 @@ jobs:
         run: bash modules/macos/ollama/tests/check.sh
       - name: Test ollama-memory-watch
         run: bash modules/macos/ollama/tests/memory-watch.sh
+      - name: Test ollama-metrics
+        run: python3 modules/macos/ollama/tests/metrics.py
       - name: Test the pf allowlist loader
         run: bash modules/macos/pf-allowlist/tests/pf-load.sh
       - name: Test comfyui-models

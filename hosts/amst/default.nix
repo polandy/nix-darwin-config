@@ -47,6 +47,7 @@
       # Room for two long conversations, still a bound for the engine planned beside it.
       maxFootprintMb = 40960;
     };
+    metrics.enable = true;
   };
 
   my.comfyui = {

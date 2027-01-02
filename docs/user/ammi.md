@@ -643,11 +643,35 @@ sudo pfctl -a com.apple/node-exporter -sr          # on ammi: the loaded rules
 
 Logs: `/var/lib/prometheus-node-exporter/prometheus-node-exporter.log` and `/var/log/node-exporter-pf.log`.
 
-**Not available**: temperature, power draw and fan speed; on Apple silicon the exporter does not offer them. Its `thermal` collector reads a value that only Intel Macs have and is off.
+**Not available** from the exporter itself: temperature, power draw and fan speed; on Apple silicon it does not offer them (the AI server gets some from [its metrics job](#ai-server-metrics)). Its `thermal` collector reads a value that only Intel Macs have and is off.
 
 **Application firewall**: it is off on ammi, and pf does the filtering. Leave it off: the exporter has no developer signature, so the firewall could wait for an answer to a prompt that nobody sees. `worker-check` warns when it is on.
 
 **Off**: `my.nodeExporter.enable = false` in `hosts/ammi/default.nix`, then `just switch`. The anchor stays loaded until the next reboot, or `sudo pfctl -a com.apple/node-exporter -F all`.
+
+### AI server metrics
+
+With `my.ollama.metrics.enable` (on `amst`), the job `org.nixos.ollama-metrics` writes `/var/lib/node-exporter-textfile/ollama.prom` every 30 s (`intervalSeconds`), which node_exporter delivers on the same port. It runs as the primary user; no new port, nothing between a client and Ollama.
+
+Measured: the loaded models with their memory and context, memory pressure, GPU use, power and temperature ([macmon](https://github.com/vladkens/macmon), from Homebrew), and from Ollama's log the requests per client with their durations, embedding requests, prompt tokens (cached or computed) and model starts, load times and crash restarts. The names are listed in [docs/dev/ai-server.md](../dev/ai-server.md#metrics). Counting starts at the end of the log on the first run; model starts and load times cover MLX models only.
+
+**Client names**: without them every client that is not loopback (`local`) is `other`. To name them, write `/etc/ollama/client-names` (`clientNamesFile`) by hand, one `address name` per line, names of `a-z`, `0-9` and `-`. The file and its directory must be owned by root and writable by nobody else.
+
+```bash
+sudo tee /etc/ollama/client-names <<'END'
+192.0.2.10 laptop   # comments are allowed
+192.0.2.11 server
+END
+sudo chmod 644 /etc/ollama/client-names
+```
+
+**Check**, on the host:
+
+```bash
+curl -s http://127.0.0.1:9100/metrics | grep -E '^(llm_|node_textfile_scrape_error)'
+```
+
+`llm_metrics_api_up` and `llm_metrics_macmon_up` must be 1 and `node_textfile_scrape_error` 0. The job's log is `~/Library/Logs/ollama-metrics.log`.
 
 ## Ollama
 
