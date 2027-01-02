@@ -18,12 +18,14 @@ Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
 | Part | Size | Where it comes from |
 |------|------|---------------------|
 | Second engine, later | 70 | What is left for its model and caches |
-| Three loaded Ollama models | 112 | `maxLoadedModels = 3`: the coding model `qwen3.8-flash-next:125b-a6b-nvfp4` 71 (76 GB in `ollama ps`), the chat model up to 40 (the memory watcher's limit; 18 GB fresh), embeddinggemma under 1. With a limit of two, an embedding call would evict one of the others |
+| Three loaded Ollama models | 112 | `maxLoadedModels = 3`: the coding model `qwen3.8-flash-next:125b-a6b-nvfp4` 71 (76 GB in `ollama ps`, 114 GB measured with long prompts), the chat model up to 40 (the memory watcher's limit; 18 GB fresh), embeddinggemma under 1. With a limit of two, an embedding call would evict one of the others |
 | ComfyUI | 24 | Measured on `amst` with Z-Image-Turbo: 21 GB after the first image, 24 GB (22.4 GiB) after the second |
 | Spare | 18 | A model can pass its limit while requests run, and MLX needs a workspace per engine |
 | **GPU limit** | **224** | 229376 MiB |
 | macOS and everything else | 32 | At least 24 for macOS, the rest for the second engine's processes and agent sessions |
 | **Total** | **256** | |
+
+The coding model's tag sets `num_ctx 262144`, which overrides `contextLength`, so the server window stays at 262144. Its clients in `my.agentAccount.models` are limited to 131072 tokens to keep prompts and with them the caches smaller; how much memory that saves is not measured yet.
 
 The two parallel requests per model are for a background job beside a chat. Two long conversations need about 8 GB on top of the model (calculated from ammi's 4 GB for one 55k-token prompt), which the watcher's limit covers. These two figures are not measured on `amst`.
 
