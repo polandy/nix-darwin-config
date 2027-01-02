@@ -36,8 +36,8 @@
     contextLength = 65536;
     # Frees the GPU memory of idle models; loading one again takes seconds, its prompt cache is lost.
     keepAlive = "1h";
-    # Coding model, chat model and embeddinggemma; with fewer, an embedding call evicts one.
-    maxLoadedModels = 3;
+    # Coding model, review model, chat model and embeddinggemma; with fewer, an embedding call evicts one.
+    maxLoadedModels = 4;
     # A background job does not block a chat.
     numParallel = 2;
     kvCacheType = "q8_0";
@@ -45,7 +45,7 @@
     environment.OLLAMA_KV_CACHE_POLICY = "lean";
     memoryWatch = {
       enable = true;
-      # Room for two long conversations, still a bound for the engine planned beside it.
+      # Room for two long conversations, still a bound for the models beside it.
       maxFootprintMb = 40960;
     };
     metrics.enable = true;
