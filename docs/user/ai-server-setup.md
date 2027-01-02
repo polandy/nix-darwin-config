@@ -62,7 +62,7 @@ In each client, replace ammi's address with `http://<amst-ip>:11434`; the model 
 
 ## Operation
 
-As on ammi: [Ollama](./ammi.md#ollama) (settings, logs, memory watcher, more clients), [host metrics](./ammi.md#host-metrics) and [herdr-core](./ammi.md#herdr-core), with the settings in `hosts/amst/default.nix`.
+As on ammi: [Ollama](./ammi.md#ollama) (settings, logs, memory watcher, more clients), [host metrics](./ammi.md#host-metrics), [AI server metrics](./ammi.md#ai-server-metrics) and [herdr-core](./ammi.md#herdr-core), with the settings in `hosts/amst/default.nix`.
 
 | Task | How |
 |------|-----|
