@@ -1,10 +1,10 @@
 # AI server (Mac Studio, host `amst`)
 
-A headless Mac Studio with 256 GB unified memory. It serves every local model on the LAN: the coding model, the chat model and embeddinggemma. The Mac mini `ammi` did that before, with the same modules.
+A headless Mac Studio with 256 GB unified memory. It serves every local model on the LAN: the coding model, the review model, the chat model and embeddinggemma. The Mac mini `ammi` did that before, with the same modules.
 
 | Step | State |
 |------|-------|
-| Ollama with the coding model, the chat model and embeddinggemma, reached over the LAN | This configuration |
+| Ollama with the coding model, the review model, the chat model and embeddinggemma, reached over the LAN | This configuration |
 | ComfyUI for images, used by other programs through its API | This configuration |
 | A second engine for a local coding model (oMLX is the candidate) | Later; it takes the memory of one of the large Ollama models, disk is kept free for it |
 | `my.aiServer`: MLX behind LiteLLM, exposed through Tailscale | [Parked](#parked-myaiserver) |
@@ -24,7 +24,7 @@ Setup and operation: [docs/user/ai-server-setup.md](../user/ai-server-setup.md).
 | macOS and everything else | 32 | At least 24 for macOS, the rest for the second engine's processes and agent sessions |
 | **Total** | **256** | |
 
-The table holds the models as loaded, not their peak. Long prompts took the coding model to 106 GiB (114 GB), and the chat model may grow to 40 (the memory watcher's limit). Both at once beside the review model and ComfyUI exceed the GPU limit, so unload a model (`ollama stop <model>`) before such a run. The second engine has no room beside four models; it needs one of the large ones gone.
+The table holds the models as loaded, not their peak. Long prompts took the coding model to 106 GiB (114 GB), and the chat model may grow to 40 (the memory watcher's limit). With all four models and ComfyUI loaded, either peak alone passes the GPU limit (235 and 229 of 224); both together pass it without ComfyUI too (234). Before a run with long prompts, free the review model (`ollama stop mistral-5-nano:95b-a7b-nvfp4`) and send it no requests meanwhile, since the next one loads it again. The second engine has no room beside four models; it needs one of the large ones gone.
 
 The coding model's tag sets `num_ctx 262144`, which overrides `contextLength`, so the server window stays at 262144. Its clients in `my.agentAccount.models` are limited to 131072 tokens to keep prompts and with them the caches smaller; how much memory that saves is not measured yet.
 
